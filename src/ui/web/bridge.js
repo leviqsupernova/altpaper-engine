@@ -123,7 +123,7 @@
   async function apply() {
     const item = S.byId.get(S.sel);
     const output = mode() === "separate" ? chosenOutput() : "*";
-    if (!item || S.applying) return;
+    if (!item || item.missingDependency || S.applying) return;
     if (!output) { toast("No screen found", "The service reports no connected screen."); return; }
     const where = targetText();
     S.applying = true;
@@ -193,8 +193,11 @@
     const c = el("button", "card" + (item.id === S.sel ? " on" : ""));
     c.type = "button";
     c.dataset.id = item.id;
+    const missing = !!item.missingDependency;
+    c.classList.toggle("missing", missing);
     cardBody(c, item.preview, item.title || item.id,
-             typeName(item.type) + (item.resolution ? " · " + res(item.resolution) : ""));
+             missing ? "Needs Workshop item " + item.dependency
+                     : typeName(item.type) + (item.resolution ? " · " + res(item.resolution) : ""));
     paintBadge(c);
     c.onclick = () => select(item.id);
     c.ondblclick = () => { select(item.id); apply(); };
@@ -443,10 +446,17 @@
       }
       const targets = mode() === "separate" ? [chosenOutput()] : outs.map((o) => o.name);
       const done = outs.length > 0 && targets.every((n) => on.includes(n));
+      const missing = !!item.missingDependency;
+      const why = $("#dWhy");
+      why.hidden = !missing;
+      why.textContent = missing
+        ? "This preset needs Workshop item " + item.dependency + ", which is not installed." : "";
+      $(".acts [data-open=options]").disabled = missing;
       const button = $("#applyBtn");
-      button.textContent = done ? "Applied" : outs.length ? "Apply to " + targetText() : "Apply";
-      button.disabled = done || S.applying || !outs.length;
-      button.className = "btn big" + (done ? "" : " gold");
+      button.textContent = missing ? "Unavailable"
+        : done ? "Applied" : outs.length ? "Apply to " + targetText() : "Apply";
+      button.disabled = missing || done || S.applying || !outs.length;
+      button.className = "btn big" + (done || missing ? "" : " gold");
     }
 
     const key = JSON.stringify(outs.map((o) => [o.name, wallpaperOf(o.name), !!rowOf(o.name),
@@ -895,13 +905,13 @@
     });
   }
 
-  function writeOption(row, value) {
+  function writeOption(row, value, send = value) {
     const id = O.id;
     row.value = value;
     row.changed = !L.same(value, row.default ?? "");
     O.values[row.key] = value;
     (written[id] ||= {})[row.key] = value;
-    (unsent[id] ||= {})[row.key] = value;
+    (unsent[id] ||= {})[row.key] = send;
     clearTimeout(optionTimer);
     optionTimer = setTimeout(flushOptions, 300);
   }
@@ -954,7 +964,8 @@
       Object.assign(range, { min: row.min, max: row.max, step: row.step });
       range.value = Number(row.value) || 0;
       range.setAttribute("aria-label", row.name);
-      range.oninput = () => { val.textContent = format(range.value); set(Number(range.value)); };
+      range.oninput = () => { val.textContent = format(range.value); };
+      range.onchange = () => set(Number(range.value));
       box.append(top, range, note);
     } else if (row.type === "color") {
       const wrap = el("div", "color");
@@ -963,7 +974,8 @@
       input.value = L.toHex(row.value);
       input.setAttribute("aria-label", row.name);
       const code = el("code", null, input.value);
-      input.oninput = () => { code.textContent = input.value; set(L.fromHex(input.value)); };
+      input.oninput = () => { code.textContent = input.value; };
+      input.onchange = () => set(L.fromHex(input.value));
       wrap.append(input, code);
       box.append(lb, wrap, note);
     } else if (row.type === "combo") {
@@ -1053,7 +1065,8 @@
   }
 
   function resetOptions() {
-    O.rows.filter(({ row }) => row.changed).forEach(({ row }) => writeOption(row, row.default ?? ""));
+    O.rows.filter(({ row }) => row.changed)
+      .forEach(({ row }) => writeOption(row, row.default ?? "", null));
     flushOptions();
     buildOptions();
   }

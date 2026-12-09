@@ -1209,11 +1209,13 @@ void RpcClient::daemonCall(int token, const QString &method, const QVariantMap &
 }
 
 QVariantMap RpcClient::authorDefaults(const QString &id) const {
-  const QString root = catalog_.itemById(id).value(QStringLiteral("root")).toString();
-  QFile file(root + QStringLiteral("/project.json"));
-  if (root.isEmpty() || !file.open(QIODevice::ReadOnly)) return {};
-  const QJsonObject properties = QJsonDocument::fromJson(file.read(8 << 20))
-                                     .object()
+  const auto readProject = [](const QString &root) {
+    QFile file(root + QStringLiteral("/project.json"));
+    if (root.isEmpty() || !file.open(QIODevice::ReadOnly)) return QJsonObject{};
+    return QJsonDocument::fromJson(file.read(8 << 20)).object();
+  };
+  const QJsonObject item = catalog_.itemById(id);
+  const QJsonObject properties = readProject(item.value(QStringLiteral("root")).toString())
                                      .value(QStringLiteral("general"))
                                      .toObject()
                                      .value(QStringLiteral("properties"))
@@ -1223,6 +1225,23 @@ QVariantMap RpcClient::authorDefaults(const QString &id) const {
     const QJsonObject property = it.value().toObject();
     if (property.contains(QStringLiteral("value")))
       values.insert(it.key(), property.value(QStringLiteral("value")).toVariant());
+  }
+  // A Workshop preset (its root is the parent's folder) starts from its own
+  // values; file ones are relative to its folder and reported in full.
+  if (!item.value(QStringLiteral("dependency")).toString().isEmpty() &&
+      id.startsWith(QLatin1String("steam:"))) {
+    const QString dir = findInstalledWorkshopItem(id.mid(6));
+    const QJsonObject preset = readProject(dir).value(QStringLiteral("preset")).toObject();
+    for (auto it = preset.begin(); it != preset.end(); ++it) {
+      if (!values.contains(it.key())) continue;
+      QVariant value = it.value().toVariant();
+      const QString type = properties.value(it.key()).toObject().value(QStringLiteral("type")).toString();
+      const bool isPath = type == QLatin1String("file") || type == QLatin1String("scenetexture") ||
+                          type == QLatin1String("directory");
+      if (isPath && !value.toString().isEmpty())
+        value = QFileInfo(dir + QLatin1Char('/') + value.toString()).canonicalFilePath();
+      values.insert(it.key(), value);
+    }
   }
   return values;
 }

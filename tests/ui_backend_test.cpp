@@ -230,7 +230,11 @@ static void testDaemonCall(const QString &dir) {
           reply.insert("error", QJsonObject{{"code", -32601}, {"message", "method not found"}});
         } else if (method == "catalog.list") {
           reply.insert("result", QJsonArray{QJsonObject{{"id", "steam:9"}, {"title", "t"},
-                                                        {"root", dir + "/item9"}}});
+                                                        {"root", dir + "/item9"}},
+                                            QJsonObject{{"id", "steam:77"}, {"title", "p"}, {"dependency", "9"},
+                                                        {"root", dir + "/item9"}},
+                                            QJsonObject{{"id", "steam:78"}, {"title", "m"}, {"type", "preset"},
+                                                        {"dependency", "123"}, {"missingDependency", true}}});
         } else if (method == "monitor.list") {
           reply.insert("result", QJsonArray{QJsonObject{{"name", "FAKE-9"}}});
         } else {
@@ -242,6 +246,10 @@ static void testDaemonCall(const QString &dir) {
   });
   writeFile(dir + "/item9/project.json",
             R"({"general":{"properties":{"a":{"type":"slider","value":0.5},"g":{"type":"group"}}}})");
+
+  writeFile(QString::fromUtf8(qgetenv("XDG_DATA_HOME")) +
+                "/anispaper/workshop/steamapps/workshop/content/431960/77/project.json",
+            R"({"dependency":"9","preset":{"a":0.9,"alignment":2}})");
 
   RpcClient client;
   QHash<int, QList<QVariant>> replies;
@@ -255,6 +263,16 @@ static void testDaemonCall(const QString &dir) {
   REQUIRE(client.selectedId() == "steam:9" && client.selectedOutput() == "FAKE-9");
   REQUIRE(client.authorDefaults("steam:9") == QVariantMap({{"a", 0.5}}));
   REQUIRE(client.authorDefaults("steam:none").isEmpty());
+  // A preset starts from its own values, over the parent's.
+  REQUIRE(client.authorDefaults("steam:77") == QVariantMap({{"a", 0.9}}));
+  const QVariantList rows = client.catalogItems();
+  REQUIRE(rows.size() == 3);
+  for (const QVariant &row : rows) {
+    const QVariantMap map = row.toMap();
+    const QString id = map.value("id").toString();
+    REQUIRE(map.value("missingDependency").toBool() == (id == "steam:78"));
+    REQUIRE(map.value("dependency").toString() == (id == "steam:77" ? "9" : id == "steam:78" ? "123" : ""));
+  }
 
   client.daemonCall(1, "settings.get", {});
   client.daemonCall(2, "layout.get", {});

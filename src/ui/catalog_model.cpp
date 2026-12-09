@@ -230,7 +230,10 @@ QVariantMap CatalogModel::rowOf(const QJsonObject &item) const {
           {"favorite", favorites_.contains(id)},
           {"tags", tags},
           {"resolution", resolution},
-          {"addedAt", addedAt_.value(id)}};
+          {"addedAt", addedAt_.value(id)},
+          // Workshop presets: the parent item, and whether it is not installed.
+          {"dependency", item.value("dependency").toString()},
+          {"missingDependency", item.value("missingDependency").toBool()}};
 }
 
 QVariantList CatalogModel::allItems() const {

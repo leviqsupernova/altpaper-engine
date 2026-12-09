@@ -79,11 +79,15 @@ class FakeDaemon : public QLocalServer {
         {"tint", QJsonObject{{"type", "color"}, {"text", "Tint"}, {"value", "0 0 0"}, {"order", 2},
                              {"condition", "shadow.value == 1"}}},
         {"word", QJsonObject{{"type", "textinput"}, {"text", "<img src=x onerror=\"window.pwned=2\">Word"},
-                             {"value", ""}, {"order", 3}}}};
+                             {"value", ""}, {"order", 3}}},
+        {"size", QJsonObject{{"type", "slider"}, {"text", "Size"}, {"value", 1}, {"min", 0}, {"max", 10},
+                             {"order", 4}}}};
     return {QJsonObject{{"id", "steam:1"}, {"title", evil}, {"type", "scene"}, {"root", root},
                         {"tags", QJsonArray{"<i>tag</i>"}}, {"properties", properties}},
             QJsonObject{{"id", "steam:2"}, {"title", "Calm water"}, {"type", "video"},
-                        {"properties", QJsonObject{}}}};
+                        {"properties", QJsonObject{}}},
+            QJsonObject{{"id", "steam:3"}, {"title", "Lonely preset"}, {"type", "preset"},
+                        {"dependency", "99"}, {"missingDependency", true}}};
   }
 
   void answer(QLocalSocket *socket, const QJsonObject &call) {
@@ -223,7 +227,7 @@ int main(int argc, char **argv) {
   {
     QFile project(daemon.root + "/project.json");
     REQUIRE(project.open(QIODevice::WriteOnly));
-    project.write(R"({"general":{"properties":{"shadow":{"value":false},"tint":{"value":"0 0 0"},"word":{"value":""}}}})");
+    project.write(R"({"general":{"properties":{"shadow":{"value":false},"tint":{"value":"0 0 0"},"word":{"value":""},"size":{"value":1}}}})");
   }
   const QString socket = QString::fromUtf8(qgetenv("XDG_RUNTIME_DIR")) + "/anispaper.sock";
   REQUIRE(daemon.listen(socket));
@@ -239,7 +243,7 @@ int main(int argc, char **argv) {
   view.load(QUrl(QStringLiteral("qrc:/ui/index.html")));
 
   // A title with HTML shows up as text, everywhere it appears.
-  PAGE("document.querySelectorAll('#libGrid .card').length === 2");
+  PAGE("document.querySelectorAll('#libGrid .card').length === 3");
   PAGE("document.querySelector('#offline').hidden");
   const auto textOf = [](const char *selector) {
     return js(QStringLiteral("document.querySelector('%1').textContent").arg(QString::fromUtf8(selector))).toString();
@@ -263,6 +267,19 @@ int main(int argc, char **argv) {
   PAGE("document.querySelector('#dState').textContent === 'Not on a screen'");
   REQUIRE(daemon.paramsOf("wallpaper.stop") == QList<QJsonObject>{(QJsonObject{{"output", "FAKE-1"}})});
 
+  // A preset whose parent is not installed says why and cannot be applied.
+  click("#nav [data-open=\"home\"]");
+  PAGE("document.querySelector('#libGrid .card[data-id=\"steam:3\"]').classList.contains('missing')");
+  click("#libGrid .card[data-id=\"steam:3\"]");
+  PAGE("document.querySelector('#applyBtn').disabled && !document.querySelector('#dWhy').hidden");
+  PAGE("document.querySelector('#dWhy').textContent.includes('99')");
+  js(QStringLiteral("document.querySelector('#libGrid .card[data-id=\"steam:3\"]')"
+                    ".dispatchEvent(new MouseEvent('dblclick'))"));
+  waitFor([] { return false; }, 300);
+  REQUIRE(daemon.paramsOf("wallpaper.apply").size() == 1);
+  click("#libGrid .card[data-id=\"steam:1\"]");
+  PAGE("document.querySelector('#dWhy').hidden");
+
   // Today's daemon: what it cannot do is visible, disabled and says why.
   PAGE("document.querySelector('#pauseAll').disabled && !!document.querySelector('#pauseAll').dataset.why");
   PAGE("document.querySelector('#dockMute').disabled && document.querySelector('#setFull').disabled");
@@ -274,22 +291,33 @@ int main(int argc, char **argv) {
   // Options: labels as text, conditions, one debounced write, reset.
   click("#nav [data-open=\"home\"]");
   click(".acts [data-open=\"options\"]");
-  PAGE("document.querySelectorAll('#optRows .row').length === 3");
+  PAGE("document.querySelectorAll('#optRows .row').length === 4");
   REQUIRE(textOf("#optSub") == evil);
-  PAGE("[...document.querySelectorAll('#optRows .lb')].map(e => e.textContent).join() === 'Shadow,Tint,Word'");
+  PAGE("[...document.querySelectorAll('#optRows .lb')].map(e => e.textContent).join() === 'Shadow,Tint,Word,Size'");
   PAGE("document.querySelectorAll('#optRows img').length === 0");
   PAGE("document.querySelectorAll('#optRows .row')[1].hidden");
   click("#optRows .knob");
   PAGE("!document.querySelectorAll('#optRows .row')[1].hidden");
-  PAGE("document.querySelector('#optCount').textContent === '3 options, 1 changed'");
+  PAGE("document.querySelector('#optCount').textContent === '4 options, 1 changed'");
   REQUIRE(waitFor([&] { return daemon.paramsOf("wallpaper.setProperties").size() == 1; }));
   REQUIRE(daemon.paramsOf("wallpaper.setProperties").first() ==
           QJsonObject({{"id", "steam:1"}, {"values", QJsonObject{{"shadow", true}}}}));
   click("#optReset");
-  PAGE("document.querySelector('#optCount').textContent === '3 options, 0 changed'");
+  PAGE("document.querySelector('#optCount').textContent === '4 options, 0 changed'");
   REQUIRE(waitFor([&] { return daemon.paramsOf("wallpaper.setProperties").size() == 2; }));
+  // Reset removes the override instead of writing the default back.
   REQUIRE(daemon.paramsOf("wallpaper.setProperties").last().value("values").toObject() ==
-          QJsonObject({{"shadow", false}}));
+          QJsonObject({{"shadow", QJsonValue::Null}}));
+  // A slider writes once, when the pointer is released.
+  js(QStringLiteral("{ const r = document.querySelector('#optRows input[type=range]');"
+                    "r.value = 4; r.dispatchEvent(new Event('input'));"
+                    "r.value = 7; r.dispatchEvent(new Event('input')); }"));
+  waitFor([] { return false; }, 600);
+  REQUIRE(daemon.paramsOf("wallpaper.setProperties").size() == 2);
+  js(QStringLiteral("document.querySelector('#optRows input[type=range]').dispatchEvent(new Event('change'))"));
+  REQUIRE(waitFor([&] { return daemon.paramsOf("wallpaper.setProperties").size() == 3; }));
+  REQUIRE(daemon.paramsOf("wallpaper.setProperties").last().value("values").toObject() ==
+          QJsonObject({{"size", 7}}));
   PAGE("window.pwned === undefined");
 
   // An expired code can be replaced by a new one.
