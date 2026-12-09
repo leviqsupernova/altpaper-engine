@@ -260,11 +260,16 @@ const char kBootstrapScript[] = R"JS(
   // Wallpaper Engine host API.  Pages call these at load and stop dead when
   // they are missing.  No audio is captured, so listeners receive silence, which
   // is what Wallpaper Engine sends while nothing plays.
+  // Like Wallpaper Engine, keep one listener: a new one replaces the last.
+  let audioListener = null;
   window.wallpaperRegisterAudioListener = function(cb){
     if(typeof cb !== 'function') return;
-    setInterval(function(){
-      if(!window.__anispaperPaused) cb(new Array(128).fill(0));
-    }, 33);
+    if(!audioListener){
+      setInterval(function(){
+        if(!window.__anispaperPaused) audioListener(new Array(128).fill(0));
+      }, 33);
+    }
+    audioListener = cb;
   };
   window.wallpaperRequestAnimationFrame = window.wallpaperRequestAnimationFrame
       || function(cb){ return window.requestAnimationFrame(cb); };

@@ -50,9 +50,16 @@ int main() {
       {QStringLiteral("folder"),
        QJsonObject{{QStringLiteral("type"), QStringLiteral("directory")}}},
   };
+  // A string stored while the property had another type was never checked.
+  if (!WallpaperProperties::grantedPaths(WallpaperProperties::mergeOverrides(
+          files, QJsonObject{{QStringLiteral("folder"), dir.path()}}))
+           .isEmpty()) {
+    std::fprintf(stderr, "wallpaper_properties_test: an unchecked string is granted\n");
+    return 1;
+  }
   const QJsonObject picked = WallpaperProperties::mergeOverrides(
-      files, QJsonObject{{QStringLiteral("image"), picture},
-                         {QStringLiteral("folder"), dir.path()}});
+      files, QJsonObject{{QStringLiteral("image"), WallpaperProperties::pickedPath(picture)},
+                         {QStringLiteral("folder"), WallpaperProperties::pickedPath(dir.path())}});
   if (!picked.value(QStringLiteral("image")).toObject().value(WallpaperProperties::kGrantKey).toBool() ||
       WallpaperProperties::grantedPaths(picked).size() != 2 ||
       !WallpaperProperties::setPropertyAssignments(picked).contains(

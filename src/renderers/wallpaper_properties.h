@@ -39,6 +39,11 @@ inline QString encodeValue(const QJsonValue &value) {
 // catalog removes it from manifests.
 inline const QString kGrantKey = QStringLiteral("anispaperGrant");
 
+// The form of an override that setProperties or a preset checked as a path.
+// Only this form is granted: a wallpaper update can turn a property that took
+// any string into a file one.
+inline QJsonObject pickedPath(const QString &path) { return {{kGrantKey, path}}; }
+
 inline bool isFileProperty(const QJsonObject &property) {
   const QString type = property.value(QStringLiteral("type")).toString();
   return type == QStringLiteral("file") || type == QStringLiteral("scenetexture") ||
@@ -74,10 +79,13 @@ inline QJsonObject mergeOverrides(const QJsonObject &schema,
     const QJsonValue current = merged.value(it.key());
     if (!current.isObject() || it.value().isNull()) continue;
     QJsonObject property = current.toObject();
-    property.insert(QStringLiteral("value"), it.value());
-    if (isFileProperty(property)) {
-      if (QDir::isAbsolutePath(it.value().toString())) property.insert(kGrantKey, true);
-      else property.remove(kGrantKey);
+    const bool picked = it.value().isObject();
+    const QJsonValue value = picked ? it.value().toObject().value(kGrantKey) : it.value();
+    property.insert(QStringLiteral("value"), value);
+    if (picked && isFileProperty(property) && QDir::isAbsolutePath(value.toString())) {
+      property.insert(kGrantKey, true);
+    } else {
+      property.remove(kGrantKey);
     }
     merged.insert(it.key(), property);
   }

@@ -18,8 +18,10 @@ PAGES = {
     # Mostly black, and draws only from the Wallpaper Engine audio callback.
     "dark-audio": "<!doctype html><body style='background:#000;margin:0'>"
                   "<div id=d style='width:24px;height:24px'></div><script>"
+                  "var old=0,n=0;window.wallpaperRegisterAudioListener(function(){old++});"
+                  # Registering again replaces the listener, as in Wallpaper Engine.
                   "window.wallpaperRegisterAudioListener(function(a){"
-                  "if(a.length===128)d.style.background='#fff'});</script>",
+                  "if(a.length===128&&++n>3&&!old)d.style.background='#fff'});</script>",
     # Stays black unless the page may read the granted file outside its folder
     # and may not read its ungranted neighbour.
     "granted-file": "<!doctype html><body style='background:#000;margin:0'><script>"
@@ -111,14 +113,12 @@ def main():
     if len(sys.argv) != 2:
         print("usage: web_child.py /path/to/anis-paperd", file=sys.stderr)
         return 1
-    if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
-        print("web_child: SKIP no graphical session")
+    # These pages cover the xcb child; the Wayland platform's grab is partial.
+    if not os.environ.get("DISPLAY"):
+        print("web_child: SKIP no X display")
         return 77
     failed = 0
     for name, html in PAGES.items():
-        # A Wayland-platform child keeps the buffer for its canvas readback.
-        if name == "webgl-autoclear" and not os.environ.get("DISPLAY"):
-            continue
         frames, code = real_frames_for(sys.argv[1], html)
         if frames < 20:
             print(f"web_child: FAIL {name}: {frames} page frames, exit={code}",

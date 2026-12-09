@@ -485,7 +485,7 @@ void resolvePresets(QJsonArray &items, const QHash<QString, int> &manifestItems)
       if (WallpaperProperties::isFileProperty(property) && !value.toString().isEmpty()) {
         const QString path = safeChild(presetRoot, value.toString());
         if (path.isEmpty() || !QFileInfo::exists(path)) continue;
-        value = path;
+        value = WallpaperProperties::pickedPath(path);
       }
       defaults.insert(it.key(), value);
     }
@@ -1514,7 +1514,7 @@ class Daemon : public QObject {
         return;
       }
       if (item.value("missingDependency").toBool()) {
-        fail(-32001, QStringLiteral("preset needs Workshop item %1, which is not installed")
+        fail(-32001, QStringLiteral("preset needs Workshop item %1, which is not an installed wallpaper")
                          .arg(item.value("dependency").toString()));
         return;
       }
@@ -1584,7 +1584,9 @@ class Daemon : public QObject {
       }
       QJsonObject merged = propertyOverrides_.value(idValue);
       for (auto it = incoming.begin(); it != incoming.end(); ++it) {
-        const QString key = it.key().trimmed();
+        // Exact match: trimming would let a visible control named "x " write
+        // to a hidden file property "x" and grant the page that path.
+        const QString key = it.key();
         if (key.isEmpty() || key.size() > 128 || !schema.contains(key)) continue;
         if (!(it.value().isBool() || it.value().isDouble() || it.value().isString() ||
               it.value().isNull())) {
@@ -1602,6 +1604,9 @@ class Daemon : public QObject {
         QJsonValue value = it.value();
         const QJsonObject property = schema.value(key).toObject();
         if (WallpaperProperties::isFileProperty(property)) {
+          // A field echoing what it was shown is not a pick: it must not make
+          // an author's default path readable.
+          if (value == property.value("value")) continue;
           QString path = value.toString();
           if (path.startsWith(QStringLiteral("file:"))) path = QUrl(path).toLocalFile();
           const bool folder = property.value("type").toString() == QStringLiteral("directory");
@@ -1615,7 +1620,7 @@ class Daemon : public QObject {
                              .arg(key, folder ? "folder" : "file"));
             return;
           }
-          value = path;
+          value = WallpaperProperties::pickedPath(path);
         }
         merged.insert(key, value);
       }

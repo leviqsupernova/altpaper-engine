@@ -18,6 +18,7 @@ def require(condition, message):
 
 
 SCHEMA = {
+    "folder": {"type": "directory", "value": "/usr"},
     "sec": {"type": "group", "text": "<h4>Colors</h4>", "order": 1},
     "note": {"type": "text", "text": "ui_browse_properties_scheme_color", "order": 2},
     "label": {"text": "label only"},
@@ -192,6 +193,14 @@ def main():
         require("result" in set_values({"image": ""}), "clearing a file must work")
         require(shown()["image"]["value"] == "" and "anispaperGrant" not in shown()["image"],
                 f"cleared file keeps no grant: {shown()['image']}")
+        # A field echoing the author's own path is not a pick by the user.
+        require("result" in set_values({"folder": "/usr"}), "echo must be accepted")
+        require("anispaperGrant" not in shown()["folder"],
+                f"an echoed author default must not be granted: {shown()['folder']}")
+        # A manifest may declare "x " beside a hidden "x"; the keys stay distinct.
+        set_values({"image ": picture, " image": picture})
+        require(shown()["image"]["value"] == "" and "anispaperGrant" not in shown()["image"],
+                f"a padded key must not reach another property: {shown()['image']}")
         require("result" in set_values({"image": None, "size": None}), "reset must work")
         require(shown()["size"]["value"] == 9
                 and shown()["image"]["value"] == preset + "/files/a.jpg",
