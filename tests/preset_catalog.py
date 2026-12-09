@@ -96,6 +96,13 @@ def main():
         }, ("files/a.jpg", "preview.png"))
         project(content, "300", {"title": "Orphan", "dependency": "999",
                                  "preset": {"size": 1}})
+        project(content, "400", {
+            "title": "Movie", "type": "video", "file": "a.mp4",
+            "general": {"properties": {
+                "schemecolor": {"type": "color", "value": "0 0 0"},
+                "speed": {"type": "slider", "value": 2, "min": 1, "max": 4},
+            }},
+        }, ("a.mp4",))
         vdf = root + "/libraryfolders.vdf"
         with open(vdf, "w") as handle:
             handle.write('"libraryfolders" { "0" { "path" "%s" } }' % library)
@@ -110,13 +117,15 @@ def main():
         deadline = time.monotonic() + 10
         rpc = None
         items = {}
-        while time.monotonic() < deadline and len(items) < 3:
+        while time.monotonic() < deadline and len(items) < 4:
             if rpc is None and os.path.exists(path):
                 rpc = Rpc(path)
             if rpc is not None:
                 items = {item["id"]: item for item in rpc.call("catalog.list")["result"]}
             time.sleep(0.05)
-        require(len(items) == 3, f"catalog did not fill: {list(items)}")
+        require(len(items) == 4, f"catalog did not fill: {list(items)}")
+        require(list(items["steam:400"]["properties"]) == ["speed"],
+                f"video keeps only what the player applies: {items['steam:400']}")
 
         original = items["steam:100"]["properties"]
         expected = {key: {k: v for k, v in value.items() if k != "anispaperGrant"}

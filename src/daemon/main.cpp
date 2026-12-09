@@ -511,7 +511,15 @@ QJsonObject projectItem(const QString &root, const QString &projectPath, const Q
     property.remove(WallpaperProperties::kGrantKey);
     it.value() = property;
   }
-  QJsonObject item{{"id",id},{"title",p.value("title").toString(QFileInfo(root).fileName())},{"type",inferType(p.value("type").toString(),file)},{"file",sf},{"preview",sp},{"tags",tags},{"properties",properties},{"source",source},{"root",root}};
+  const QString type = inferType(p.value("type").toString(), file);
+  if (type == "video") {
+    // Only these reach the player (RendererManager reads them); anything else
+    // would be a dead control in the UI.
+    for (const QString &key : properties.keys()) {
+      if (key != "volume" && key != "speed" && key != "loop") properties.remove(key);
+    }
+  }
+  QJsonObject item{{"id",id},{"title",p.value("title").toString(QFileInfo(root).fileName())},{"type",type},{"file",sf},{"preview",sp},{"tags",tags},{"properties",properties},{"source",source},{"root",root}};
   const QString dependency = p.value("dependency").toVariant().toString();
   if (p.value("type").toString().isEmpty() && p.value("preset").isObject() && !dependency.isEmpty()) {
     item.insert("type", "preset");
