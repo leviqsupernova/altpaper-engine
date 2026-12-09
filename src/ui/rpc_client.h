@@ -237,6 +237,7 @@ class RpcClient : public QObject {
   QTimer statusPoll_;
   QByteArray buffer_;
   QHash<qint64, Reply> pending_;
+  QSet<int> pageCalls_;  // daemonCall tokens still unanswered
   qint64 nextId_ = 1;
   bool online_ = false;
   bool applying_ = false;
