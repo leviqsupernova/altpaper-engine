@@ -56,6 +56,7 @@ class WebRenderer final : public Renderer {
   bool grabWorks_ = false;
   bool jsInFlight_ = false;
   QElapsedTimer jsClock_;
+  QElapsedTimer loadClock_;
   qint64 lastPushMs_ = 0;
   int frameCount_ = 0;
   qint64 fpsEpochMs_ = 0;

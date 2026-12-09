@@ -123,6 +123,23 @@ class LoggingPage final : public QWebEnginePage {
   }
 };
 
+// After this long a dim frame is what the page really draws, not a boot screen.
+constexpr qint64 kBootGraceMs = 3000;
+
+// True when a dense grid finds no lit pixel at all.
+bool imageIsBlank(const QImage &image) {
+  if (image.isNull()) return true;
+  const int stepX = qMax(1, image.width() / 320);
+  const int stepY = qMax(1, image.height() / 180);
+  for (int y = 0; y < image.height(); y += stepY) {
+    for (int x = 0; x < image.width(); x += stepX) {
+      const QRgb pixel = image.pixel(x, y);
+      if (qRed(pixel) + qGreen(pixel) + qBlue(pixel) > 12) return false;
+    }
+  }
+  return true;
+}
+
 bool imageHasContent(const QImage &image) {
   if (image.isNull() || image.width() < 2 || image.height() < 2) return false;
   const int stepX = qMax(1, image.width() / 12);
@@ -216,6 +233,22 @@ const char kBootstrapScript[] = R"JS(
   } else {
     fixBg();
   }
+  // Wallpaper Engine host API.  Pages call these at load and stop dead when
+  // they are missing.  No audio is captured, so listeners receive silence, which
+  // is what Wallpaper Engine sends while nothing plays.
+  const audioListeners = [];
+  window.wallpaperRegisterAudioListener = function(cb){
+    if(typeof cb !== 'function') return;
+    if(!audioListeners.length){
+      setInterval(function(){
+        if(window.__anispaperPaused) return;
+        audioListeners.forEach(function(l){
+          try{ l(new Array(128).fill(0)); }catch(e){}
+        });
+      }, 33);
+    }
+    audioListeners.push(cb);
+  };
   window.wallpaperRequestAnimationFrame = window.wallpaperRequestAnimationFrame
       || function(cb){ return window.requestAnimationFrame(cb); };
   window.wallpaperCancelAnimationFrame = window.wallpaperCancelAnimationFrame
@@ -496,6 +529,7 @@ bool WebRenderer::start(QString *error) {
 
   connect(view_.get(), &QWebEngineView::loadFinished, this, [this](bool ok) {
     loaded_ = ok;
+    loadClock_.start();
     if (g_webProfiler.enabled) {
       QFile log(profileLogPath());
       if (log.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
@@ -715,7 +749,10 @@ bool WebRenderer::tryGrab() {
     g_webProfiler.convMs += tConv.elapsed();
     tCheck.start();
   }
-  const bool ok = imageHasContent(grabbed);
+  const bool ok =
+      imageHasContent(grabbed) ||
+      (loadClock_.isValid() && loadClock_.elapsed() > kBootGraceMs &&
+       !imageIsBlank(grabbed));
   if (g_webProfiler.enabled) g_webProfiler.checkMs += tCheck.elapsed();
   if (!ok) {
     return false;
