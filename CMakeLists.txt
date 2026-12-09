@@ -435,6 +435,8 @@ if(BUILD_TESTING)
       src/ui/rpc_client.h src/ui/rpc_client.cpp
       src/ui/catalog_model.h src/ui/catalog_model.cpp
       src/ui/anispaper-ui.qrc)
+  target_compile_definitions(anispaper-ui-page-test PRIVATE
+      DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
   target_compile_features(anispaper-ui-page-test PRIVATE cxx_std_20)
   target_include_directories(anispaper-ui-page-test PRIVATE src/ui)
   target_link_libraries(anispaper-ui-page-test PRIVATE

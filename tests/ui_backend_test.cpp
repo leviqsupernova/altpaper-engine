@@ -286,6 +286,13 @@ static void testQrDecode() {
   REQUIRE(grid.size() >= 21 && grid.first().size() == grid.size());
   REQUIRE(grid.first().startsWith("1111111"));  // the finder pattern
   REQUIRE(steamQrModules("Connecting to Steam3... Done!\n").isEmpty());
+
+  const auto cmdline = [](const char *argv, int size) { return QByteArray(argv, size); };
+  REQUIRE(isSteamCommandLine(cmdline("steam\0", 6)));
+  REQUIRE(isSteamCommandLine(cmdline("bash\0steam\0", 11)));
+  REQUIRE(isSteamCommandLine(cmdline("/usr/bin/steam\0-silent\0", 23)));
+  REQUIRE(!isSteamCommandLine(cmdline("sleep\0" "5\0", 8)));
+  REQUIRE(!isSteamCommandLine(cmdline("/usr/bin/nvim\0steam.txt\0", 24)));
 }
 
 // account.config as DepotDownloader writes it: raw deflate of a protobuf whose
@@ -326,6 +333,8 @@ static void waitLong(const std::function<bool()> &done, int ms) {
   timer.start();
   while (!done() && timer.elapsed() < ms) QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
 }
+
+#include "fake_steam.h"
 
 // The whole subscribe flow against a stand-in DepotDownloader.
 static void testDownloadFlow(const QString &dir) {
@@ -526,76 +535,6 @@ echo '{"title":"t"}' > "$out/project.json"
 
 // Stands in for Steam: an HTTP proxy that answers every tunnelled HTTPS request
 // itself, with a throwaway certificate the test trusts.
-class FakeSteam : public QTcpServer {
- public:
-  std::function<QByteArray(const QByteArray &head)> respond;  // empty reply: never answer
-  QList<QByteArray> requests;                                  // request lines
-  QSslConfiguration tls;
-
- protected:
-  void incomingConnection(qintptr fd) override {
-    auto *socket = new QSslSocket(this);
-    socket->setSocketDescriptor(fd);
-    socket->setSslConfiguration(tls);
-    auto buffer = std::make_shared<QByteArray>();
-    connect(socket, &QSslSocket::readyRead, socket, [this, socket, buffer] {
-      *buffer += socket->readAll();
-      const auto end = buffer->indexOf("\r\n\r\n");
-      if (end < 0) return;
-      const QByteArray head = buffer->left(end);
-      buffer->clear();  // a POST body is not needed
-      if (!socket->isEncrypted() && head.startsWith("CONNECT ")) {
-        socket->write("HTTP/1.1 200 Connection established\r\n\r\n");
-        socket->startServerEncryption();
-        return;
-      }
-      requests << head.left(head.indexOf("\r\n"));
-      const QByteArray response = respond ? respond(head) : QByteArray();
-      if (response.isEmpty()) return;
-      socket->write(response);
-      socket->disconnectFromHost();
-    });
-  }
-};
-
-static QByteArray http(int code, const QByteArray &body) {
-  return "HTTP/1.1 " + QByteArray::number(code) + " X\r\nContent-Type: text/html\r\n" +
-         "Content-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" +
-         body;
-}
-
-// The browse page as Steam renders it, trimmed to what the parser reads.
-static QByteArray browsePage(const QJsonArray &results, int totalPages) {
-  const QJsonObject data{{"total_pages", totalPages}, {"results", results}};
-  const QJsonObject queryData{
-      {"queries", QJsonArray{QJsonObject{{"queryKey", QJsonArray{"workshop_browse"}},
-                                         {"state", QJsonObject{{"data", data}}}}}}};
-  const QJsonObject root{
-      {"renderContext",
-       QJsonObject{{"queryData", QString::fromUtf8(QJsonDocument(queryData).toJson())}}}};
-  return "<html><script type=\"application/json\" id=\"valve-ssr-data\">" +
-         QJsonDocument(root).toJson() + "</script></html>";
-}
-
-static void startFakeSteam(FakeSteam &steam, const QString &dir) {
-  QProcess openssl;
-  openssl.start("openssl", {"req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
-                            "-subj", "/CN=steamcommunity.com", "-addext",
-                            "subjectAltName=DNS:steamcommunity.com,DNS:api.steampowered.com",
-                            "-keyout", dir + "/fake.key", "-out", dir + "/fake.crt"});
-  REQUIRE(openssl.waitForFinished(30000) && openssl.exitCode() == 0);
-  const auto certs = QSslCertificate::fromData(readFile(dir + "/fake.crt"));
-  REQUIRE(certs.size() == 1);
-  steam.tls = QSslConfiguration::defaultConfiguration();
-  steam.tls.setLocalCertificate(certs.first());
-  steam.tls.setPrivateKey(QSslKey(readFile(dir + "/fake.key"), QSsl::Rsa));
-  auto trusted = QSslConfiguration::defaultConfiguration();
-  trusted.addCaCertificates(certs);
-  QSslConfiguration::setDefaultConfiguration(trusted);
-  REQUIRE(steam.listen(QHostAddress::LocalHost));
-  QNetworkProxy::setApplicationProxy({QNetworkProxy::HttpProxy, "127.0.0.1", steam.serverPort()});
-}
-
 static void testWorkshopSearch(FakeSteam &steam) {
   RpcClient client;
   const auto search = [&client](const QString &query, int page) {

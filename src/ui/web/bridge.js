@@ -16,8 +16,11 @@
   const icon = (id) => document.getElementById(id).content.cloneNode(true);
   const calm = matchMedia("(prefers-reduced-motion:reduce)");
   const replay = (e, cls) => { e.classList.remove(cls); void e.offsetWidth; e.classList.add(cls); };
-  const res = (r) => r.replace(/ x /, " × ");
-  const typeName = (t) => L.capital(String(t || "unknown"));
+  // Steam's resolution tags, in the mockup's shorter words.
+  const res = (r) => r.replace(/ x /, " × ").replace("Standard Definition", "SD")
+    .replace("Dynamic resolution", "Any size").replace("Other resolution", "Other size");
+  // Presets carry no type in project.json, so the daemon calls them "unknown".
+  const typeName = (t) => (!t || t === "unknown" ? "Preset" : L.capital(String(t)));
   const DEFAULT_PLACE = { fit: "fill", ox: 0, oy: 0 };
 
   let client = null;
@@ -222,7 +225,7 @@
     const chips = (key, values, isOn, click, cls) => {
       const box = el("div", "tags");
       values.forEach((v) => {
-        const b = el("button", "tag" + (cls || "") + (isOn(v) ? " on" : ""), res(v));
+        const b = el("button", "tag" + (cls || "") + (isOn(v) ? " on" : ""), key === "res" ? res(v) : v);
         b.dataset.k = key + v;
         b.setAttribute("aria-pressed", isOn(v));
         b.onclick = () => click(v);
@@ -361,8 +364,7 @@
   function pickSelection() {
     if (S.picked && S.byId.has(S.sel)) return;
     const live = outputs().map((o) => wallpaperOf(o.name)).find((id) => S.byId.has(id));
-    S.sel = live || (S.byId.has(S.sel) ? S.sel : "") ||
-            (S.byId.has(client.selectedId) ? client.selectedId : "") || S.shown[0]?.id || S.items[0]?.id || "";
+    S.sel = live || S.shown[0]?.id || S.items[0]?.id || "";
   }
 
   let pullQueued = false;
@@ -702,8 +704,11 @@
   function retryLogin() {
     if (!S.pending) return;
     drawQr(null);
-    startGet({ id: S.pending.id, title: S.pending.title, fileSize: S.pending.size });
     openLogin("waiting");
+    // The client may still be waiting on the Steam app for this id and would
+    // ignore the request; cancel first, so a new code is asked for.
+    const item = { id: S.pending.id, title: S.pending.title, fileSize: S.pending.size };
+    client.cancelDownload(() => startGet(item));
   }
 
   /* ---------- Screens ---------- */

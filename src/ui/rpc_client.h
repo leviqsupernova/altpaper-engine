@@ -32,6 +32,9 @@ QString decodeSteamQr(const QString &output);
 // The QR's module rows ('1' dark, '0' light) so the page can redraw it; empty
 // when there is no complete QR.
 QStringList steamQrModules(const QString &output);
+
+// Whether a /proc/<pid>/cmdline is a running Steam client.
+bool isSteamCommandLine(const QByteArray &cmdline);
 QString steamAccountFromConfig(const QByteArray &config);
 
 class RpcClient : public QObject {

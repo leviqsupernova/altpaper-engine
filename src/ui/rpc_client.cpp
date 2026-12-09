@@ -364,15 +364,25 @@ bool workshopStagingBusy() {
   return false;
 }
 
+}  // namespace
+
+bool isSteamCommandLine(const QByteArray &cmdline) {
+  // NUL-separated argv.  The lengths are given: from "\0steam" alone Qt would
+  // read an empty string, which every command line ends with.
+  return cmdline.contains("steamwebhelper") || cmdline.contains("ubuntu12_32/steam") ||
+         cmdline.contains("/usr/bin/steam") || cmdline == QByteArrayView("steam\0", 6) ||
+         cmdline.endsWith(QByteArrayView("\0steam\0", 7));
+}
+
+namespace {
+
 bool steamProcessRunning() {
   QDir proc(QStringLiteral("/proc"));
   for (const auto &entry : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
     QFile cmd(QStringLiteral("/proc/%1/cmdline").arg(entry));
     if (!cmd.open(QIODevice::ReadOnly)) continue;
     const QByteArray raw = cmd.readAll();
-    if (raw.contains("steamwebhelper") || raw.contains("ubuntu12_32/steam") ||
-        raw.endsWith("\0steam") || raw.contains("/usr/bin/steam"))
-      return true;
+    if (isSteamCommandLine(raw)) return true;
   }
   return false;
 }

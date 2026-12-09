@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -158,6 +159,15 @@ static void click(const char *selector) {
   js(QStringLiteral("document.querySelector('%1').click()").arg(QString::fromUtf8(selector)));
 }
 
+#include "fake_steam.h"
+
+static void write(const QString &path, const QByteArray &data) {
+  QDir().mkpath(QFileInfo(path).path());
+  QFile file(path);
+  REQUIRE(file.open(QIODevice::WriteOnly));
+  file.write(data);
+}
+
 int main(int argc, char **argv) {
   QTemporaryDir home;
   REQUIRE(home.isValid());
@@ -171,7 +181,33 @@ int main(int argc, char **argv) {
   qputenv("QT_QPA_PLATFORM", "offscreen");
   qputenv("QTWEBENGINE_DISABLE_SANDBOX", "1");
   QApplication app(argc, argv);
-  QNetworkProxy::setApplicationProxy({QNetworkProxy::HttpProxy, "127.0.0.1", 1});  // offline
+  // Workshop is the stand-in; everything else is refused by it, so no network.
+  FakeSteam steam;
+  startFakeSteam(steam, home.path());
+  steam.respond = [](const QByteArray &) {
+    return http(200, browsePage(QJsonArray{QJsonObject{{"publishedfileid", "42"}, {"title", "Remote"}}}, 1));
+  };
+
+  // A stand-in DepotDownloader: shows a code, then lets it expire when told.
+  const QString expire = home.filePath(QStringLiteral("expire"));
+  const QString depot = QString::fromUtf8(qgetenv("XDG_DATA_HOME")) + "/anispaper/depotdownloader/DepotDownloader";
+  write(depot, QStringLiteral("#!/bin/sh\ncat %1/steam_qr_1.txt\nwhile [ ! -f %2 ]; do sleep 0.1; done\nexit 1\n")
+                   .arg(QStringLiteral(DATA_DIR), expire).toUtf8());
+  QFile::setPermissions(depot, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+  // A Steam client that looks logged on, so a failed login falls back to waiting
+  // for it.  Everything that fallback could start is a stub: no real Steam.
+  write(home.filePath(QStringLiteral(".local/share/Steam/logs/connection_log.txt")), "[Logged On]\n");
+  for (const char *tool : {"python3", "xdg-open", "steam"}) {
+    const QString stub = home.filePath(QStringLiteral("bin/") + QLatin1String(tool));
+    write(stub, "#!/bin/sh\nexec sleep 30\n");
+    QFile::setPermissions(stub, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+  }
+  const QByteArray path = qgetenv("PATH");
+  qputenv("PATH", home.filePath(QStringLiteral("bin")).toUtf8() + ':' + path);
+  write(QString::fromUtf8(qgetenv("XDG_DATA_HOME")) + "/anispaper/steam-ugc/workshop-download.py", "");
+  QProcess fakeSteamClient;
+  fakeSteamClient.start("bash", {"-c", "exec -a /usr/bin/steam sleep 120"});
+  REQUIRE(fakeSteamClient.waitForStarted());
 
   FakeDaemon daemon;
   daemon.root = home.filePath(QStringLiteral("item1"));
@@ -247,6 +283,23 @@ int main(int argc, char **argv) {
   REQUIRE(daemon.paramsOf("wallpaper.setProperties").last().value("values").toObject() ==
           QJsonObject({{"shadow", false}}));
   PAGE("window.pwned === undefined");
+
+  // An expired code can be replaced by a new one.
+  click("#nav [data-open=\"workshop\"]");
+  PAGE("!!document.querySelector('#wsGrid .get')");
+  click("#wsGrid .get");
+  PAGE("document.querySelector('#login').dataset.state === 'waiting' && !!document.querySelector('#qrSvg path')");
+  write(expire, "x");
+  PAGE("document.querySelector('#login').dataset.state === 'expired'");
+  REQUIRE(QFile::remove(expire));
+  click("#loginAlt");
+  PAGE("document.querySelector('#login').dataset.state === 'waiting' && !!document.querySelector('#qrSvg path')");
+  PAGE("document.querySelector('#dlbar').classList.contains('on')");
+  click("#loginCancel");
+  PAGE("!document.querySelector('#dlbar').classList.contains('on')");
+  click("#nav [data-open=\"home\"]");
+  fakeSteamClient.kill();
+  fakeSteamClient.waitForFinished();
 
   // A newer daemon: the same controls come alive.
   daemon.full = true;
