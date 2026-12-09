@@ -212,6 +212,69 @@ static void testCatalog(const QString &dir) {
 static const QString url1 = QStringLiteral("https://s.team/q/1/1234567890123456789");
 static const QString url2 = QStringLiteral("https://s.team/q/1/9876543210987654321");
 
+static void waitFor(const std::function<bool()> &done);
+
+static void testDaemonCall(const QString &dir) {
+  QLocalServer daemon;
+  REQUIRE(daemon.listen(QString::fromUtf8(qgetenv("XDG_RUNTIME_DIR")) + "/anispaper.sock"));
+  QList<QJsonObject> seen;
+  QObject::connect(&daemon, &QLocalServer::newConnection, [&] {
+    QLocalSocket *peer = daemon.nextPendingConnection();
+    QObject::connect(peer, &QLocalSocket::readyRead, [&, peer] {
+      while (peer->canReadLine()) {
+        const auto call = QJsonDocument::fromJson(peer->readLine()).object();
+        seen << call;
+        const QString method = call.value("method").toString();
+        QJsonObject reply{{"jsonrpc", "2.0"}, {"id", call.value("id")}};
+        if (method == "layout.get") {
+          reply.insert("error", QJsonObject{{"code", -32601}, {"message", "method not found"}});
+        } else if (method == "catalog.list") {
+          reply.insert("result", QJsonArray{QJsonObject{{"id", "steam:9"}, {"title", "t"},
+                                                        {"root", dir + "/item9"}}});
+        } else if (method == "monitor.list") {
+          reply.insert("result", QJsonArray{QJsonObject{{"name", "FAKE-9"}}});
+        } else {
+          reply.insert("result", QJsonObject{{"fpsCap", 30}});
+        }
+        peer->write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
+      }
+    });
+  });
+  writeFile(dir + "/item9/project.json",
+            R"({"general":{"properties":{"a":{"type":"slider","value":0.5},"g":{"type":"group"}}}})");
+
+  RpcClient client;
+  QHash<int, QList<QVariant>> replies;
+  QObject::connect(&client, &RpcClient::daemonReply,
+                   [&](int token, const QVariant &result, int code, const QString &error) {
+                     replies.insert(token, {result, code, error});
+                   });
+  waitFor([&] { return client.online() && !client.visibleCatalogItems().isEmpty(); });
+  // Nothing is picked by name: first wallpaper, first output.
+  waitFor([&] { return !client.selectedOutput().isEmpty(); });
+  REQUIRE(client.selectedId() == "steam:9" && client.selectedOutput() == "FAKE-9");
+  REQUIRE(client.authorDefaults("steam:9") == QVariantMap({{"a", 0.5}}));
+  REQUIRE(client.authorDefaults("steam:none").isEmpty());
+
+  client.daemonCall(1, "settings.get", {});
+  client.daemonCall(2, "layout.get", {});
+  client.daemonCall(3, "wallpaper.apply", {{"id", "steam:9"}, {"output", "*"}});
+  client.daemonCall(4, "steam.install", {{"id", "1"}});  // not for the page
+  waitFor([&] { return replies.size() == 4; });
+  REQUIRE(replies[1][0].toMap().value("fpsCap").toInt() == 30 && replies[1][1].toInt() == 0);
+  REQUIRE(replies[2][1].toInt() == -32601 && !replies[2][2].toString().isEmpty());
+  REQUIRE(replies[4][1].toInt() == -32601);
+  QJsonObject applied;
+  for (const auto &call : seen) {
+    REQUIRE(call.value("method").toString() != "steam.install");
+    REQUIRE(call.value("method").toString() != "catalog.addFolder");  // no hidden extras
+    if (call.value("method") == "wallpaper.apply") applied = call.value("params").toObject();
+  }
+  REQUIRE(applied == QJsonObject({{"id", "steam:9"}, {"output", "*"}}));
+
+  daemon.close();
+}
+
 static void testQrDecode() {
   const QString first = QString::fromUtf8(readFile(DATA_DIR "/steam_qr_1.txt"));
   const QString second = QString::fromUtf8(readFile(DATA_DIR "/steam_qr_2.txt"));
@@ -219,6 +282,10 @@ static void testQrDecode() {
   REQUIRE(decodeSteamQr(first + "\nThe QR code has changed:\n" + second) == url2);
   REQUIRE(decodeSteamQr(first.left(first.size() / 2)).isEmpty());  // still arriving
   REQUIRE(decodeSteamQr("Connecting to Steam3... Done!\n").isEmpty());
+  const QStringList grid = steamQrModules(first);
+  REQUIRE(grid.size() >= 21 && grid.first().size() == grid.size());
+  REQUIRE(grid.first().startsWith("1111111"));  // the finder pattern
+  REQUIRE(steamQrModules("Connecting to Steam3... Done!\n").isEmpty());
 }
 
 // account.config as DepotDownloader writes it: raw deflate of a protobuf whose
@@ -299,11 +366,20 @@ echo "Total downloaded: 1 bytes"
                    [&](const QString &id, const QString &error) { failed << id + " " + error; });
   const QString content = data + "/anispaper/workshop/steamapps/workshop/content/431960/";
 
+  int approved = 0;
+  QObject::connect(&client, &RpcClient::steamLoginApproved, [&] { ++approved; });
+  QStringList problems;
+  QObject::connect(&client, &RpcClient::steamLoginFailed,
+                   [&](const QString &kind) { problems << kind; });
+  REQUIRE(!client.signedIn());
+
   client.subscribeWorkshop("1");  // no login yet: QR
   waitFor([&] { return !urls.isEmpty(); });
   REQUIRE(urls == QStringList{url1} && client.steamLoginUrl() == url1);
+  REQUIRE(client.steamLoginQr().size() >= 21);
   waitFor([&] { return !succeeded.isEmpty(); });
-  REQUIRE(client.steamLoginUrl().isEmpty());
+  REQUIRE(client.steamLoginUrl().isEmpty() && client.steamLoginQr().isEmpty());
+  REQUIRE(approved == 1 && problems.isEmpty() && client.signedIn());
   REQUIRE(QFileInfo::exists(content + "1/project.json"));
   REQUIRE(!QFileInfo::exists(content + "1/.DepotDownloader"));
   REQUIRE(QFile::permissions(content + "1/project.json") & QFileDevice::ReadOther);
@@ -327,6 +403,7 @@ echo "Total downloaded: 1 bytes"
   waitFor([&] { return !failed.isEmpty(); });
   REQUIRE(failed.first().startsWith("3 ") && failed.first().contains("not available"));
   REQUIRE(!QFileInfo::exists(stored));
+  REQUIRE(problems == QStringList{"notowned"} && !client.signedIn());
   client.subscribeWorkshop("4");  // never approved on the phone
   waitFor([&] { return urls.size() == 2; });
   client.subscribeWorkshop("1");
@@ -334,6 +411,12 @@ echo "Total downloaded: 1 bytes"
   client.cancelDownload();
   REQUIRE(failed.size() == 2 && failed.last().startsWith("4 "));
   REQUIRE(client.steamLoginUrl().isEmpty() && !client.downloadActive());
+  REQUIRE(problems.size() == 1);  // a cancel is not a sign-in problem
+
+  writeFile(stored, accountConfig("some_user"));
+  REQUIRE(client.signedIn());
+  client.signOut();
+  REQUIRE(!client.signedIn() && !QFileInfo::exists(stored));
 
   // Nothing written outside DepotDownloader's own store may hold the challenge.
   QDirIterator it(data, QDir::Files, QDirIterator::Subdirectories);
@@ -643,7 +726,29 @@ static void testTagFetch(FakeSteam &steam) {
   REQUIRE(posts() == 3);  // 1 and 2 were not asked again
 }
 
+// `--apply <wallpaper> <output>`: send it the way the page does, through
+// daemonCall, to the daemon in $XDG_RUNTIME_DIR (tests/f4_integration.py).
+static int applyThroughClient(int argc, char **argv) {
+  qputenv("QT_QPA_PLATFORM", "offscreen");
+  QApplication app(argc, argv);
+  RpcClient client;
+  int code = -1;
+  QString error;
+  QObject::connect(&client, &RpcClient::daemonReply,
+                   [&](int, const QVariant &, int replyCode, const QString &replyError) {
+                     code = replyCode;
+                     error = replyError;
+                   });
+  waitFor([&] { return client.online(); });
+  client.daemonCall(1, "wallpaper.apply",
+                    {{"id", QString::fromUtf8(argv[2])}, {"output", QString::fromUtf8(argv[3])}});
+  waitFor([&] { return code >= 0 || !error.isEmpty(); });
+  if (!error.isEmpty()) std::fprintf(stderr, "apply failed: %s\n", qPrintable(error));
+  return error.isEmpty() ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
+  if (argc == 4 && QByteArray(argv[1]) == "--apply") return applyThroughClient(argc, argv);
   QTemporaryDir home;
   REQUIRE(home.isValid());
   qputenv("HOME", home.path().toUtf8());
@@ -660,6 +765,7 @@ int main(int argc, char **argv) {
   testBrowseUrl();
   testBrowseParse();
   QNetworkProxy::setApplicationProxy({QNetworkProxy::HttpProxy, "127.0.0.1", 1});  // offline
+  testDaemonCall(home.path());
   testQrDecode();
   testAccountConfig();
   testDownloadFlow(home.path());

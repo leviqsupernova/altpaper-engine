@@ -29,6 +29,9 @@ bool parseWorkshopBrowse(const QString &html, QJsonArray *results, int *totalPag
 // DepotDownloader helpers: the login challenge in its QR art, and the account
 // name in its account.config.  Both return an empty string when there is none.
 QString decodeSteamQr(const QString &output);
+// The QR's module rows ('1' dark, '0' light) so the page can redraw it; empty
+// when there is no complete QR.
+QStringList steamQrModules(const QString &output);
 QString steamAccountFromConfig(const QByteArray &config);
 
 class RpcClient : public QObject {
@@ -67,6 +70,8 @@ class RpcClient : public QObject {
   Q_PROPERTY(int downloadPercent READ downloadPercent NOTIFY downloadChanged)
   Q_PROPERTY(QString downloadLabel READ downloadLabel NOTIFY downloadChanged)
   Q_PROPERTY(QString steamLoginUrl READ steamLoginUrl NOTIFY steamLoginUrlChanged)
+  Q_PROPERTY(QStringList steamLoginQr READ steamLoginQr NOTIFY steamLoginUrlChanged)
+  Q_PROPERTY(bool signedIn READ signedIn NOTIFY signedInChanged)
 
   public:
    explicit RpcClient(QObject *parent = nullptr);
@@ -104,6 +109,8 @@ class RpcClient : public QObject {
   int downloadPercent() const { return downloadPercent_; }
   QString downloadLabel() const { return downloadLabel_; }
   QString steamLoginUrl() const { return steamLoginUrl_; }
+  QStringList steamLoginQr() const { return steamLoginUrl_.isEmpty() ? QStringList() : loginQr_; }
+  bool signedIn() const;  // a Steam login is remembered on this computer
 
   void setFilter(const QString &filter);
   void setTypeFilter(const QString &type);
@@ -136,6 +143,15 @@ class RpcClient : public QObject {
                                   int days = 7);
   Q_INVOKABLE void subscribeWorkshop(const QString &publishedFileId);
   Q_INVOKABLE void cancelDownload();
+  Q_INVOKABLE void signOut();
+  Q_INVOKABLE void reconnect() { connectDaemon(); }
+  // A daemon method the page may use, answered by daemonReply(token, ...);
+  // `code` is the JSON-RPC error code, -32601 when the daemon lacks the method.
+  Q_INVOKABLE void daemonCall(int token, const QString &method, const QVariantMap &params);
+  // Property values as the wallpaper's author shipped them (project.json).
+  Q_INVOKABLE QVariantMap authorDefaults(const QString &id) const;
+  // Native file or folder picker, answered by pathChosen(token, path).
+  Q_INVOKABLE void choosePath(int token, bool directory);
 
  signals:
   void onlineChanged();
@@ -165,6 +181,12 @@ class RpcClient : public QObject {
   void steamLoginRequired(const QString &url);
   void downloadSucceeded(const QString &id);
   void downloadFailed(const QString &id, const QString &error);
+  void signedInChanged();
+  void steamLoginApproved();
+  // "expired", "notowned" or "offline"; sent before the matching downloadFailed.
+  void steamLoginFailed(const QString &kind);
+  void daemonReply(int token, const QVariant &result, int code, const QString &error);
+  void pathChosen(int token, const QString &path);
 
  private:
   using Reply = std::function<void(const QJsonValue &result, const QString &error)>;
@@ -249,6 +271,8 @@ class RpcClient : public QObject {
   QByteArray depotOutput_;  // memory only: it holds the login challenge
   bool depotLoggedIn_ = false;
   QString steamLoginUrl_;
+  QStringList loginQr_;
+  int lastErrorCode_ = 0;  // of the reply being delivered
   QTimer loginTimeout_;
   QPointer<QProcess> ugcProcess_;
   qint64 lastSteamPokeMs_ = 0;

@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -512,7 +513,7 @@ bool parseWorkshopBrowse(const QString &html, QJsonArray *results, int *totalPag
 
 // DepotDownloader only prints the login challenge as block art, so read the QR back.
 // Its matrix is exact: no error correction needed, one data block up to version 5.
-QString decodeSteamQr(const QString &output) {
+QStringList steamQrModules(const QString &output) {
   const qsizetype marker = output.lastIndexOf(QLatin1String("sign in with this QR code:"));
   if (marker < 0) return {};
   QList<QStringView> rows;  // art rows, two characters per module
@@ -536,11 +537,24 @@ QString decodeSteamQr(const QString &output) {
   const int n = bottom - top + 1;
   // shortcut: versions 1-5 (about 100 URL bytes); Steam's challenge URL needs 3.
   if (top < 0 || n < 21 || n > 37 || (n - 17) % 4 != 0 || (right - left + 1) != 2 * n) return {};
-  const auto dark = [&](int x, int y) {
+  QStringList modules;
+  for (int y = 0; y < n; ++y) {
     const QStringView row = rows[top + y];
-    const int column = left + 2 * x;
-    return column < row.size() && row[column] == u'█';
-  };
+    QString line(n, u'0');
+    for (int x = 0; x < n; ++x) {
+      const int column = left + 2 * x;
+      if (column < row.size() && row[column] == u'█') line[x] = u'1';
+    }
+    modules << line;
+  }
+  return modules;
+}
+
+QString decodeSteamQr(const QString &output) {
+  const QStringList modules = steamQrModules(output);
+  const int n = int(modules.size());
+  if (n == 0) return {};
+  const auto dark = [&modules](int x, int y) { return modules[y][x] == u'1'; };
 
   int format = 0;
   for (int i = 10; i <= 14; ++i) format |= int(dark(14 - i, 8)) << (i - 10);
@@ -692,6 +706,8 @@ RpcClient::RpcClient(QObject *parent) : QObject(parent) {
   loginTimeout_.setSingleShot(true);
   loginTimeout_.setInterval(5 * 60 * 1000);
   connect(&loginTimeout_, &QTimer::timeout, this, [this] {
+    emit steamLoginFailed(steamLoginUrl_.isEmpty() ? QStringLiteral("offline")
+                                                   : QStringLiteral("expired"));
     finishWorkshopInstall(downloadId_, false,
                           QStringLiteral("El inicio de sesión de Steam venció. Probá de nuevo."));
   });
@@ -1076,6 +1092,7 @@ void RpcClient::finishWorkshopInstall(QString id, bool ok, const QString &detail
   downloadId_.clear();
   stopDepot();
   stopUgcProcess();
+  emit signedInChanged();
   if (!ok) {
     setDownload(false, 0, {});
     const QString error =
@@ -1148,6 +1165,63 @@ void RpcClient::cancelDownload() {
     finishWorkshopInstall(downloadId_, false, QStringLiteral("Descarga cancelada."));
 }
 
+bool RpcClient::signedIn() const { return !rememberedSteamAccount().isEmpty(); }
+
+void RpcClient::signOut() {
+  if (depotProcess_) cancelDownload();  // it would write the login back
+  QDir(steamLoginHome() + QStringLiteral("/data/IsolatedStorage")).removeRecursively();
+  emit signedInChanged();
+}
+
+void RpcClient::daemonCall(int token, const QString &method, const QVariantMap &params) {
+  static const QStringList allowed{
+      "catalog.refresh", "catalog.addFolder",   "monitor.list",   "settings.get",
+      "settings.set",    "status.get",          "layout.get",     "layout.set",
+      "wallpaper.apply", "wallpaper.stop",      "wallpaper.setProperties"};
+  // Queued, so the page never gets a reply from inside its own call.
+  const auto answer = [this, token](const QVariant &result, int code, const QString &error) {
+    QTimer::singleShot(0, this, [this, token, result, code, error] {
+      emit daemonReply(token, result, code, error);
+    });
+  };
+  if (!allowed.contains(method)) {
+    answer({}, -32601, QStringLiteral("method not allowed"));
+    return;
+  }
+  send(method, QJsonObject::fromVariantMap(params),
+       [this, answer](const QJsonValue &result, const QString &error) {
+         answer(result.toVariant(), lastErrorCode_, error);
+       });
+}
+
+QVariantMap RpcClient::authorDefaults(const QString &id) const {
+  const QString root = catalog_.itemById(id).value(QStringLiteral("root")).toString();
+  QFile file(root + QStringLiteral("/project.json"));
+  if (root.isEmpty() || !file.open(QIODevice::ReadOnly)) return {};
+  const QJsonObject properties = QJsonDocument::fromJson(file.read(8 << 20))
+                                     .object()
+                                     .value(QStringLiteral("general"))
+                                     .toObject()
+                                     .value(QStringLiteral("properties"))
+                                     .toObject();
+  QVariantMap values;
+  for (auto it = properties.begin(); it != properties.end(); ++it) {
+    const QJsonObject property = it.value().toObject();
+    if (property.contains(QStringLiteral("value")))
+      values.insert(it.key(), property.value(QStringLiteral("value")).toVariant());
+  }
+  return values;
+}
+
+void RpcClient::choosePath(int token, bool directory) {
+  auto *dialog = new QFileDialog;
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->setFileMode(directory ? QFileDialog::Directory : QFileDialog::ExistingFile);
+  connect(dialog, &QFileDialog::fileSelected, this,
+          [this, token](const QString &path) { emit pathChosen(token, path); });
+  dialog->open();
+}
+
 void RpcClient::setSteamLoginUrl(const QString &url) {
   if (steamLoginUrl_ == url) return;
   steamLoginUrl_ = url;
@@ -1216,10 +1290,13 @@ void RpcClient::readDepotOutput() {
     loginTimeout_.stop();
     setSteamLoginUrl({});
     setDownload(true, -1, QStringLiteral("Bajando…"));
+    emit signedInChanged();
+    emit steamLoginApproved();
   }
   if (!depotLoggedIn_) {
     const QString url = decodeSteamQr(text);
     if (!url.isEmpty() && url != steamLoginUrl_) {
+      loginQr_ = steamQrModules(text);
       setSteamLoginUrl(url);
       setDownload(true, -1, QStringLiteral("Escaneá el QR con Steam Mobile"));
       emit steamLoginRequired(url);
@@ -1242,14 +1319,16 @@ void RpcClient::finishDepotDownload(const QString &id, const QString &dest, bool
   depotProcess_->deleteLater();
   depotProcess_.clear();
   loginTimeout_.stop();
+  const bool codeShown = !steamLoginUrl_.isEmpty();
   setSteamLoginUrl({});
   const QString output = QString::fromUtf8(depotOutput_);
   depotOutput_.clear();
 
   // An account without Wallpaper Engine would be reused for ever: forget it so
   // the next try offers a new QR.
-  if (output.contains(QLatin1String("App 431960")) &&
-      output.contains(QLatin1String("is not available from this account")))
+  const bool notOwned = output.contains(QLatin1String("App 431960")) &&
+                        output.contains(QLatin1String("is not available from this account"));
+  if (notOwned)
     QDir(steamLoginHome() + QStringLiteral("/data/IsolatedStorage")).removeRecursively();
   // Revoked or expired login: DepotDownloader has dropped it, ask for a new scan.
   if (!usedQr && output.contains(QLatin1String("Access token was rejected"))) {
@@ -1260,6 +1339,10 @@ void RpcClient::finishDepotDownload(const QString &id, const QString &dest, bool
     finishWorkshopInstall(id, true, {});
     return;
   }
+  if (notOwned)
+    emit steamLoginFailed(QStringLiteral("notowned"));
+  else if (!depotLoggedIn_)
+    emit steamLoginFailed(codeShown ? QStringLiteral("expired") : QStringLiteral("offline"));
   if (steamClientLoggedOn()) {
     startSteamClientWait(id);
     return;
@@ -1656,7 +1739,9 @@ void RpcClient::handleObject(const QJsonObject &object) {
     const auto reply = pending_.take(id);
     if (object.contains("error")) {
       const auto error = object.value("error").toObject();
+      lastErrorCode_ = error.value("code").toInt();
       reply({}, error.value("message").toString());
+      lastErrorCode_ = 0;
       return;
     }
     reply(object.value("result"), {});
@@ -1695,34 +1780,14 @@ void RpcClient::bootstrap() {
     const auto items = result.toArray();
     catalog_.setItems(items);
     fetchCatalogTags();
-    QString preferred;
-    for (const auto &value : items) {
-      const auto id = value.toObject().value("id").toString();
-      const auto title = value.toObject().value("title").toString();
-      if (id == QLatin1String("steam:3732575168") ||
-          title.contains(QLatin1String("Starlight Anis"), Qt::CaseInsensitive)) {
-        preferred = id;
-        break;
-      }
-    }
-    if (selectedId_.isEmpty()) {
-      setSelectedId(preferred.isEmpty() && !items.isEmpty()
-                        ? items.first().toObject().value("id").toString()
-                        : preferred);
-    }
-    const QString ready = findInstalledWorkshopItem(QStringLiteral("3786237445"));
-    if (!ready.isEmpty()) {
-      send("catalog.addFolder", {{"path", QFileInfo(ready).absolutePath()}}, {});
-    }
+    if (selectedId_.isEmpty() && !items.isEmpty())
+      setSelectedId(items.first().toObject().value("id").toString());
   });
   send("monitor.list", {}, [this](const QJsonValue &result, const QString &) {
     fillMonitors(result, &monitors_, &monitorNames_);
     emit monitorsChanged();
-    if (selectedOutput_.isEmpty() && !monitorNames_.isEmpty()) {
-      setSelectedOutput(monitorNames_.contains(QStringLiteral("DP-2"))
-                            ? QStringLiteral("DP-2")
-                            : monitorNames_.first());
-    }
+    if (selectedOutput_.isEmpty() && !monitorNames_.isEmpty())
+      setSelectedOutput(monitorNames_.first());
   });
   send("settings.get", {}, [this](const QJsonValue &result, const QString &) {
     if (!result.isObject()) return;
