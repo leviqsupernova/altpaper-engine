@@ -14,6 +14,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QLibrary>
 #include <QSocketNotifier>
 #include <QTextStream>
 #include <QTimer>
@@ -27,6 +28,7 @@
 
 #include <csignal>
 
+#include <fcntl.h>
 #include <unistd.h>
 
 namespace {
@@ -247,6 +249,43 @@ class ChildProtocol final : public QObject {
   QByteArray commands_;
 };
 
+// QtWebEngine allocates the buffers it shares with Chromium through GBM with an
+// explicit LINEAR modifier, and under GLX it aborts when that fails.  Drivers
+// without DRM format modifiers (radeonsi before GFX9, e.g. RX 570) reject every
+// such request.  libgbm is loaded at runtime so it stays an optional library.
+// shortcut: probes the first render node only; pick the display GPU's node if a
+// mixed multi-GPU machine ever needs it.
+bool gbmRejectsModifiers() {
+  QLibrary gbm(QStringLiteral("gbm"), 1);
+  auto *createDevice = reinterpret_cast<void *(*)(int)>(gbm.resolve("gbm_create_device"));
+  auto *destroyDevice = reinterpret_cast<void (*)(void *)>(gbm.resolve("gbm_device_destroy"));
+  auto *createBuffer = reinterpret_cast<void *(*)(void *, uint32_t, uint32_t, uint32_t,
+                                                  const uint64_t *, unsigned, uint32_t)>(
+      gbm.resolve("gbm_bo_create_with_modifiers2"));
+  auto *destroyBuffer = reinterpret_cast<void (*)(void *)>(gbm.resolve("gbm_bo_destroy"));
+  if (!createDevice || !destroyDevice || !createBuffer || !destroyBuffer) return false;
+  int fd = -1;
+  for (int node = 128; node < 136 && fd < 0; ++node) {
+    fd = ::open(qPrintable(QStringLiteral("/dev/dri/renderD%1").arg(node)),
+                O_RDWR | O_CLOEXEC);
+  }
+  if (fd < 0) return false;
+  bool rejected = false;
+  if (void *device = createDevice(fd)) {
+    const uint32_t argb8888 = 0x34325241;  // DRM_FORMAT_ARGB8888
+    const uint64_t linear = 0;             // DRM_FORMAT_MOD_LINEAR
+    const uint32_t rendering = 1U << 2;    // GBM_BO_USE_RENDERING
+    if (void *buffer = createBuffer(device, 64, 64, argb8888, &linear, 1, rendering)) {
+      destroyBuffer(buffer);
+    } else {
+      rejected = true;
+    }
+    destroyDevice(device);
+  }
+  ::close(fd);
+  return rejected;
+}
+
 bool boundedInteger(const QString &value, int low, int high, int *out) {
   bool ok = false;
   const int parsed = value.toInt(&ok);
@@ -305,6 +344,12 @@ int runRendererChild(int argc, char **argv) {
         (qpaOverride != "wayland" &&
          !qEnvironmentVariableIsEmpty("DISPLAY"))) {
       qputenv("QT_QPA_PLATFORM", "xcb");
+    }
+    // Without GBM, Chromium falls back to its other buffer path and keeps the
+    // hardware GL context.  A user-set value wins.
+    if (!qEnvironmentVariableIsSet("QTWEBENGINE_FORCE_USE_GBM") &&
+        gbmRejectsModifiers()) {
+      qputenv("QTWEBENGINE_FORCE_USE_GBM", "0");
     }
     QByteArray flags = qgetenv("QTWEBENGINE_CHROMIUM_FLAGS");
     const QByteArray extra =
