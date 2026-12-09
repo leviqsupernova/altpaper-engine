@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
+#include <QPointer>
 #include <QLocalSocket>
 #include <QNetworkProxy>
 #include <QProcess>
@@ -218,6 +219,7 @@ static void testDaemonCall(const QString &dir) {
   QLocalServer daemon;
   REQUIRE(daemon.listen(QString::fromUtf8(qgetenv("XDG_RUNTIME_DIR")) + "/anispaper.sock"));
   QList<QJsonObject> seen;
+  QPointer<QLocalSocket> held;  // asked for something it never answers
   QObject::connect(&daemon, &QLocalServer::newConnection, [&] {
     QLocalSocket *peer = daemon.nextPendingConnection();
     QObject::connect(peer, &QLocalSocket::readyRead, [&, peer] {
@@ -226,6 +228,10 @@ static void testDaemonCall(const QString &dir) {
         seen << call;
         const QString method = call.value("method").toString();
         QJsonObject reply{{"jsonrpc", "2.0"}, {"id", call.value("id")}};
+        if (method == "wallpaper.stop") {
+          held = peer;
+          continue;
+        }
         if (method == "layout.get") {
           reply.insert("error", QJsonObject{{"code", -32601}, {"message", "method not found"}});
         } else if (method == "catalog.list") {
@@ -289,6 +295,14 @@ static void testDaemonCall(const QString &dir) {
     if (call.value("method") == "wallpaper.apply") applied = call.value("params").toObject();
   }
   REQUIRE(applied == QJsonObject({{"id", "steam:9"}, {"output", "*"}}));
+
+  // A call lost with the connection is still answered: the page cannot count on
+  // seeing "offline" first when the reconnect is quick.
+  client.daemonCall(5, "wallpaper.stop", {{"output", "*"}});
+  waitFor([&] { return !held.isNull(); });
+  held->disconnectFromServer();
+  waitFor([&] { return replies.contains(5); });
+  REQUIRE(!replies[5][2].toString().isEmpty());
 
   daemon.close();
 }

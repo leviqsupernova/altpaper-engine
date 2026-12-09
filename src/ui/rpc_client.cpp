@@ -1193,8 +1193,10 @@ void RpcClient::daemonCall(int token, const QString &method, const QVariantMap &
       "settings.set",    "status.get",          "layout.get",     "layout.set",
       "wallpaper.apply", "wallpaper.stop",      "wallpaper.setProperties"};
   // Queued, so the page never gets a reply from inside its own call.
+  pageCalls_.insert(token);
   const auto answer = [this, token](const QVariant &result, int code, const QString &error) {
     QTimer::singleShot(0, this, [this, token, result, code, error] {
+      pageCalls_.remove(token);
       emit daemonReply(token, result, code, error);
     });
   };
@@ -1736,6 +1738,10 @@ void RpcClient::disconnectDaemon(const QString &reason) {
     socket_.abort();
   }
   setOnline(false, reason.isEmpty() ? QStringLiteral("Sin daemon") : reason);
+  // The page cannot rely on seeing offline: a quick reconnect hides it.
+  for (const int token : std::exchange(pageCalls_, {})) {
+    emit daemonReply(token, {}, 0, QStringLiteral("anis-paperd no está conectado"));
+  }
 }
 
 void RpcClient::send(const QString &method, const QJsonObject &params, Reply reply) {
