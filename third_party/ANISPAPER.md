@@ -33,6 +33,12 @@ code):
   `setFrameCallback()` — invoked after every dispatched frame, used to read
   the wallpaper FBO and emit protocol frames.
 
+- `GLFWOpenGLDriver.cpp`: the offscreen child asks GLFW for an EGL context
+  (`GLFW_CONTEXT_CREATION_API`) so frames can be exported as dmabuf, retries
+  with the native GLX context when that fails, and accepts GLEW's expected
+  "no GLX display" result under EGL. `ANISPAPER_SCENE_NO_DMABUF=1` keeps GLX.
+  The vendored `glfw` sources themselves are unchanged.
+
 ## `glfw`
 
 Upstream: https://github.com/glfw/glfw (3.4 branch), zlib.

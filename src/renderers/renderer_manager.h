@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../bridge/dmabuf_relay.h"
 #include "../bridge/frame_bridge.h"
 #include "renderer.h"
 
@@ -79,6 +80,8 @@ class RendererManager final : public QObject {
                         const RendererOptions &options) const;
   void createRenderer(Entry *entry, bool staticFallback);
   void destroyRenderer(Entry *entry);
+  // The output is being fed through shared memory again: drop its buffers.
+  void endZeroCopy(const QString &output);
   void handleFailure(Entry *entry, const QString &reason);
   void scheduleRestart(Entry *entry, int seconds, bool activateSafeMode);
   void activateSafeMode(Entry *entry);
@@ -101,6 +104,8 @@ class RendererManager final : public QObject {
   QHash<QString, Entry *> byOutput_;
   QHash<QString, QSet<QString>> outputsByWallpaperId_;
   FrameBridgeManager bridges_;
+  // Kept across wallpaper replacement so views never blank in between.
+  QHash<QString, DmabufRelay *> relays_;
   quint64 nextSerial_ = 1;
   QTimer *gamingTimer_ = nullptr;
   QString gamingMode_ = QStringLiteral("auto");

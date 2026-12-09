@@ -19,6 +19,8 @@
 
 #include <GL/glew.h>
 
+#include "dmabuf_export.h"
+
 #include <jpeglib.h>
 
 #include <fcntl.h>
@@ -65,6 +67,7 @@ struct StageProfiler {
     uint64_t readbackMisses = 0;
     uint64_t publishedShm = 0;
     uint64_t publishedFallback = 0;
+    uint64_t publishedDmabuf = 0;
 
     void count (uint64_t& counter) {
         if (enabled) ++counter;
@@ -111,11 +114,12 @@ struct StageProfiler {
         };
         ::fprintf (stderr, "[scene-profile] window of %zu callbacks:\n", callbackMs.size ());
         ::fprintf (stderr,
-                   "  frames capture_submitted=%llu readback_misses=%llu published_shm=%llu published_fallback=%llu\n",
+                   "  frames capture_submitted=%llu readback_misses=%llu published_shm=%llu published_fallback=%llu published_dmabuf=%llu\n",
                    static_cast<unsigned long long> (captureSubmitted),
                    static_cast<unsigned long long> (readbackMisses),
                    static_cast<unsigned long long> (publishedShm),
-                   static_cast<unsigned long long> (publishedFallback));
+                   static_cast<unsigned long long> (publishedFallback),
+                   static_cast<unsigned long long> (publishedDmabuf));
         print ("period", periodMs);
         print ("submit", submitMs);
         print ("wait", waitMs);
@@ -131,6 +135,7 @@ struct StageProfiler {
         readbackMisses = 0;
         publishedShm = 0;
         publishedFallback = 0;
+        publishedDmabuf = 0;
     }
 };
 
@@ -490,11 +495,19 @@ struct AsyncReadback {
 
 AsyncReadback g_readback;
 SceneTransport g_transport;
+// Zero-copy path: buffers shared with the daemon (and through it with Plasma).
+anispaper::DmabufRing g_ring;
+anispaper::dmabuf::Server g_frames;
 
-// Queues the GPU-side capture of the current wallpaper frame into the PBO
-// ring (crop + flip + scale via blit, then asynchronous read).  Returns false
-// until the wallpaper framebuffer is available.
-bool captureFrame (WallpaperApplication& app, int width, int height, uint64_t seq) {
+// Rectangle of the wallpaper's own framebuffer to blit into an output frame,
+// already ordered so that the blit produces a top-down picture.
+struct CaptureSource {
+    GLuint fbo = 0;
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+
+// False until the wallpaper framebuffer is available.
+bool captureSource (WallpaperApplication& app, int width, int height, CaptureSource& out) {
     auto& renderContext = app.getRenderContext ();
     const auto& wallpapers = renderContext.getWallpapers ();
     const auto wallpaperIt = wallpapers.find ("default");
@@ -555,12 +568,66 @@ bool captureFrame (WallpaperApplication& app, int width, int height, uint64_t se
         return false;
     }
 
-    if (vflip) {
-        return g_readback.submit (wallpaper->getWallpaperFramebuffer (), sx0, sy0, sx1, sy1, seq);
-    }
     // GL textures are bottom-up; the bridge/plasma pipeline is top-down.
     // Inverting the blit's source rectangle flips on the GPU for free.
-    return g_readback.submit (wallpaper->getWallpaperFramebuffer (), sx0, sy1, sx1, sy0, seq);
+    out = {wallpaper->getWallpaperFramebuffer (), sx0, vflip ? sy0 : sy1, sx1, vflip ? sy1 : sy0};
+    return true;
+}
+
+// Queues the asynchronous CPU readback of the current frame into the PBO ring.
+bool captureFrame (WallpaperApplication& app, int width, int height, uint64_t seq) {
+    CaptureSource source;
+    return captureSource (app, width, height, source)
+        && g_readback.submit (source.fbo, source.x0, source.y0, source.x1, source.y1, seq);
+}
+
+// Draws the current frame into a free shared buffer and announces its index.
+// No CPU copy: consumers sample the same memory.
+bool publishDmabuf (WallpaperApplication& app, int width, int height, uint64_t seq) {
+    CaptureSource source;
+    const int slot = g_frames.acquire ();
+    if (slot < 0 || !captureSource (app, width, height, source)) {
+        return false;
+    }
+    glBindFramebuffer (GL_READ_FRAMEBUFFER, source.fbo);
+    glBindFramebuffer (GL_DRAW_FRAMEBUFFER, g_ring.fbo [slot]);
+    glBlitFramebuffer (source.x0, source.y0, source.x1, source.y1, 0, 0, width, height,
+                       GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    // Consumers treat the buffer as opaque; force alpha so a scene that leaves
+    // it at 0 is not shown see-through.
+    const GLfloat opaque [4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    glColorMask (GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+    glClearBufferfv (GL_COLOR, 0, opaque);
+    glColorMask (GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glBindFramebuffer (GL_FRAMEBUFFER, 0);
+    // Announce the buffer only once the GPU has finished it.  This is also the
+    // back-pressure: without a readback nothing else stops a heavy scene from
+    // queueing GPU work faster than it completes, which starves the compositor.
+    if (const GLsync done = glFenceSync (GL_SYNC_GPU_COMMANDS_COMPLETE, 0)) {
+        glClientWaitSync (done, GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000);
+        glDeleteSync (done);
+    }
+    g_frames.publish (static_cast<uint32_t> (slot), seq);
+    return true;
+}
+
+// Makes a filled transport slot visible and tells the daemon.
+void announceShmFrame (uint64_t seq) {
+    g_transport.finishWrite (seq);
+    emitJson ("{\"event\":\"frame\",\"shm\":true,\"seq\":" + ::std::to_string (seq) + "}");
+}
+
+// preview.frame / sddm.snapshot: one synchronous readback into the transport,
+// used while no per-frame readback is running.
+void readbackNow (WallpaperApplication& app, int width, int height, uint64_t seq) {
+    captureFrame (app, width, height, seq);
+    while (!g_readback.inflight.empty ()) {
+        glClientWaitSync (g_readback.inflight.front ().fence, GL_SYNC_FLUSH_COMMANDS_BIT, 100000000);
+        const uint64_t readSeq = g_readback.frontSeq ();
+        if (g_readback.consume (g_transport.slotFor (readSeq))) {
+            announceShmFrame (readSeq);
+        }
+    }
 }
 
 
@@ -779,6 +846,8 @@ int main (int argc, char* argv []) {
         bool readyEmitted = false;
         bool readbackReady = false;
         bool useTransport = false;
+        bool useDmabuf = false;
+        bool bridgeSeeded = false;
         ::std::vector<unsigned char> fallbackPixels;  // JPEG fallback only
         ::std::vector<unsigned char> fallbackRgb;     // JPEG fallback only
 
@@ -809,8 +878,30 @@ int main (int argc, char* argv []) {
                                        "falling back to JPEG over JSON\n");
                     ::fflush (stderr);
                 }
+                if (useTransport && ::getenv ("ANISPAPER_SCENE_NO_DMABUF") == nullptr) {
+                    ::std::vector<anispaper::dmabuf::Buffer> buffers;
+                    const ::std::string path
+                        = anispaper::dmabuf::socketPath ("producer-" + ::std::to_string (::getpid ()));
+                    if (g_ring.initialize (width, height, buffers) && g_frames.listen (path)) {
+                        g_frames.setBuffers (::std::move (buffers));
+                        useDmabuf = true;
+                        // The daemon derives the socket path from our pid.
+                        emitJson ("{\"event\":\"dmabuf\"}");
+                    } else {
+                        anispaper::dmabuf::closeFds (buffers);
+                        ::fprintf (stderr, "scene-engine: dmabuf export unavailable, using shared memory\n");
+                        ::fflush (stderr);
+                    }
+                }
                 emitReady ("scene");
                 return;
+            }
+            if (useDmabuf) {
+                g_frames.service ();
+                // Answered even while paused, so previews stay current.
+                if (g_frames.takeSnapshotRequest ()) {
+                    readbackNow (application, width, height, ++submitSeq);
+                }
             }
             if (g_paused) {
                 return;
@@ -827,13 +918,26 @@ int main (int argc, char* argv []) {
             lastCapture = now;
             // 1) GPU crop/flip/scale + asynchronous readPixels submit.
             const auto t0 = StageProfiler::Clock::now ();
+            ++submitSeq;
+            if (useDmabuf && publishDmabuf (application, width, height, submitSeq)) {
+                g_profiler.count (g_profiler.publishedDmabuf);
+                // One CPU copy at start-up: a snapshot that times out must find
+                // a real picture of this wallpaper, not the placeholder.
+                if (!bridgeSeeded) {
+                    bridgeSeeded = true;
+                    readbackNow (application, width, height, submitSeq);
+                    ++submitSeq;  // the capture below must not reuse that number
+                }
+            }
+            // CPU frames only while somebody reads them.
+            const bool wantCpu = !useDmabuf || g_frames.cpuNeeded ();
             const bool captureSubmitted =
-                captureFrame (application, width, height, ++submitSeq);
+                wantCpu && captureFrame (application, width, height, submitSeq);
             if (captureSubmitted) g_profiler.count (g_profiler.captureSubmitted);
             const auto t1 = StageProfiler::Clock::now ();
             // 2) The oldest readback (one frame old) should already be done.
             if (!g_readback.frontReady ()) {
-                g_profiler.count (g_profiler.readbackMisses);
+                if (wantCpu) g_profiler.count (g_profiler.readbackMisses);
                 g_profiler.sample (g_profiler.submitMs, t0, t1);
                 g_profiler.sample (g_profiler.waitMs, t1, t1);
                 g_profiler.end (t1);
@@ -849,10 +953,8 @@ int main (int argc, char* argv []) {
             const auto t3 = StageProfiler::Clock::now ();
             if (copied) {
                 if (useTransport) {
-                    g_transport.finishWrite (readSeq);
+                    announceShmFrame (readSeq);
                     g_profiler.count (g_profiler.publishedShm);
-                    emitJson ("{\"event\":\"frame\",\"shm\":true,\"seq\":"
-                              + ::std::to_string (readSeq) + "}");
                 } else {
                     g_profiler.count (g_profiler.publishedFallback);
                     const auto tj0 = StageProfiler::Clock::now ();

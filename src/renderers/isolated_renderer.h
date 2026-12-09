@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../bridge/dmabuf_relay.h"
 #include "../bridge/frame_bridge.h"
 #include "renderer.h"
 
@@ -30,6 +31,8 @@ class IsolatedRenderer final : public Renderer {
   bool waitingForSession() const override { return waitingForSession_; }
   qint64 processId() const override;
   double frameRate() const override;
+  bool hasFrame() const override;
+  bool zeroCopy() const override { return relay_ && relay_->hasProducer(); }
   void applyPlayback(int fps, double volume) override;
 
   // Set by the owner before start().  The view is mapped child memory and is
@@ -38,6 +41,9 @@ class IsolatedRenderer final : public Renderer {
       const SceneTransportView &, quint64 *)>;
   using BridgeSnapshot = std::function<QImage()>;
   void setSceneTransportCallbacks(SceneTransportSink sink, BridgeSnapshot snapshot);
+  // The per-output zero-copy relay, owned by the caller and outliving this
+  // renderer.  Without it the child's buffers are ignored.
+  void setDmabufRelay(DmabufRelay *relay);
 #ifdef ANISPAPER_ISOLATED_RENDERER_TESTING
   bool openSceneTransportForTesting(const QString &name) { return openSceneTransport(name); }
   bool hasSceneTransportForTesting() const {
@@ -55,6 +61,11 @@ class IsolatedRenderer final : public Renderer {
   bool openSceneTransport(const QString &name);
   void closeSceneTransport();
   SceneTransportPublishResult publishSceneTransportFrame();
+  void countFrame();
+  void refreshCpuFrame();
+  // Moves the newest transport frame to the bridge (`direct`) or into frame_;
+  // false when there is nothing new to take.
+  bool ingestTransportFrame(bool *direct);
   // Copies the newest published transport frame into frame_; false when no
   // new frame since the last call (or the transport is unavailable).
   bool copySceneTransportFrame();
@@ -71,6 +82,7 @@ class IsolatedRenderer final : public Renderer {
   SceneTransportView sceneTransportView_;
   SceneTransportSink sceneTransportSink_;
   BridgeSnapshot bridgeSnapshot_;
+  DmabufRelay *relay_ = nullptr;
 
   QProcess process_;
   QByteArray input_;

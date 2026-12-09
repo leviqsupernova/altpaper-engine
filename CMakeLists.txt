@@ -51,6 +51,7 @@ find_package(Qt6 6.2 REQUIRED COMPONENTS Core Network Gui OpenGL Widgets WebEngi
 find_package(KF6Auth 6.0 QUIET)
 pkg_check_modules(MPV REQUIRED IMPORTED_TARGET mpv)
 pkg_check_modules(JPEG REQUIRED IMPORTED_TARGET libjpeg)
+pkg_check_modules(EGL REQUIRED IMPORTED_TARGET egl)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
@@ -79,7 +80,7 @@ if(ANISPAPER_ENABLE_SCENE_ENGINE)
   # which a static library would drop when no symbol is referenced.
   target_link_libraries(anis-paper-scene-engine PRIVATE
       -Wl,--whole-archive wallpaperengine-core -Wl,--no-whole-archive
-      PkgConfig::JPEG)
+      PkgConfig::EGL PkgConfig::JPEG)
 endif()
 
 add_library(anispaper-bridge STATIC
@@ -196,9 +197,11 @@ add_library(anispaperframeprovider MODULE
     src/plasma/frame_image_provider.h
     src/plasma/frame_image_provider.cpp
     src/plasma/anispaper_frame_plugin.cpp
+    src/plasma/dmabuf_frame_item.h
+    src/plasma/dmabuf_frame_item.cpp
 )
 target_compile_features(anispaperframeprovider PRIVATE cxx_std_20)
-target_link_libraries(anispaperframeprovider PRIVATE anispaper-bridge Qt6::Core Qt6::Gui Qt6::Quick Qt6::Qml)
+target_link_libraries(anispaperframeprovider PRIVATE anispaper-bridge Qt6::Core Qt6::Gui Qt6::Quick Qt6::Qml PkgConfig::EGL)
 target_compile_options(anispaperframeprovider PRIVATE -Wall -Wextra -Wpedantic)
 set_target_properties(anispaperframeprovider PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY ${ANISPAPER_FRAME_QML_BUILD_DIR}
@@ -312,6 +315,11 @@ if(BUILD_TESTING)
     add_test(NAME scene_transport_bridge
         COMMAND $<TARGET_FILE:anispaper-scene-transport-bridge-test>)
   endif()
+  add_executable(anispaper-dmabuf-channel-test tests/dmabuf_channel_test.cpp)
+  target_compile_features(anispaper-dmabuf-channel-test PRIVATE cxx_std_20)
+  target_link_libraries(anispaper-dmabuf-channel-test PRIVATE anispaper-bridge Qt6::Core Qt6::Gui)
+  target_compile_options(anispaper-dmabuf-channel-test PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME dmabuf_channel COMMAND anispaper-dmabuf-channel-test)
   add_executable(anispaper-isolated-renderer-cleanup-test
       tests/isolated_renderer_cleanup_test.cpp
       src/renderers/renderer.h
@@ -411,6 +419,18 @@ if(BUILD_TESTING)
   add_dependencies(anispaper-f3-plugin-smoke anispaperframeprovider)
   add_test(NAME f3_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f3_integration.py $<TARGET_FILE:anis-paperd> $<TARGET_FILE:anispaper-f3-plugin-smoke>)
   set_tests_properties(f3_integration PROPERTIES SKIP_RETURN_CODE 77)
+  if(ANISPAPER_ENABLE_SCENE_ENGINE)
+    pkg_check_modules(GLEW REQUIRED IMPORTED_TARGET glew)
+    add_executable(anispaper-dmabuf-proof-producer tests/dmabuf_proof_producer.cpp)
+    target_compile_features(anispaper-dmabuf-proof-producer PRIVATE cxx_std_20)
+    target_link_libraries(anispaper-dmabuf-proof-producer PRIVATE glfw PkgConfig::GLEW PkgConfig::EGL)
+  endif()
+  add_executable(anispaper-dmabuf-proof-viewer tests/dmabuf_proof_viewer.cpp)
+  target_compile_features(anispaper-dmabuf-proof-viewer PRIVATE cxx_std_20)
+  target_link_libraries(anispaper-dmabuf-proof-viewer PRIVATE Qt6::Gui Qt6::Quick Qt6::Qml)
+  target_compile_definitions(anispaper-dmabuf-proof-viewer PRIVATE
+      ANISPAPER_FRAME_QML_IMPORT_PATH="${CMAKE_CURRENT_BINARY_DIR}/qml")
+  add_dependencies(anispaper-dmabuf-proof-viewer anispaperframeprovider)
   add_test(NAME f4_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f4_integration.py $<TARGET_FILE:anis-paperd>)
   set_tests_properties(f4_integration PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME audio_fps_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/audio_fps_contract.py)
