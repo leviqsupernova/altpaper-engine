@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStringList>
 #include <QVariantList>
@@ -14,9 +15,14 @@
 
 namespace {
 
-// "123" for "steam:123", empty for anything else.
-QString workshopId(const QString &catalogId) {
-  return catalogId.startsWith(QLatin1String("steam:")) ? catalogId.mid(6) : QString();
+// "123" for "steam:123" or for a folder .../workshop/content/431960/123 (downloads
+// without a Steam library are listed as custom items), empty for anything else.
+QString workshopId(const QJsonObject &item) {
+  const QString id = item.value("id").toString();
+  if (id.startsWith(QLatin1String("steam:"))) return id.mid(6);
+  static const QRegularExpression folder(
+      QStringLiteral("/workshop/content/431960/(\\d+)$"));
+  return folder.match(item.value("root").toString()).captured(1);
 }
 
 }  // namespace
@@ -70,9 +76,12 @@ void CatalogModel::setItems(const QJsonArray &items) {
   addedAt_.clear();
   for (const auto &value : all_) {
     const auto item = value.toObject();
-    const QString root = item.value("root").toString();
-    if (root.isEmpty()) continue;
-    const QFileInfo info(root);
+    QString path = item.value("root").toString();
+    // Loose videos share their custom folder as root: date those by the file.
+    const QString file = item.value("file").toString();
+    if (!file.isEmpty() && !QFileInfo::exists(path + QStringLiteral("/project.json"))) path = file;
+    if (path.isEmpty()) continue;
+    const QFileInfo info(path);
     QDateTime when = info.birthTime();
     if (!when.isValid()) when = info.lastModified();
     if (when.isValid()) addedAt_.insert(item.value("id").toString(), when.toMSecsSinceEpoch());
@@ -133,27 +142,35 @@ void CatalogModel::loadTagCache(const QString &path) {
 QStringList CatalogModel::idsMissingTags() const {
   QStringList ids;
   for (const auto &value : all_) {
-    const QString id = workshopId(value.toObject().value("id").toString());
+    const QString id = workshopId(value.toObject());
     if (!id.isEmpty() && !workshopTags_.contains(id)) ids << id;
   }
   return ids;
 }
 
-// `details` is GetPublishedFileDetails output.  Requested ids it has no tags for
-// (removed or private items) are cached as empty so they are not asked again.
+// `details` is GetPublishedFileDetails output.  Result 9 (removed) is final; any
+// other id without tags is skipped for this run only and asked again next time.
 void CatalogModel::addWorkshopTags(const QStringList &requested, const QJsonArray &details) {
   if (details.isEmpty()) return;
-  for (const auto &id : requested) workshopTags_.insert(id, {});
+  for (const auto &id : requested) {
+    workshopTags_.insert(id, {});
+    retryNextRun_.insert(id);
+  }
   for (const auto &value : details) {
     const auto detail = value.toObject();
     const QStringList tags = tagNames(detail.value("tags").toArray());
     const QString id = detail.value("publishedfileid").toVariant().toString();
-    if (!id.isEmpty()) workshopTags_.insert(id, tags);
+    const int result = detail.value("result").toInt();
+    if (id.isEmpty() || (result != 1 && result != 9)) continue;
+    workshopTags_.insert(id, tags);
+    retryNextRun_.remove(id);
   }
   if (!tagCachePath_.isEmpty()) {
     QJsonObject cache;
-    for (auto it = workshopTags_.cbegin(); it != workshopTags_.cend(); ++it)
-      cache.insert(it.key(), QJsonArray::fromStringList(it.value()));
+    for (auto it = workshopTags_.cbegin(); it != workshopTags_.cend(); ++it) {
+      if (!retryNextRun_.contains(it.key()))
+        cache.insert(it.key(), QJsonArray::fromStringList(it.value()));
+    }
     QDir().mkpath(QFileInfo(tagCachePath_).absolutePath());
     QSaveFile file(tagCachePath_);
     if (file.open(QIODevice::WriteOnly)) {
@@ -190,7 +207,7 @@ QStringList CatalogModel::tagsOf(const QJsonObject &item) const {
   for (const auto &tag : item.value("tags").toArray()) {
     if (tag.isString()) tags << tag.toString();
   }
-  for (const auto &tag : workshopTags_.value(workshopId(item.value("id").toString()))) {
+  for (const auto &tag : workshopTags_.value(workshopId(item))) {
     if (!tags.contains(tag, Qt::CaseInsensitive)) tags << tag;
   }
   return tags;

@@ -240,9 +240,10 @@ QString workshopDownloadDest(const QString &id) {
 
 // Partial downloads live next to content/, on the same disk but outside what
 // the daemon scans, until DepotDownloader finishes.
-QString depotStagingDir(const QString &id) {
-  return QDir::cleanPath(QFileInfo(workshopDownloadDest(id)).absolutePath() +
-                         QStringLiteral("/../../anispaper-staging/") + id);
+QString depotStagingDir(const QString &dest) {
+  const QFileInfo target(dest);
+  return QDir::cleanPath(target.absolutePath() + QStringLiteral("/../../anispaper-staging/") +
+                         target.fileName());
 }
 
 // The 0077 umask protects the login store; wallpapers get ordinary permissions.
@@ -1029,10 +1030,17 @@ void RpcClient::subscribeWorkshop(const QString &publishedFileId) {
   for (const QChar ch : id) {
     if (!ch.isDigit()) return;
   }
+  if (workshopInstallBusy_ && downloadId_ == id) {
+    if (!steamLoginUrl_.isEmpty()) emit steamLoginRequired(steamLoginUrl_);
+    else if (!depotProcess_) openSteamForWorkshop();
+    return;
+  }
+  const bool installed = !findInstalledWorkshopItem(id).isEmpty() ||
+                         !catalog_.itemById(QStringLiteral("steam:") + id).isEmpty();
   if (workshopInstallBusy_) {
-    if (downloadId_ == id) {
-      if (!steamLoginUrl_.isEmpty()) emit steamLoginRequired(steamLoginUrl_);
-      else if (!depotProcess_) openSteamForWorkshop();
+    if (installed) {  // leave the running download alone
+      setToast(QStringLiteral("Ese wallpaper ya está en el catálogo."));
+      emit downloadSucceeded(id);
       return;
     }
     cancelDownload();
@@ -1042,8 +1050,7 @@ void RpcClient::subscribeWorkshop(const QString &publishedFileId) {
   downloadExpectedBytes_ = expectedDownloadBytes(id);
   downloadWaitUntilMs_ = 0;
   downloadLastBytes_ = 0;
-  const QString existing = findInstalledWorkshopItem(id);
-  if (!existing.isEmpty() || !catalog_.itemById(QStringLiteral("steam:") + id).isEmpty()) {
+  if (installed) {
     finishWorkshopInstall(id, true, {});
     setToast(QStringLiteral("Ese wallpaper ya está en el catálogo."));
     return;
@@ -1147,7 +1154,9 @@ void RpcClient::setSteamLoginUrl(const QString &url) {
 // it prints a QR challenge and waits for the phone.
 void RpcClient::startDepotDownload(const QString &id, bool forceQr) {
   const QString home = steamLoginHome();
-  const QString staging = depotStagingDir(id);
+  // Fixed for this download: Steam may add a library folder while it runs.
+  const QString dest = workshopDownloadDest(id);
+  const QString staging = depotStagingDir(dest);
   if (!QDir().mkpath(home) ||
       !QFile::setPermissions(home, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                                        QFileDevice::ExeOwner) ||
@@ -1179,12 +1188,13 @@ void RpcClient::startDepotDownload(const QString &id, bool forceQr) {
   const bool usedQr = account.isEmpty();
   connect(process, &QProcess::readyRead, this, &RpcClient::readDepotOutput);
   connect(process, &QProcess::finished, this,
-          [this, id, usedQr](int code, QProcess::ExitStatus status) {
-            finishDepotDownload(id, usedQr, status == QProcess::NormalExit && code == 0);
+          [this, id, dest, usedQr](int code, QProcess::ExitStatus status) {
+            finishDepotDownload(id, dest, usedQr, status == QProcess::NormalExit && code == 0);
           });
-  connect(process, &QProcess::errorOccurred, this, [this, id, usedQr](QProcess::ProcessError e) {
-    if (e == QProcess::FailedToStart) finishDepotDownload(id, usedQr, false);
-  });
+  connect(process, &QProcess::errorOccurred, this,
+          [this, id, dest, usedQr](QProcess::ProcessError e) {
+            if (e == QProcess::FailedToStart) finishDepotDownload(id, dest, usedQr, false);
+          });
   setDownload(true, -1, QStringLiteral("Conectando con Steam…"));
   loginTimeout_.start();
   process->start(depotDownloaderBinary(), args);
@@ -1221,7 +1231,8 @@ void RpcClient::readDepotOutput() {
   if (depotOutput_.size() > 65536) depotOutput_ = depotOutput_.right(32768);
 }
 
-void RpcClient::finishDepotDownload(const QString &id, bool usedQr, bool exitedOk) {
+void RpcClient::finishDepotDownload(const QString &id, const QString &dest, bool usedQr,
+                                    bool exitedOk) {
   if (!depotProcess_ || downloadId_ != id) return;
   readDepotOutput();
   depotProcess_->deleteLater();
@@ -1231,12 +1242,17 @@ void RpcClient::finishDepotDownload(const QString &id, bool usedQr, bool exitedO
   const QString output = QString::fromUtf8(depotOutput_);
   depotOutput_.clear();
 
+  // An account without Wallpaper Engine would be reused for ever: forget it so
+  // the next try offers a new QR.
+  if (output.contains(QLatin1String("App 431960")) &&
+      output.contains(QLatin1String("is not available from this account")))
+    QDir(steamLoginHome() + QStringLiteral("/data/IsolatedStorage")).removeRecursively();
   // Revoked or expired login: DepotDownloader has dropped it, ask for a new scan.
   if (!usedQr && output.contains(QLatin1String("Access token was rejected"))) {
     startDepotDownload(id, true);
     return;
   }
-  if (exitedOk && installDownload(depotStagingDir(id), workshopDownloadDest(id))) {
+  if (exitedOk && installDownload(depotStagingDir(dest), dest)) {
     finishWorkshopInstall(id, true, {});
     return;
   }

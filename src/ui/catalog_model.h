@@ -72,5 +72,6 @@ class CatalogModel : public QAbstractListModel {
   QString sortMode_;
   QString tagCachePath_;
   QHash<QString, QStringList> workshopTags_;  // by Workshop id
+  QSet<QString> retryNextRun_;                // not written to the cache
   QHash<QString, qint64> addedAt_;            // by catalog id
 };

@@ -186,7 +186,7 @@ class RpcClient : public QObject {
   void showWorkshopResults(const QJsonArray &results);
   void startDepotDownload(const QString &id, bool forceQr);
   void readDepotOutput();
-  void finishDepotDownload(const QString &id, bool usedQr, bool exitedOk);
+  void finishDepotDownload(const QString &id, const QString &dest, bool usedQr, bool exitedOk);
   void stopDepot();
   void setSteamLoginUrl(const QString &url);
   void openSteamForWorkshop();

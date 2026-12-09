@@ -91,6 +91,19 @@ static QStringList idsOf(const QVariantList &rows) {
   return out;
 }
 
+static QByteArray readFile(const QString &path) {
+  QFile file(path);
+  REQUIRE(file.open(QIODevice::ReadOnly));
+  return file.readAll();
+}
+
+static void writeFile(const QString &path, const QByteArray &data) {
+  QDir().mkpath(QFileInfo(path).absolutePath());
+  QFile file(path);
+  REQUIRE(file.open(QIODevice::WriteOnly));
+  file.write(data);
+}
+
 static void testCatalog(const QString &dir) {
   const auto item = [&dir](const QString &id, const QString &title, const QString &type,
                            const QStringList &tags) {
@@ -124,8 +137,18 @@ static void testCatalog(const QString &dir) {
     for (const auto &tag : tags) array.append(QJsonObject{{"tag", tag}});
     return QJsonObject{{"publishedfileid", id}, {"result", 1}, {"tags", array}};
   };
-  model.addWorkshopTags({"1", "2"}, QJsonArray{detail("1", {"Animal", "3840 x 2160"})});
-  REQUIRE(model.idsMissingTags().isEmpty());  // a removed item is not asked again
+  const auto error = [](const QString &id, int result) {
+    return QJsonObject{{"publishedfileid", id}, {"result", result}};
+  };
+  model.addWorkshopTags({"1", "2", "7"}, QJsonArray{detail("1", {"Animal", "3840 x 2160"}),
+                                                    error("2", 9), error("7", 2)});
+  REQUIRE(model.idsMissingTags().isEmpty());  // nothing is asked twice in one run
+
+  CatalogModel later;
+  later.loadTagCache(cache);
+  later.setItems(QJsonArray{items.at(0), items.at(1),
+                            QJsonObject{{"id", "steam:7"}, {"title", "t"}}});
+  REQUIRE(later.idsMissingTags() == QStringList{"7"});  // 2 is gone for good, 7 is not
 
   CatalogModel offline;  // second run: everything comes from the cache
   offline.loadTagCache(cache);
@@ -158,19 +181,22 @@ static void testCatalog(const QString &dir) {
   REQUIRE(idsOf(offline.visibleItems()) == QStringList({"custom:x", "steam:1", "steam:2"}));
   offline.setSortMode("recent");
   REQUIRE(idsOf(offline.visibleItems()) == QStringList({"custom:x", "steam:2", "steam:1"}));
-}
+  offline.setSortMode({});
 
-static QByteArray readFile(const QString &path) {
-  QFile file(path);
-  REQUIRE(file.open(QIODevice::ReadOnly));
-  return file.readAll();
-}
-
-static void writeFile(const QString &path, const QByteArray &data) {
-  QDir().mkpath(QFileInfo(path).absolutePath());
-  QFile file(path);
-  REQUIRE(file.open(QIODevice::WriteOnly));
-  file.write(data);
+  const QString own = dir + "/anispaper/workshop/steamapps/workshop/content/431960/1";
+  const QString folder = dir + "/videos";
+  QDir().mkpath(own);
+  QDir().mkpath(folder);
+  QThread::msleep(30);
+  const QJsonObject older{{"id", "custom:old"}, {"title", "old"}, {"root", own}};
+  QThread::msleep(30);
+  writeFile(folder + "/new.mp4", "x");
+  offline.setItems(QJsonArray{
+      older, QJsonObject{{"id", "custom:new"}, {"title", "new"}, {"root", folder},
+                         {"file", folder + "/new.mp4"}}});
+  REQUIRE(offline.visibleItems().first().toMap().value("resolution").toString() == "3840 x 2160");
+  offline.setSortMode("recent");
+  REQUIRE(idsOf(offline.visibleItems()) == QStringList({"custom:new", "custom:old"}));
 }
 
 static const QString url1 = QStringLiteral("https://s.team/q/1/1234567890123456789");
@@ -284,10 +310,11 @@ echo "Total downloaded: 1 bytes"
   client.subscribeWorkshop("3");
   waitFor([&] { return !failed.isEmpty(); });
   REQUIRE(failed.first().startsWith("3 ") && failed.first().contains("not available"));
-
-  QFile::remove(stored);
+  REQUIRE(!QFileInfo::exists(stored));
   client.subscribeWorkshop("4");  // never approved on the phone
   waitFor([&] { return urls.size() == 2; });
+  client.subscribeWorkshop("1");
+  REQUIRE(failed.size() == 1 && succeeded.last() == "1" && client.downloadActive());
   client.cancelDownload();
   REQUIRE(failed.size() == 2 && failed.last().startsWith("4 "));
   REQUIRE(client.steamLoginUrl().isEmpty() && !client.downloadActive());
