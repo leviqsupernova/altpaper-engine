@@ -21,6 +21,15 @@ QString workshopId(const QString &catalogId) {
 
 }  // namespace
 
+QStringList tagNames(const QJsonArray &tags) {
+  QStringList names;
+  for (const auto &tag : tags) {
+    const QString name = tag.toObject().value("tag").toString();
+    if (!name.isEmpty()) names << name;
+  }
+  return names;
+}
+
 CatalogModel::CatalogModel(QObject *parent) : QAbstractListModel(parent) {}
 
 int CatalogModel::rowCount(const QModelIndex &parent) const {
@@ -137,11 +146,7 @@ void CatalogModel::addWorkshopTags(const QStringList &requested, const QJsonArra
   for (const auto &id : requested) workshopTags_.insert(id, {});
   for (const auto &value : details) {
     const auto detail = value.toObject();
-    QStringList tags;
-    for (const auto &tag : detail.value("tags").toArray()) {
-      const QString name = tag.toObject().value("tag").toString();
-      if (!name.isEmpty()) tags << name;
-    }
+    const QStringList tags = tagNames(detail.value("tags").toArray());
     const QString id = detail.value("publishedfileid").toVariant().toString();
     if (!id.isEmpty()) workshopTags_.insert(id, tags);
   }
@@ -160,7 +165,7 @@ void CatalogModel::addWorkshopTags(const QStringList &requested, const QJsonArra
 }
 
 QStringList CatalogModel::resolutionTags() {
-  return {"Standard Definition", "1280 x 720", "1366 x 768", "1920 x 1080", "2560 x 1440",
+  static const QStringList tags{"Standard Definition", "1280 x 720", "1366 x 768", "1920 x 1080", "2560 x 1440",
           "3840 x 2160", "Ultrawide Standard Definition", "Ultrawide 2560 x 1080",
           "Ultrawide 3440 x 1440", "Dual Standard Definition", "Dual 3840 x 1080",
           "Dual 5120 x 1440", "Dual 7680 x 2160", "Triple Standard Definition",
@@ -168,6 +173,7 @@ QStringList CatalogModel::resolutionTags() {
           "Triple 11520 x 2160", "Portrait Standard Definition", "Portrait 720 x 1280",
           "Portrait 1080 x 1920", "Portrait 1440 x 2560", "Portrait 2160 x 3840",
           "Other resolution", "Dynamic resolution"};
+  return tags;
 }
 
 QJsonObject CatalogModel::itemById(const QString &id) const {
@@ -229,10 +235,12 @@ void CatalogModel::rebuild() {
     const auto item = value.toObject();
     const auto type = item.value("type").toString();
     const QStringList tags = tagsOf(item);
-    const QString haystack = item.value("title").toString() + QLatin1Char(' ') +
-                             item.value("id").toString() + QLatin1Char(' ') + type +
-                             QLatin1Char(' ') + tags.join(QLatin1Char(' '));
-    if (!needle.isEmpty() && !haystack.toLower().contains(needle)) continue;
+    if (!needle.isEmpty()) {
+      const QString haystack = item.value("title").toString() + QLatin1Char(' ') +
+                               item.value("id").toString() + QLatin1Char(' ') + type +
+                               QLatin1Char(' ') + tags.join(QLatin1Char(' '));
+      if (!haystack.toLower().contains(needle)) continue;
+    }
     if (!typeFilter_.isEmpty() && type.compare(typeFilter_, Qt::CaseInsensitive) != 0) continue;
     if (!resolutionFilter_.isEmpty() && !tags.contains(resolutionFilter_, Qt::CaseInsensitive))
       continue;

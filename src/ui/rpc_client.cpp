@@ -4,7 +4,6 @@
 #include <climits>
 #include <sys/stat.h>
 #include <zlib.h>
-#include <QApplication>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -66,27 +65,6 @@ QString previewUrl(const QString &path) {
   query.addQueryItem(QStringLiteral("p"), info.canonicalFilePath());
   url.setQuery(query);
   return QString::fromLatin1(url.toEncoded());
-}
-
-QString pendingWorkshopPath() {
-  return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
-         QStringLiteral("/anispaper/pending-workshop-id");
-}
-
-void savePendingWorkshop(const QString &id) {
-  if (id.isEmpty()) return;
-  QDir().mkpath(QFileInfo(pendingWorkshopPath()).absolutePath());
-  QFile file(pendingWorkshopPath());
-  if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
-  file.write(id.toUtf8());
-}
-
-void clearPendingWorkshop() { QFile::remove(pendingWorkshopPath()); }
-
-QString loadPendingWorkshop() {
-  QFile file(pendingWorkshopPath());
-  if (!file.open(QIODevice::ReadOnly)) return {};
-  return QString::fromUtf8(file.readAll()).trimmed();
 }
 
 QString depotDownloaderBinary() {
@@ -283,20 +261,6 @@ void makeReadable(const QString &dir) {
   }
 }
 
-bool installDownload(const QString &staging, const QString &dest) {
-  QDir(staging + QStringLiteral("/.DepotDownloader")).removeRecursively();
-  if (!QDir(staging).exists() || QDir(staging).isEmpty()) return false;
-  makeReadable(staging);
-  QDir().mkpath(QFileInfo(dest).absolutePath());
-  if (QFileInfo::exists(dest) && !QDir().rmdir(dest)) {
-    // An incomplete earlier copy: keep it out of the way instead of deleting it.
-    const QString aside = staging + QStringLiteral(".previous");
-    QDir(aside).removeRecursively();
-    if (!QDir().rename(dest, aside)) return false;
-  }
-  return QDir().rename(staging, dest);
-}
-
 QProcessEnvironment depotEnvironment() {
   QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
   for (const auto &name : {"LD_LIBRARY_PATH", "LD_PRELOAD", "QT_PLUGIN_PATH",
@@ -344,6 +308,20 @@ QString findInstalledWorkshopItem(const QString &id) {
     if (!found.isEmpty()) return found;
   }
   return {};
+}
+
+bool installDownload(const QString &staging, const QString &dest) {
+  QDir(staging + QStringLiteral("/.DepotDownloader")).removeRecursively();
+  if (findProjectJsonDir(staging).isEmpty()) return false;
+  makeReadable(staging);
+  QDir().mkpath(QFileInfo(dest).absolutePath());
+  if (QFileInfo::exists(dest) && !QDir().rmdir(dest)) {
+    // An incomplete earlier copy: keep it out of the way instead of deleting it.
+    const QString aside = staging + QStringLiteral(".previous");
+    QDir(aside).removeRecursively();
+    if (!QDir().rename(dest, aside)) return false;
+  }
+  return QDir().rename(staging, dest);
 }
 
 qint64 directoryBytes(const QString &path) {
@@ -438,23 +416,11 @@ void ensureWallpaperEngineVisibleToSteam() {
   }
 }
 
-const QList<std::pair<QString, QStringList>> &workshopTagTable() {
-  // Copied from declaredTags.readytouse_tags on the live browse page of app 431960.
-  static const QList<std::pair<QString, QStringList>> table{
-      {"Type", {"Scene", "Video", "Application", "Web"}},
-      {"Genre",
-       {"Abstract", "Animal", "Anime", "Cartoon", "CGI", "Cyberpunk", "Fantasy", "Game", "Girls",
-        "Guys", "Landscape", "Medieval", "Memes", "MMD", "Music", "Nature", "Pixel art",
-        "Relaxing", "Retro", "Sci-Fi", "Sports", "Technology", "Television", "Vehicle",
-        "Unspecified"}},
-      {"Resolution", CatalogModel::resolutionTags()},
-      {"Category", {"Wallpaper", "Preset", "Asset"}},
-      {"Miscellaneous",
-       {"Approved", "Audio responsive", "3D", "Customizable", "Puppet Warp", "HDR",
-        "Media Integration", "User Shortcut", "Video Texture", "Asset Pack"}},
-  };
-  return table;
-}
+constexpr std::pair<const char *, const char *> workshopSorts[] = {
+    {"trend", "Most popular"},          {"mostrecent", "Most recent"},
+    {"totaluniquesubscribers", "Most subscribed"}, {"toprated", "Top rated"},
+    {"textsearch", "Text relevance"}};
+constexpr int trendPeriods[] = {1, 7, 30, 90, 180, 365};  // days
 
 QByteArray browserUserAgent() {
   return QByteArrayLiteral("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -466,16 +432,27 @@ QString tagCachePath() {
          QStringLiteral("/anispaper/workshop-tags.json");
 }
 
+// The rows of a GetPublishedFileDetails reply; empty on any error.
+QJsonArray fileDetails(QNetworkReply *reply) {
+  if (reply->error() != QNetworkReply::NoError) return {};
+  return QJsonDocument::fromJson(reply->readAll())
+      .object()
+      .value(QStringLiteral("response"))
+      .toObject()
+      .value(QStringLiteral("publishedfiledetails"))
+      .toArray();
+}
+
 }  // namespace
 
 QUrl workshopBrowseUrl(const QString &query, int page, const QSet<QString> &ratings,
                        const QStringList &tags, const QString &sort, int days) {
   const QString needle = query.trimmed();
-  static const QStringList sorts{"trend", "mostrecent", "totaluniquesubscribers", "toprated",
-                                 "textsearch"};
   QString order = sort;
   if (order.isEmpty() && !needle.isEmpty()) order = QStringLiteral("textsearch");
-  if (!sorts.contains(order) || (order == QLatin1String("textsearch") && needle.isEmpty()))
+  const bool known = std::any_of(std::begin(workshopSorts), std::end(workshopSorts),
+                                 [&order](const auto &s) { return order == QLatin1String(s.first); });
+  if (!known || (order == QLatin1String("textsearch") && needle.isEmpty()))
     order = QStringLiteral("trend");
 
   QUrlQuery items;
@@ -484,8 +461,9 @@ QUrl workshopBrowseUrl(const QString &query, int page, const QSet<QString> &rati
   items.addQueryItem(QStringLiteral("p"), QString::number(qMax(1, page)));
   items.addQueryItem(QStringLiteral("browsesort"), order);
   if (order == QLatin1String("trend")) {
-    static const QList<int> periods{1, 7, 30, 90, 180, 365};
-    items.addQueryItem(QStringLiteral("days"), QString::number(periods.contains(days) ? days : 7));
+    const bool listed =
+        std::find(std::begin(trendPeriods), std::end(trendPeriods), days) != std::end(trendPeriods);
+    items.addQueryItem(QStringLiteral("days"), QString::number(listed ? days : 7));
   }
   const auto encoded = [](const QString &value) {
     return QString::fromLatin1(QUrl::toPercentEncoding(value));
@@ -719,36 +697,31 @@ RpcClient::RpcClient(QObject *parent) : QObject(parent) {
 }
 
 void RpcClient::setFilter(const QString &filter) {
-  if (filter_ == filter) return;
-  filter_ = filter;
-  catalog_.setFilter(filter_);
+  if (catalog_.filter() == filter) return;
+  catalog_.setFilter(filter);
   emit filterChanged();
 }
 
 void RpcClient::setTypeFilter(const QString &type) {
-  if (typeFilter_ == type) return;
-  typeFilter_ = type;
+  if (catalog_.typeFilter() == type) return;
   catalog_.setTypeFilter(type);
   emit filterChanged();
 }
 
 void RpcClient::setTagFilter(const QStringList &tags) {
-  if (tagFilter_ == tags) return;
-  tagFilter_ = tags;
+  if (catalog_.tagFilter() == tags) return;
   catalog_.setTagFilter(tags);
   emit filterChanged();
 }
 
 void RpcClient::setResolutionFilter(const QString &resolution) {
-  if (resolutionFilter_ == resolution) return;
-  resolutionFilter_ = resolution;
+  if (catalog_.resolutionFilter() == resolution) return;
   catalog_.setResolutionFilter(resolution);
   emit filterChanged();
 }
 
 void RpcClient::setSortMode(const QString &mode) {
-  if (sortMode_ == mode) return;
-  sortMode_ = mode;
+  if (catalog_.sortMode() == mode) return;
   catalog_.setSortMode(mode);
   emit filterChanged();
 }
@@ -1062,7 +1035,7 @@ void RpcClient::subscribeWorkshop(const QString &publishedFileId) {
       else if (!depotProcess_) openSteamForWorkshop();
       return;
     }
-    finishWorkshopInstall(downloadId_, false, QStringLiteral("cancel"));
+    cancelDownload();
   }
   workshopInstallBusy_ = true;
   downloadId_ = id;
@@ -1071,12 +1044,10 @@ void RpcClient::subscribeWorkshop(const QString &publishedFileId) {
   downloadLastBytes_ = 0;
   const QString existing = findInstalledWorkshopItem(id);
   if (!existing.isEmpty() || !catalog_.itemById(QStringLiteral("steam:") + id).isEmpty()) {
-    clearPendingWorkshop();
     finishWorkshopInstall(id, true, {});
     setToast(QStringLiteral("Ese wallpaper ya está en el catálogo."));
     return;
   }
-  savePendingWorkshop(id);
   setDownload(true, 0, QStringLiteral("Preparando descarga…"));
   setToast(QStringLiteral("Descargando wallpaper…"));
   lastSteamPokeMs_ = 0;
@@ -1084,7 +1055,6 @@ void RpcClient::subscribeWorkshop(const QString &publishedFileId) {
   if (QFileInfo(depotDownloaderBinary()).isExecutable()) {
     startDepotDownload(id, false);
   } else {
-    ensureWallpaperEngineVisibleToSteam();
     startSteamClientWait(id);
   }
 }
@@ -1097,8 +1067,6 @@ void RpcClient::finishWorkshopInstall(QString id, bool ok, const QString &detail
   downloadId_.clear();
   stopDepot();
   stopUgcProcess();
-  const bool cancelled = detail.contains(QStringLiteral("cancel"), Qt::CaseInsensitive);
-  if (ok || cancelled) clearPendingWorkshop();
   if (!ok) {
     setDownload(false, 0, {});
     const QString error =
@@ -1119,13 +1087,6 @@ void RpcClient::finishWorkshopInstall(QString id, bool ok, const QString &detail
   setToast(QStringLiteral("Listo — %1 ya está en el catálogo.").arg(id));
   emit downloadSucceeded(id);
   QTimer::singleShot(1400, this, [this] { setDownload(false, 0, {}); });
-}
-
-void RpcClient::resumePendingWorkshop() {
-  if (workshopInstallBusy_) return;
-  const QString id = loadPendingWorkshop();
-  if (id.isEmpty()) return;
-  subscribeWorkshop(id);
 }
 
 QNetworkReply *RpcClient::requestFileDetails(const QStringList &ids) {
@@ -1150,14 +1111,8 @@ void RpcClient::fetchCatalogTags() {
   connect(reply, &QNetworkReply::finished, this, [this, reply, ids] {
     tagsReply_.clear();
     reply->deleteLater();
-    if (reply->error() != QNetworkReply::NoError) return;  // retried on the next catalog load
-    const auto details = QJsonDocument::fromJson(reply->readAll())
-                             .object()
-                             .value(QStringLiteral("response"))
-                             .toObject()
-                             .value(QStringLiteral("publishedfiledetails"))
-                             .toArray();
-    if (details.isEmpty()) return;
+    const auto details = fileDetails(reply);
+    if (details.isEmpty()) return;  // retried on the next catalog load
     catalog_.addWorkshopTags(ids, details);
     fetchCatalogTags();
   });
@@ -1169,13 +1124,7 @@ void RpcClient::fetchDownloadSize(const QString &id) {
   connect(reply, &QNetworkReply::finished, this, [this, reply, id] {
     reply->deleteLater();
     if (!workshopInstallBusy_ || downloadId_ != id) return;
-    if (reply->error() != QNetworkReply::NoError) return;
-    const auto document = QJsonDocument::fromJson(reply->readAll());
-    const auto details = document.object()
-                             .value(QStringLiteral("response"))
-                             .toObject()
-                             .value(QStringLiteral("publishedfiledetails"))
-                             .toArray();
+    const auto details = fileDetails(reply);
     if (details.isEmpty()) return;
     const qint64 size =
         details.at(0).toObject().value(QStringLiteral("file_size")).toVariant().toLongLong();
@@ -1287,13 +1236,11 @@ void RpcClient::finishDepotDownload(const QString &id, bool usedQr, bool exitedO
     startDepotDownload(id, true);
     return;
   }
-  if (exitedOk && !output.contains(QLatin1String("Unable to locate manifest ID")) &&
-      installDownload(depotStagingDir(id), workshopDownloadDest(id))) {
+  if (exitedOk && installDownload(depotStagingDir(id), workshopDownloadDest(id))) {
     finishWorkshopInstall(id, true, {});
     return;
   }
   if (steamClientLoggedOn()) {
-    ensureWallpaperEngineVisibleToSteam();
     startSteamClientWait(id);
     return;
   }
@@ -1402,6 +1349,7 @@ void RpcClient::startSteamClientWait(const QString &id) {
     return;
   }
   if (downloadWaitUntilMs_ == 0) {
+    ensureWallpaperEngineVisibleToSteam();
     downloadWaitUntilMs_ = QDateTime::currentMSecsSinceEpoch() + 12 * 60 * 1000;
     downloadLastBytes_ = workshopBytesOnDisk(id);
     lastSteamPokeMs_ = QDateTime::currentMSecsSinceEpoch();
@@ -1494,22 +1442,37 @@ void RpcClient::startUgcDownload(const QString &id) {
   }
 }
 
+// Tag strings copied from declaredTags.readytouse_tags on the live browse page.
 QVariantList RpcClient::workshopTagGroups() const {
-  QVariantList groups;
-  for (const auto &[category, tags] : workshopTagTable())
-    groups.append(QVariantMap{{"category", category}, {"tags", tags}});
-  return groups;
+  const auto group = [](const char *category, const QStringList &tags) {
+    return QVariantMap{{"category", QString::fromLatin1(category)}, {"tags", tags}};
+  };
+  return {
+      group("Type", {"Scene", "Video", "Application", "Web"}),
+      group("Genre",
+            {"Abstract", "Animal", "Anime", "Cartoon", "CGI", "Cyberpunk", "Fantasy", "Game",
+             "Girls", "Guys", "Landscape", "Medieval", "Memes", "MMD", "Music", "Nature",
+             "Pixel art", "Relaxing", "Retro", "Sci-Fi", "Sports", "Technology", "Television",
+             "Vehicle", "Unspecified"}),
+      group("Resolution", CatalogModel::resolutionTags()),
+      group("Category", {"Wallpaper", "Preset", "Asset"}),
+      group("Miscellaneous",
+            {"Approved", "Audio responsive", "3D", "Customizable", "Puppet Warp", "HDR",
+             "Media Integration", "User Shortcut", "Video Texture", "Asset Pack"})};
 }
 
 QVariantList RpcClient::workshopSortOptions() const {
-  const auto option = [](const char *id, const char *label) {
-    return QVariantMap{{"id", QString::fromLatin1(id)}, {"label", QString::fromLatin1(label)}};
-  };
-  QVariantMap trend = option("trend", "Most popular");
-  trend.insert("periods", QVariantList{1, 7, 30, 90, 180, 365});
-  return {trend, option("mostrecent", "Most recent"),
-          option("totaluniquesubscribers", "Most subscribed"), option("toprated", "Top rated"),
-          option("textsearch", "Text relevance")};
+  QVariantList options;
+  for (const auto &[id, label] : workshopSorts) {
+    QVariantMap option{{"id", QString::fromLatin1(id)}, {"label", QString::fromLatin1(label)}};
+    if (QLatin1String(id) == QLatin1String("trend")) {
+      QVariantList periods;
+      for (const int days : trendPeriods) periods << days;
+      option.insert("periods", periods);
+    }
+    options << option;
+  }
+  return options;
 }
 
 void RpcClient::searchWorkshop(const QString &query, int page, const QString &ratings,
@@ -1581,11 +1544,8 @@ void RpcClient::showWorkshopResults(const QJsonArray &results) {
     QString type = QStringLiteral("static");
     const auto tagArray = object.value(QStringLiteral("tags")).toArray();
     const QString rating = ratingFromTagList(tagArray);
-    QStringList tags;
-    for (const auto &tagValue : tagArray) {
-      const QString tag = tagValue.toObject().value(QStringLiteral("tag")).toString();
-      if (tag.isEmpty()) continue;
-      tags << tag;
+    const QStringList tags = tagNames(tagArray);
+    for (const auto &tag : tags) {
       const QString lower = tag.toLower();
       if (lower == QLatin1String("scene") || lower == QLatin1String("video") ||
           lower == QLatin1String("web"))

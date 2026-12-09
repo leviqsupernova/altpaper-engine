@@ -9,6 +9,9 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+// Names out of Steam's [{"tag": name}, ...] arrays.
+QStringList tagNames(const QJsonArray &tags);
+
 class CatalogModel : public QAbstractListModel {
   Q_OBJECT
   Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
@@ -30,6 +33,11 @@ class CatalogModel : public QAbstractListModel {
 
   void setItems(const QJsonArray &items);
   void setFavorites(const QStringList &favorites);
+  QString filter() const { return filter_; }
+  QString typeFilter() const { return typeFilter_; }
+  QStringList tagFilter() const { return tagFilter_; }
+  QString resolutionFilter() const { return resolutionFilter_; }
+  QString sortMode() const { return sortMode_; }
   void setFilter(const QString &filter);
   void setTypeFilter(const QString &type);
   void setTagFilter(const QStringList &tags);

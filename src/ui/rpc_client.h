@@ -76,11 +76,11 @@ class RpcClient : public QObject {
   bool applying() const { return applying_; }
   QString statusLine() const { return statusLine_; }
   QString toast() const { return toast_; }
-  QString filter() const { return filter_; }
-  QString typeFilter() const { return typeFilter_; }
-  QStringList tagFilter() const { return tagFilter_; }
-  QString resolutionFilter() const { return resolutionFilter_; }
-  QString sortMode() const { return sortMode_; }
+  QString filter() const { return catalog_.filter(); }
+  QString typeFilter() const { return catalog_.typeFilter(); }
+  QStringList tagFilter() const { return catalog_.tagFilter(); }
+  QString resolutionFilter() const { return catalog_.resolutionFilter(); }
+  QString sortMode() const { return catalog_.sortMode(); }
   QString selectedId() const { return selectedId_; }
   QString selectedOutput() const { return selectedOutput_; }
   QVariantList monitors() const { return monitors_; }
@@ -197,7 +197,6 @@ class RpcClient : public QObject {
   void setDownload(bool active, int percent, const QString &label);
   void pollDownloadProgress();
   void startSteamClientWait(const QString &id);
-  void resumePendingWorkshop();
   void fetchDownloadSize(const QString &id);
   void fetchCatalogTags();
   QNetworkReply *requestFileDetails(const QStringList &ids);
@@ -216,11 +215,6 @@ class RpcClient : public QObject {
   bool bootstrapping_ = false;
   QString statusLine_ = QStringLiteral("Buscando anis-paperd…");
   QString toast_;
-  QString filter_;
-  QString typeFilter_;
-  QStringList tagFilter_;
-  QString resolutionFilter_;
-  QString sortMode_;
   QString selectedId_;
   QString selectedOutput_;
   QVariantList monitors_;
