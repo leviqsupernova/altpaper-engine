@@ -51,6 +51,7 @@ find_package(Qt6 6.2 REQUIRED COMPONENTS Core Network Gui OpenGL Widgets WebEngi
 find_package(KF6Auth 6.0 QUIET)
 pkg_check_modules(MPV REQUIRED IMPORTED_TARGET mpv)
 pkg_check_modules(JPEG REQUIRED IMPORTED_TARGET libjpeg)
+find_package(ZLIB REQUIRED)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
@@ -173,6 +174,7 @@ target_link_libraries(anis-paper-ui PRIVATE
     Qt6::Widgets
     Qt6::WebEngineWidgets
     Qt6::WebChannel
+    ZLIB::ZLIB
 )
 target_compile_options(anis-paper-ui PRIVATE -Wall -Wextra -Wpedantic)
 target_compile_definitions(anis-paper-ui PRIVATE
@@ -424,7 +426,9 @@ if(BUILD_TESTING)
       src/ui/catalog_model.h src/ui/catalog_model.cpp)
   target_compile_features(anispaper-ui-backend-test PRIVATE cxx_std_20)
   target_include_directories(anispaper-ui-backend-test PRIVATE src/ui)
-  target_link_libraries(anispaper-ui-backend-test PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Widgets)
+  target_link_libraries(anispaper-ui-backend-test PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Widgets ZLIB::ZLIB)
+  target_compile_definitions(anispaper-ui-backend-test PRIVATE
+      DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
   add_test(NAME ui_backend COMMAND anispaper-ui-backend-test)
   add_test(NAME signal_shutdown_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/signal_shutdown_contract.py)
 endif()
