@@ -1179,6 +1179,10 @@ bool RpcClient::signedIn() const { return !rememberedSteamAccount().isEmpty(); }
 
 void RpcClient::signOut() {
   if (depotProcess_) cancelDownload();  // it would write the login back
+  forgetSteamLogin();
+}
+
+void RpcClient::forgetSteamLogin() {
   QDir(steamLoginHome() + QStringLiteral("/data/IsolatedStorage")).removeRecursively();
   emit signedInChanged();
 }
@@ -1338,8 +1342,7 @@ void RpcClient::finishDepotDownload(const QString &id, const QString &dest, bool
   // the next try offers a new QR.
   const bool notOwned = output.contains(QLatin1String("App 431960")) &&
                         output.contains(QLatin1String("is not available from this account"));
-  if (notOwned)
-    QDir(steamLoginHome() + QStringLiteral("/data/IsolatedStorage")).removeRecursively();
+  if (notOwned) forgetSteamLogin();
   // Revoked or expired login: DepotDownloader has dropped it, ask for a new scan.
   if (!usedQr && output.contains(QLatin1String("Access token was rejected"))) {
     startDepotDownload(id, true);

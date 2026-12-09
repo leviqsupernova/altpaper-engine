@@ -213,6 +213,7 @@ class RpcClient : public QObject {
   void readDepotOutput();
   void finishDepotDownload(const QString &id, const QString &dest, bool usedQr, bool exitedOk);
   void stopDepot();
+  void forgetSteamLogin();
   void setSteamLoginUrl(const QString &url);
   void openSteamForWorkshop();
   void startUgcDownload(const QString &id);

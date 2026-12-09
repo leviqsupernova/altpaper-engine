@@ -284,9 +284,9 @@
 
   // The client does the filtering and sorting; the answer comes with catalogChanged.
   let glideNext = false;
-  function filterLibrary(change) {
+  function filterLibrary(change, animate = true) {
     change();
-    glideNext = true;
+    glideNext = animate;
     pushFilters();
     libraryRail();
     activeBar($("#libActive"), S.lib, filterLibrary);
@@ -606,8 +606,7 @@
   }
 
   function startGet(item) {
-    S.dl = { id: item.id, title: item.title, size: item.fileSize || 0 };
-    S.pending = S.dl;
+    S.dl = S.pending = item;
     client.subscribeWorkshop(item.id);
     paintCards();
     syncDownload();
@@ -621,7 +620,7 @@
     $("#dlName").textContent = S.dl.title;
     $("#dlFill").style.width = Math.max(0, percent) + "%";
     $("#dlPct").textContent = percent < 0 ? downloadStatus(client.downloadLabel)
-      : percent + "%" + (S.dl.size ? " of " + Math.max(1, Math.round(S.dl.size / 1048576)) + " MB" : "");
+      : percent + "%" + (S.dl.fileSize ? " of " + Math.max(1, Math.round(S.dl.fileSize / 1048576)) + " MB" : "");
     $$("#wsGrid .card.loading .cardbar i").forEach((i) => { i.style.width = Math.max(0, percent) + "%"; });
   }
 
@@ -707,7 +706,7 @@
     openLogin("waiting");
     // The client may still be waiting on the Steam app for this id and would
     // ignore the request; cancel first, so a new code is asked for.
-    const item = { id: S.pending.id, title: S.pending.title, fileSize: S.pending.size };
+    const item = S.pending;
     client.cancelDownload(() => startGet(item));
   }
 
@@ -740,7 +739,8 @@
     const monitors = await call("monitor.list");
     if (!monitors.error) S.monitors = monitors.result || [];
     const layout = await call("layout.get");
-    if (!layoutBusy) S.layout = layout.error ? null : layout.result;
+    // Only "method not found" means no placement; a passing error keeps the last layout.
+    if (!layoutBusy && (!layout.error || layout.code === -32601)) S.layout = layout.error ? null : layout.result;
     renderDetail();
     drawScreens();
   }
@@ -886,7 +886,10 @@
     unsent = {};
     Object.entries(batches).forEach(async ([id, values]) => {
       const { error } = await call("wallpaper.setProperties", { id, values });
-      if (error) toast("Could not save the option", explain(error));
+      if (!error) return;
+      Object.keys(values).forEach((key) => delete written[id]?.[key]);
+      toast("Could not save the option", explain(error));
+      if (O.id === id) loadOptions();
     });
   }
 
@@ -1018,7 +1021,7 @@
       any ||= show;
     });
     $$("#optRows .grp").forEach((g) => { g.hidden = !g.querySelector(".row:not([hidden])"); });
-    $("#optPlayback").hidden = !!q && ![..."volume speed".split(" ")].some((w) => w.includes(q));
+    $("#optPlayback").hidden = !!q && !["volume", "speed"].some((w) => w.includes(q));
     const none = $("#optNone");
     none.hidden = O.rows.length > 0 && (any || !q);
     none.textContent = !O.rows.length ? "This wallpaper has no options of its own."
@@ -1217,8 +1220,10 @@
     });
     client.liveRenderersChanged.connect(() => {
       S.renderers = client.liveRenderers || [];
+      const before = S.sel;
       pickSelection();
-      renderDetail();
+      if (S.sel !== before) renderDetail();
+      else paintPlayback();
     });
     client.volumePercentChanged.connect(paintVolume);
     [client.fpsCapChanged, client.gamingModeChanged, client.gamingBlacklistChanged, client.signedInChanged]
@@ -1252,7 +1257,7 @@
       if (loginOpen() || kind === "notowned" || !client.signedIn) openLogin(kind);
     });
 
-    $("#libQ").oninput = (e) => filterLibrary(() => { S.lib.q = e.target.value; });
+    $("#libQ").oninput = (e) => filterLibrary(() => { S.lib.q = e.target.value; }, false);
     $("#rescan").onclick = async () => {
       const { error } = await call("catalog.refresh");
       toast(error ? "Could not rescan" : "Rescanning your library",
