@@ -97,9 +97,11 @@ const facets = L.facets([
   { type: "web", resolution: "3840 x 2160", tags: ["Web", "retro", "3840 x 2160", "Everyone", "Wallpaper"] },
   { type: "scene", resolution: "", tags: ["Anime", "zeta tag", "Mature"] },
   { type: "scene", resolution: "1920 x 1080", tags: ["Anime", "1920 x 1080", "Scene"] },
+  { type: "video", resolution: "3840 x 2160", tags: [] },
 ], groups);
-assert.deepEqual(facets.types, [["scene", 2], ["web", 1]]);
-assert.deepEqual(facets.resolutions, ["1920 x 1080", "3840 x 2160"]);
+assert.deepEqual(facets.types, [["scene", 2], ["video", 1], ["web", 1]]);
+// Largest group first, whatever Steam's own order says.
+assert.deepEqual(facets.resolutions, ["3840 x 2160", "1920 x 1080"]);
 assert.deepEqual(facets.tags, ["Anime", "retro", "zeta tag"]);
 console.log("ui_logic_test: facets ok");
 

@@ -201,15 +201,16 @@
   }
 
   // What the library rail offers: types with counts, then the resolution and
-  // genre-like tags that some wallpaper actually has, in Steam's order.
+  // genre-like tags that some wallpaper actually has: resolutions with the
+  // largest groups first (Steam's order on a tie), tags in Steam's order.
   const TYPE_ORDER = ["scene", "video", "web", "preset"];
   function facets(items, groups) {
     const counts = new Map();
     const tags = new Map();  // lower case -> as first written
-    const resolutions = new Set();
+    const resolutions = new Map();
     for (const item of items) {
       counts.set(item.type, (counts.get(item.type) || 0) + 1);
-      if (item.resolution) resolutions.add(item.resolution);
+      if (item.resolution) resolutions.set(item.resolution, (resolutions.get(item.resolution) || 0) + 1);
       for (const tag of item.tags || []) if (!tags.has(tag.toLowerCase())) tags.set(tag.toLowerCase(), tag);
     }
     const lower = (category) => (groups.find((g) => g.category === category)?.tags || []).map((t) => t.toLowerCase());
@@ -219,8 +220,9 @@
     const rank = (list, value) => { const i = list.indexOf(value); return i < 0 ? list.length : i; };
     return {
       types: [...counts].sort((a, b) => rank(TYPE_ORDER, a[0]) - rank(TYPE_ORDER, b[0])),
-      resolutions: (groups.find((g) => g.category === "Resolution")?.tags || [...resolutions])
-        .filter((r) => resolutions.has(r)),
+      resolutions: (groups.find((g) => g.category === "Resolution")?.tags || [...resolutions.keys()])
+        .filter((r) => resolutions.has(r))
+        .sort((a, b) => resolutions.get(b) - resolutions.get(a)),
       tags: [...tags.keys()].filter((t) => !skip.has(t))
         .sort((a, b) => rank(known, a) - rank(known, b) || a.localeCompare(b))
         .map((t) => tags.get(t)),
