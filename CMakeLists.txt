@@ -52,6 +52,7 @@ find_package(KF6Auth 6.0 QUIET)
 pkg_check_modules(MPV REQUIRED IMPORTED_TARGET mpv)
 pkg_check_modules(JPEG REQUIRED IMPORTED_TARGET libjpeg)
 pkg_check_modules(EGL REQUIRED IMPORTED_TARGET egl)
+find_package(OpenGL REQUIRED)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
@@ -121,6 +122,8 @@ add_executable(anis-paperd
     src/renderers/renderer_manager.cpp
     src/renderers/renderer_child.h
     src/renderers/renderer_child.cpp
+    src/renderers/dmabuf_publisher.h
+    src/renderers/dmabuf_publisher.cpp
 )
 target_compile_features(anis-paperd PRIVATE cxx_std_20)
 target_link_libraries(anis-paperd PRIVATE
@@ -138,6 +141,8 @@ target_link_libraries(anis-paperd PRIVATE
     PkgConfig::XRANDR
     PkgConfig::X11
     PkgConfig::MPV
+    PkgConfig::EGL
+    OpenGL::GL
 )
 if(KF6Auth_FOUND)
   target_link_libraries(anis-paperd PRIVATE KF6::AuthCore)
@@ -434,6 +439,8 @@ if(BUILD_TESTING)
   add_test(NAME f4_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f4_integration.py $<TARGET_FILE:anis-paperd>)
   set_tests_properties(f4_integration PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME web_child COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_child.py $<TARGET_FILE:anis-paperd>)
+  add_test(NAME dmabuf_child COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dmabuf_child.py $<TARGET_FILE:anis-paperd>)
+  set_tests_properties(dmabuf_child PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME preset_catalog COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/preset_catalog.py $<TARGET_FILE:anis-paperd>)
   set_tests_properties(web_child PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME audio_fps_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/audio_fps_contract.py)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dmabuf_publisher.h"
 #include "renderer.h"
 #include "shm_frame_transport.h"
 
@@ -42,6 +43,7 @@ class VideoRenderer final : public Renderer {
   bool isRunning() const override;
   double frameRate() const override;
   void applyPlayback(int fps, double volume) override;
+  bool startZeroCopy() override;
   // Direct-publish hook: when the child protocol owns a ShmFrameTransport
   // matching this renderer's geometry, readbacks land straight in the
   // transport slot (PBO map -> slot memcpy, GL bottom-up rows flipped in the
@@ -52,6 +54,9 @@ class VideoRenderer final : public Renderer {
   static void *getProcAddress(void *context, const char *name);
   static void onMpvUpdate(void *context);
   void pumpEvents();
+  void handleEvent(const struct mpv_event &event);
+  void adoptVideoSize();
+  void snapshotFrame();
   bool flipFrameInPlace();
   int effectiveFps() const;
   void fail(const QString &reason);
@@ -93,7 +98,7 @@ class VideoRenderer final : public Renderer {
   double fps_ = 0.0;
   bool sourceRateConfigured_ = false;
   int nativeFps_ = 60;
-  bool outputScaleFilterAdded_ = false;
+  DmabufPublisher publisher_;
 
   // GL 3.2+ fence/mmap entry points, resolved once from the context.  The
   // offscreen surface requests a 2.1 profile, so the versioned Qt function

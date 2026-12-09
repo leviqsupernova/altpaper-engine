@@ -126,6 +126,11 @@ class ChildProtocol final : public QObject {
              {QStringLiteral("height"), transport_.height()},
              {QStringLiteral("stride"), static_cast<int>(transport_.stride())},
              {QStringLiteral("buffers"), static_cast<int>(ShmFrameTransport::kBuffers)}});
+    // Zero-copy needs the transport above for consumers that read pixels.  The
+    // daemon derives the socket path from our pid.
+    if (renderer_->startZeroCopy()) {
+      publish({{QStringLiteral("event"), QStringLiteral("dmabuf")}});
+    }
   }
 
  private:
@@ -497,7 +502,8 @@ int runRendererChild(int argc, char **argv) {
     fflush(stdout);
     return 2;
   }
-  protocol.enableTransport(spec.width, spec.height);
+  // A video renderer replaces the requested size with the video's own.
+  protocol.enableTransport(renderer->spec().width, renderer->spec().height);
   protocol.publishReady();
   const int result = app.exec();
   benchReportRenderFrames("final");

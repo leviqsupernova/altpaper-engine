@@ -541,7 +541,8 @@ bool IsolatedRenderer::ingestTransportFrame(bool *direct) {
   if (result == SceneTransportPublishResult::Raced || !copySceneTransportFrame()) {
     return false;
   }
-  if (!reducedSceneResolution_ &&
+  // Video and web frames keep their own aspect; the viewer does the framing.
+  if (spec_.type == QStringLiteral("scene") && !reducedSceneResolution_ &&
       (frame_.width() != spec_.width || frame_.height() != spec_.height) &&
       spec_.width >= 64 && spec_.height >= 64) {
     const QImage scaled = frame_.scaled(QSize(spec_.width, spec_.height),
@@ -644,7 +645,7 @@ void IsolatedRenderer::parseLine(const QByteArray &line) {
     return;
   }
   if (event == QStringLiteral("dmabuf")) {
-    if (relay_ && spec_.type == QStringLiteral("scene")) {
+    if (relay_) {
       // Derived, not taken from the child: it parses untrusted projects, and
       // the relay unlinks this path when the child is gone.
       const QByteArray runtime = process_.processEnvironment()

@@ -47,6 +47,8 @@ class Renderer : public QObject {
   virtual QImage lastFrame() const = 0;
   // Cheap "is there a picture" test; lastFrame() may cost a GPU readback.
   virtual bool hasFrame() const { return !lastFrame().isNull(); }
+  // Child side: offer pictures as shared GPU buffers.  False: shared memory only.
+  virtual bool startZeroCopy() { return false; }
   // Frames reach Plasma as shared GPU buffers instead of CPU copies.
   virtual bool zeroCopy() const { return false; }
   virtual QString rendererName() const = 0;

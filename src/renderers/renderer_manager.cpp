@@ -575,11 +575,9 @@ void RendererManager::createRenderer(Entry *entry, bool staticFallback) {
         [this, entry] {
           return isCurrent(entry) ? bridges_.snapshot(entry->output) : QImage();
         });
-    if (entry->spec.type == QStringLiteral("scene")) {
-      DmabufRelay *&relay = relays_[entry->output];
-      if (!relay) relay = new DmabufRelay(entry->output);
-      isolated->setDmabufRelay(relay);
-    }
+    DmabufRelay *&relay = relays_[entry->output];
+    if (!relay) relay = new DmabufRelay(entry->output);
+    isolated->setDmabufRelay(relay);
   }
   connect(renderer, &Renderer::fatal, this, [this, entry](const QString &reason) {
     handleFailure(entry, reason);
