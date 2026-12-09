@@ -21,6 +21,9 @@ triple-buffer POSIX SHM privado del child (RGBA8888)
 escritorio
 ```
 
+Desde el camino zero-copy ([zero-copy.md](zero-copy.md)) el diagrama anterior
+es el *fallback*: con EGL + dmabuf los píxeles no pasan por RAM.
+
 JPEG/base64/JSON-lines se conserva como fallback de transporte; el camino
 normal de escenas nativas publica los frames por SHM. El FrameBridge es la
 frontera que consume el plugin Plasma.
@@ -45,7 +48,8 @@ combinado/bloom). Resolución automática:
 Si no se encuentra → `fatal` del child → fallback `SceneRenderer`
 (static) vía watchdog existente.
 
-El contexto GL es GLX/X11 sobre XWayland. El child usa el `DISPLAY` de la sesión;
+El contexto GL es EGL/X11 sobre XWayland (GLX si EGL no está disponible o con
+`ANISPAPER_SCENE_NO_DMABUF=1`). El child usa el `DISPLAY` de la sesión;
 el daemon no inventa `:0`. Si el servicio arrancó antes de la importación del
 entorno gráfico, consulta `Environment` del manager systemd de usuario por
 D-Bus, valida runtime/sesión y recupera `DISPLAY`/`XAUTHORITY`. Mientras falte

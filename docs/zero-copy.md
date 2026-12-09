@@ -1,0 +1,77 @@
+# Zero-copy scene frames
+
+Scene frames stay in GPU memory: the engine child draws into three dmabufs,
+Plasma samples the same memory as textures. Only a buffer index travels per
+frame.
+
+```
+anis-paper-scene-engine   EGL context, blit into a 3-buffer ring, fence wait
+   │  unix socket $XDG_RUNTIME_DIR/anispaper-frames-producer-<pid>.sock
+anis-paperd (DmabufRelay) one per output, survives wallpaper replacement
+   │  unix socket $XDG_RUNTIME_DIR/anispaper-frames-<output>.sock
+DmabufFrame (Plasma)      EGL_EXT_image_dma_buf_import → QSGTexture
+```
+
+Protocol (`src/bridge/dmabuf_channel.h`, `SOCK_SEQPACKET`, fixed-size messages):
+buffer fds are passed once with `SCM_RIGHTS`; then `Frame{index}` downstream and
+`Release{index}` upstream. A buffer is not redrawn while any view holds it, and
+the newest one is never handed back, so a late view can be given it. The engine
+announces a buffer only after a GPU fence says it is complete, which also keeps
+a scene heavier than the GPU from piling up unfinished work. A view in turn
+waits on a fence for its previous draw before releasing a buffer, so neither
+direction depends on the driver's implicit sync.
+
+Plasma on this setup uses Qt Quick's OpenGL RHI over EGL (Wayland).
+
+## Fallback to shared memory
+
+The old path (`/anispaper-scene-<pid>` → `/anispaper-<output>`) runs whenever:
+
+- no view is connected (old plugin still loaded, no Plasma view);
+- a view cannot import the buffers (non-OpenGL scene graph, GLX session such as
+  X11, another GPU): it reports `Failed` and stays on the `Image`;
+- the engine cannot get an EGL context or export dmabufs;
+- the engine runs with `ANISPAPER_SCENE_NO_DMABUF=1`.
+
+With only zero-copy views connected there is no per-frame readback, and the
+public bridge is **stale**. `preview.frame` and `sddm.snapshot` ask the child for
+one synchronous readback (daemon waits at most 250 ms). Anything else that reads
+the bridge live must ask the daemon instead.
+
+## Plugin item
+
+```qml
+DmabufFrame {
+    output: "DP-1"                      // which producer to show
+    sourceRect: Qt.rect(0, 0, 0, 0)     // buffer pixels; empty = whole frame
+    fillMode: "cover"                   // cover | fit | stretch
+    // read-only: active, frameWidth, frameHeight
+}
+```
+
+Any number of views may use the same `output` (for span and clone).
+
+After installing a new build, restart plasmashell (or log in again): the new
+`main.qml` needs the new plugin library.
+
+`status.get` reports `zeroCopy: true|false` for each renderer.
+
+## Measuring
+
+`tests/dmabuf_proof_producer.cpp` (test pattern) and
+`tests/dmabuf_proof_viewer.cpp` (the plugin in a `QQuickView`) run without the
+real Plasma session. `ANISPAPER_TEST_OUTPUT_SIZE=2560x1440` lets a disposable
+daemon render a made-up output at that size. The viewer also reads
+`ANISPAPER_VIEWER_FULLSCREEN`, `ANISPAPER_VIEWER_ALLOW_SHM` (exit 0 on the
+fallback path) and `ANISPAPER_VIEWER_WATCH=1`, which grabs the window and
+reports blank pictures.
+
+Measured on an RX 570, one 2560x1440 scene at 60 fps, percent of one core,
+same build with and without `ANISPAPER_SCENE_NO_DMABUF=1`, viewer in a private
+`kwin_wayland --virtual`:
+
+| Process | Shared memory | Zero-copy |
+| --- | --- | --- |
+| viewer (stands in for plasmashell) | 27.5 | 2.0 |
+| anis-paperd | 11.7 | 1.6 |
+| scene engine | 12.6 | 1.8 |

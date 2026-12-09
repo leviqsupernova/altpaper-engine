@@ -47,8 +47,20 @@ GLFWOpenGLDriver::GLFWOpenGLDriver (const char* windowTitle, ApplicationContext&
     glfwWindowHint (GLFW_OPENGL_DEBUG_CONTEXT, GL_TRUE);
 #endif /* DEBUG */
 
+    // AnisPaper: dmabuf export needs an EGL context.  Only the offscreen scene
+    // child asks for it, and falls back to the native (GLX) context.
+    const bool egl = context.settings.render.offscreen && getenv ("ANISPAPER_SCENE_NO_DMABUF") == nullptr;
+    if (egl) {
+	glfwWindowHint (GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
+    }
+
     // create window, size doesn't matter as long as we don't show it
     this->m_window = glfwCreateWindow (640, 480, windowTitle, nullptr, nullptr);
+
+    if (this->m_window == nullptr && egl) {
+	glfwWindowHint (GLFW_CONTEXT_CREATION_API, GLFW_NATIVE_CONTEXT_API);
+	this->m_window = glfwCreateWindow (640, 480, windowTitle, nullptr, nullptr);
+    }
 
     if (this->m_window == nullptr) {
 	sLog.exception ("Cannot create window");
@@ -58,7 +70,9 @@ GLFWOpenGLDriver::GLFWOpenGLDriver (const char* windowTitle, ApplicationContext&
     glfwMakeContextCurrent (this->m_window);
 
     // initialize glew for rendering
-    if (const GLenum result = glewInit (); result != GLEW_OK) {
+    // AnisPaper: under EGL, GLEW loads every GL entry point and then reports
+    // the missing GLX display; that one is expected.
+    if (const GLenum result = glewInit (); result != GLEW_OK && !(egl && result == GLEW_ERROR_NO_GLX_DISPLAY)) {
 	sLog.error ("Failed to initialize GLEW: ", glewGetErrorString (result));
     }
 

@@ -435,6 +435,10 @@ bool IsolatedRenderer::start(QString *error) {
 }
 
 void IsolatedRenderer::stop() {
+  if (relay_) {
+    relay_->onFrame = nullptr;
+    relay_->dropProducer();
+  }
   if (process_.state() == QProcess::NotRunning) {
     // The finished/fatal path can reach RendererManager::destroyRenderer only
     // after QProcess has transitioned to NotRunning.  The child-owned scene
@@ -482,6 +486,10 @@ QImage IsolatedRenderer::lastFrame() const {
   // explicit snapshots independent by taking an owned bridge snapshot only on
   // demand, never as part of the per-frame path.
   if (sceneTransportMap_ && bridgeSnapshot_) {
+    // With zero-copy consumers only, shared memory is stale until asked.
+    if (zeroCopy() && !relay_->cpuNeeded()) {
+      const_cast<IsolatedRenderer *>(this)->refreshCpuFrame();
+    }
     return bridgeSnapshot_();
   }
   return frame_;
@@ -491,6 +499,74 @@ void IsolatedRenderer::setSceneTransportCallbacks(SceneTransportSink sink,
                                                    BridgeSnapshot snapshot) {
   sceneTransportSink_ = std::move(sink);
   bridgeSnapshot_ = std::move(snapshot);
+}
+
+void IsolatedRenderer::setDmabufRelay(DmabufRelay *relay) {
+  relay_ = relay;
+  if (!relay_) return;
+  relay_->onFrame = [this] {
+    // While CPU frames flow too, their "frame" events already count.
+    if (!relay_->cpuNeeded()) countFrame();
+  };
+}
+
+bool IsolatedRenderer::hasFrame() const {
+  return (relay_ && relay_->hasFrame()) || Renderer::hasFrame();
+}
+
+void IsolatedRenderer::refreshCpuFrame() {
+  const auto *header = sceneTransportView_.header;
+  if (!header || !relay_->requestSnapshot()) return;
+  const quint64 before = sceneTransportLastSeq_;
+  // The child answers within one render tick; never stall the daemon longer
+  // than this if it does not.
+  QElapsedTimer timer;
+  timer.start();
+  while (timer.elapsed() < 250) {
+    const quint64 seq = loadSceneFrameNo(header);
+    if (seq != 0 && seq != before) break;
+    QThread::msleep(2);
+  }
+  bool direct = false;
+  if (ingestTransportFrame(&direct) && !direct) emit frameReady(frame_);
+}
+
+bool IsolatedRenderer::ingestTransportFrame(bool *direct) {
+  // Native Scene/video/web frames go straight from the validated child slot
+  // to the output-specific bridge when the slot already matches spec_.
+  const SceneTransportPublishResult result = publishSceneTransportFrame();
+  *direct = result == SceneTransportPublishResult::Published;
+  // No private frame_ memcpy in the eligible direct path.
+  if (*direct) return true;
+  if (result == SceneTransportPublishResult::Raced || !copySceneTransportFrame()) {
+    return false;
+  }
+  if (!reducedSceneResolution_ &&
+      (frame_.width() != spec_.width || frame_.height() != spec_.height) &&
+      spec_.width >= 64 && spec_.height >= 64) {
+    const QImage scaled = frame_.scaled(QSize(spec_.width, spec_.height),
+                                        Qt::KeepAspectRatioByExpanding,
+                                        Qt::SmoothTransformation);
+    QImage fitted(spec_.width, spec_.height, QImage::Format_RGBA8888);
+    fitted.fill(Qt::black);
+    QPainter painter(&fitted);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    painter.drawImage((spec_.width - scaled.width()) / 2,
+                      (spec_.height - scaled.height()) / 2, scaled);
+    frame_ = fitted;
+  }
+  return true;
+}
+
+void IsolatedRenderer::countFrame() {
+  ++frameCount_;
+  const qint64 elapsed = fpsClock_.elapsed();
+  if (elapsed >= 1000) {
+    fps_ = static_cast<double>(frameCount_) * 1000.0 /
+           static_cast<double>(elapsed);
+    frameCount_ = 0;
+    fpsClock_.restart();
+  }
 }
 
 QString IsolatedRenderer::rendererName() const { return spec_.type; }
@@ -567,38 +643,26 @@ void IsolatedRenderer::parseLine(const QByteArray &line) {
     openSceneTransport(message.value(QStringLiteral("path")).toString());
     return;
   }
+  if (event == QStringLiteral("dmabuf")) {
+    if (relay_ && spec_.type == QStringLiteral("scene")) {
+      // Derived, not taken from the child: it parses untrusted projects, and
+      // the relay unlinks this path when the child is gone.
+      const QByteArray runtime = process_.processEnvironment()
+                                     .value(QStringLiteral("XDG_RUNTIME_DIR"))
+                                     .toLocal8Bit();
+      relay_->setProducer(QString::fromStdString(anispaper::dmabuf::socketPath(
+          "producer-" + std::to_string(childPid_), runtime.constData())));
+    }
+    return;
+  }
   if (event != QStringLiteral("frame")) {
     return;
   }
   const QString jpegPayload = message.value(QStringLiteral("jpeg")).toString();
   bool directPublished = false;
   if (jpegPayload.isEmpty()) {
-    // Native Scene/video/web frames go straight from the validated child slot
-    // to the output-specific bridge when the slot already matches spec_.
     if (profilePicture) stageTimer.restart();
-    const SceneTransportPublishResult direct = publishSceneTransportFrame();
-    if (direct == SceneTransportPublishResult::Published) {
-      // No private frame_ memcpy in the eligible direct path.
-      directPublished = true;
-    } else if (direct == SceneTransportPublishResult::Raced) {
-      return;
-    } else if (!copySceneTransportFrame()) {
-      return;
-    }
-    if (!directPublished && !reducedSceneResolution_ &&
-        (frame_.width() != spec_.width || frame_.height() != spec_.height) &&
-        spec_.width >= 64 && spec_.height >= 64) {
-      const QImage scaled = frame_.scaled(QSize(spec_.width, spec_.height),
-                                          Qt::KeepAspectRatioByExpanding,
-                                          Qt::SmoothTransformation);
-      QImage fitted(spec_.width, spec_.height, QImage::Format_RGBA8888);
-      fitted.fill(Qt::black);
-      QPainter painter(&fitted);
-      painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-      painter.drawImage((spec_.width - scaled.width()) / 2,
-                        (spec_.height - scaled.height()) / 2, scaled);
-      frame_ = fitted;
-    }
+    if (!ingestTransportFrame(&directPublished)) return;
     if (profilePicture) {
       g_parentProfiler.sample(g_parentProfiler.shmCopyMs, stageTimer);
       g_parentProfiler.framePeriod();
@@ -626,14 +690,7 @@ void IsolatedRenderer::parseLine(const QByteArray &line) {
     }
   }
   fallback_ = message.value(QStringLiteral("fallback")).toBool(false);
-  ++frameCount_;
-  const qint64 elapsed = fpsClock_.elapsed();
-  if (elapsed >= 1000) {
-    fps_ = static_cast<double>(frameCount_) * 1000.0 /
-           static_cast<double>(elapsed);
-    frameCount_ = 0;
-    fpsClock_.restart();
-  }
+  countFrame();
   if (!directPublished) emit frameReady(frame_);
 }
 

@@ -29,8 +29,19 @@ WallpaperItem {
         color: "#0A0D14"
     }
 
+    // Zero-copy scene frames.  Active only while a producer hands out buffers
+    // this view can import; otherwise the shared-memory Image below is shown.
+    AnisPaperFrame.DmabufFrame {
+        id: zeroCopy
+        anchors.fill: parent
+        output: root.frameOutput
+        fillMode: root.scaleMode
+        z: 1
+    }
+
     Image {
         id: bridgeImage
+        visible: !zeroCopy.active
         anchors.fill: parent
         fillMode: root.scaleMode === "stretch" ? Image.Stretch
                 : root.scaleMode === "fit" ? Image.PreserveAspectFit

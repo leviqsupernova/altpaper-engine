@@ -109,6 +109,14 @@ RendererManager::~RendererManager() {
   for (const QString &output : outputs) {
     removeEntry(output, QStringLiteral("daemon shutdown"), false);
   }
+  qDeleteAll(relays_);
+}
+
+// Deliberately not called on wallpaper.stop: like the SHM image, the view keeps
+// the last picture.
+void RendererManager::endZeroCopy(const QString &output) {
+  DmabufRelay *relay = relays_.value(output, nullptr);
+  if (relay && !relay->hasProducer()) relay->end();
 }
 
 bool RendererManager::apply(const QJsonObject &item, const QString &output,
@@ -514,7 +522,13 @@ RendererSpec RendererManager::makeSpec(const QJsonObject &item,
                          ? mode
                          : QStringLiteral("cover");
   }
-  const QSize physical = physicalSessionOutputSize(output);
+  QSize physical = physicalSessionOutputSize(output);
+  if (physical.isEmpty()) {
+    // Lets a disposable daemon render a made-up output at a real size.
+    const QStringList size = qEnvironmentVariable("ANISPAPER_TEST_OUTPUT_SIZE")
+                                 .split(QLatin1Char('x'));
+    if (size.size() == 2) physical = QSize(size[0].toInt(), size[1].toInt());
+  }
   if (physical.width() >= 64 && physical.width() <= 3840 &&
       physical.height() >= 64 && physical.height() <= 2160) {
     spec.width = physical.width();
@@ -553,11 +567,19 @@ void RendererManager::createRenderer(Entry *entry, bool staticFallback) {
     isolated->setSceneTransportCallbacks(
         [this, entry](const SceneTransportView &source, quint64 *lastSceneFrame) {
           if (!isCurrent(entry)) return SceneTransportPublishResult::Ineligible;
-          return bridges_.publishSceneTransport(entry->output, source, lastSceneFrame);
+          const SceneTransportPublishResult result =
+              bridges_.publishSceneTransport(entry->output, source, lastSceneFrame);
+          if (result == SceneTransportPublishResult::Published) endZeroCopy(entry->output);
+          return result;
         },
         [this, entry] {
           return isCurrent(entry) ? bridges_.snapshot(entry->output) : QImage();
         });
+    if (entry->spec.type == QStringLiteral("scene")) {
+      DmabufRelay *&relay = relays_[entry->output];
+      if (!relay) relay = new DmabufRelay(entry->output);
+      isolated->setDmabufRelay(relay);
+    }
   }
   connect(renderer, &Renderer::fatal, this, [this, entry](const QString &reason) {
     handleFailure(entry, reason);
@@ -594,6 +616,8 @@ void RendererManager::createRenderer(Entry *entry, bool staticFallback) {
             // A bridge can only disappear when its owning entry is stopped;
             // rendering remains isolated even if a transient shm write fails.
             bridges_.publish(entry->output, frame);
+            // Video, web, static fallback or an SHM-only scene took over.
+            endZeroCopy(entry->output);
           });
   QString error;
   if (!renderer->start(&error)) {
@@ -662,6 +686,7 @@ void RendererManager::handleFailure(Entry *entry, const QString &reason) {
   QString fallbackError;
   if (visibleFallback.start(&fallbackError)) {
     bridges_.publish(entry->output, visibleFallback.lastFrame());
+    endZeroCopy(entry->output);
   }
   ++entry->crashes;
   entry->lastError = reason;
@@ -783,11 +808,15 @@ QJsonObject RendererManager::statusFor(const Entry *entry) const {
   result.insert(QStringLiteral("wallpaperId"), entry->spec.id);
   result.insert(QStringLiteral("fps"), entry->renderer ? entry->renderer->frameRate() : 0.0);
   result.insert(QStringLiteral("pid"), entry->renderer ? entry->renderer->processId() : 0);
-  const QImage currentFrame = lastFrame(entry->output);
-  result.insert(QStringLiteral("hasFrame"), !currentFrame.isNull());
+  const bool rendererFrame = entry->renderer && entry->renderer->hasFrame();
+  const bool bridgeFrame =
+      !rendererFrame && !bridges_.snapshot(entry->output).isNull();
+  result.insert(QStringLiteral("hasFrame"), rendererFrame || bridgeFrame);
+  result.insert(QStringLiteral("zeroCopy"),
+                entry->renderer && entry->renderer->zeroCopy());
   result.insert(QStringLiteral("fallback"),
                 (entry->renderer && entry->renderer->isFallback()) ||
-                    (!entry->renderer && !currentFrame.isNull()));
+                    (!entry->renderer && bridgeFrame));
   result.insert(QStringLiteral("lastBackoffSeconds"), entry->lastBackoffSeconds);
   result.insert(QStringLiteral("gamingPaused"), entry->occluded);
   result.insert(QStringLiteral("bridge"), bridges_.statusFor(entry->output));

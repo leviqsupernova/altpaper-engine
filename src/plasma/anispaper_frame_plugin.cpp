@@ -1,3 +1,4 @@
+#include "dmabuf_frame_item.h"
 #include "frame_image_provider.h"
 
 #include "../bridge/frame_bridge.h"
@@ -188,6 +189,7 @@ class AnisPaperFramePlugin final : public QQmlExtensionPlugin {
   void registerTypes(const char *uri) override {
     Q_ASSERT(QLatin1String(uri) == QLatin1String("org.anispaper.frame"));
     qmlRegisterType<FrameWatcher>(uri, 1, 0, "FrameWatcher");
+    qmlRegisterType<DmabufFrameItem>(uri, 1, 0, "DmabufFrame");
     // Register the URI explicitly so Qt still considers the plugin module
     // valid even though the QQuickImageProvider is installed separately below.
     qmlRegisterModule(uri, 1, 0);
