@@ -27,7 +27,7 @@ def rule_body(selector: str) -> str:
     return re.sub(r"\s+", "", match.group(1))
 
 
-gcard = rule_body(".gcard")
+gcard = rule_body(".card")
 require(
     "aspect-ratio:1/1" in gcard or "aspect-ratio:1 / 1" in gcard.replace(" ", ""),
     "catalog cards are not square (Wallpaper Engine tiles are 1:1)",
@@ -37,7 +37,7 @@ require(
     "catalog cards still use a 16:10 crop that hides square Workshop previews",
 )
 
-thumb_img = rule_body(".gcard .thumb img")
+thumb_img = rule_body(".card img")
 require(
     "object-fit:contain" in thumb_img,
     "card thumbnails still cover-crop instead of showing the full wallpaper",
@@ -51,19 +51,16 @@ require(
     "card thumbnails still pin object-position to the top 30% of the preview",
 )
 
-info = rule_body(".gcard .info")
+info = rule_body(".card .info")
 require(
     "background:#101418" not in info,
     "opaque title bar still covers the bottom of the wallpaper preview",
 )
 
+# The filmstrip is gone; nothing may crop to the top 30% again.
 require(
-    "center 30%/cover" not in HTML,
-    "filmstrip thumbs still use cover + top-30% crop",
-)
-require(
-    re.search(r"center\s*/\s*contain", HTML) is not None,
-    "filmstrip thumbs do not letterbox with background-size:contain",
+    "center 30%" not in HTML and "filmstrip" not in HTML,
+    "the cropped filmstrip is back",
 )
 
 print("ui_preview_cards_contract: square tiles, contain, overlay title, no 30% crop")

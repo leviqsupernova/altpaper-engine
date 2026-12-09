@@ -731,6 +731,7 @@ static void testTagFetch(FakeSteam &steam) {
 static int applyThroughClient(int argc, char **argv) {
   qputenv("QT_QPA_PLATFORM", "offscreen");
   QApplication app(argc, argv);
+  QNetworkProxy::setApplicationProxy({QNetworkProxy::HttpProxy, "127.0.0.1", 1});  // offline
   RpcClient client;
   int code = -1;
   QString error;

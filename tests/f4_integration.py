@@ -14,29 +14,33 @@ import time
 
 
 DAEMON = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else None
+CLIENT = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else None  # ui backend test
 REPO = pathlib.Path(__file__).resolve().parents[1]
 
 
+def bridge_source():
+    return (REPO / "src/ui/web/bridge.js").read_text(encoding="utf-8")
+
+
 def verify_ui_dp2_payload():
-    qml = (REPO / "src/ui/qml/Main.qml").read_text(encoding="utf-8")
-    rpc = (REPO / "src/ui/rpc_client.cpp").read_text(encoding="utf-8")
-    require(
-        "model: client.monitorNames" in qml and
-        "client.selectedOutput = currentText" in qml,
-        "UI no conserva monitor.name hasta el ComboBox de salida")
-    require(
-        'send("wallpaper.apply", {{"id", selectedId_}, {"output", selectedOutput_}}' in rpc,
-        "UI no envía wallpaper.apply con selectedId/selectedOutput")
-    selected_output = "DP-2"
-    payload = {"id": "steam:400", "output": selected_output}
-    require(payload["output"] == "DP-2", f"UI DP-2 payload changed: {payload}")
+    # Clicking Apply is covered by ui_page; here the page keeps monitor.name as
+    # the chosen output and sends it unchanged.  The daemon side of the same
+    # call is exercised below with the page's own client method.
+    bridge = bridge_source()
+    require("name: m.name" in bridge and "S.target = o.name" in bridge,
+            "UI no conserva monitor.name hasta la salida elegida")
+    require('const output = mode() === "separate" ? chosenOutput() : "*";' in bridge and
+            'call("wallpaper.apply", { id: item.id, output })' in bridge and
+            "client.daemonCall(token++, method, params || {})" in bridge,
+            "UI no envía wallpaper.apply con el id y la salida elegidos")
 
 
 def verify_preview_throttle_does_not_gate_apply():
     rpc = (REPO / "src/ui/rpc_client.cpp").read_text(encoding="utf-8")
     header = (REPO / "src/ui/rpc_client.h").read_text(encoding="utf-8")
     require("__anispaper-ui-preview__" not in rpc and
-            "preview.frame" not in rpc,
+            "preview.frame" not in rpc and
+            "preview.frame" not in bridge_source(),
             "la UI Qt no debe abrir un renderer de preview aislado")
     require("wallpaper.stop" not in header and
             'send("wallpaper.stop"' in rpc and
@@ -49,7 +53,7 @@ def verify_preview_throttle_does_not_gate_apply():
 
 def verify_ui_daemon_lifecycle_contract():
     rpc = (REPO / "src/ui/rpc_client.cpp").read_text(encoding="utf-8")
-    qml = (REPO / "src/ui/qml/Main.qml").read_text(encoding="utf-8")
+    bridge = bridge_source()
     manager = (REPO / "src/renderers/renderer_manager.cpp").read_text(encoding="utf-8")
 
     require('QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)' in rpc and
@@ -62,8 +66,10 @@ def verify_ui_daemon_lifecycle_contract():
     require('"jsonrpc", "2.0"' in rpc and
             'object.contains("error")' in rpc,
             "anis-paper-ui acepta una respuesta JSON-RPC malformada")
-    require(qml.count("client.stopSelected()") == 1 and
-            "UI_PREVIEW_OUTPUT" not in qml and
+    require(bridge.count('call("wallpaper.stop"') == 1 and
+            bridge.count("stop.onclick = () => stopOutput(") == bridge.count("stopOutput(") - 1 and
+            not any(event in bridge for event in ("beforeunload", "pagehide", "onunload")) and
+            "UI_PREVIEW_OUTPUT" not in bridge and
             "UI_PREVIEW_OUTPUT" not in rpc,
             "el cierre de la UI todavía detiene un renderer del daemon")
     require('ANISPAPER_GAMING_MODE' in manager and
@@ -75,7 +81,8 @@ def verify_ui_daemon_lifecycle_contract():
     require('Window parentWindow = 0;' in x11_detector,
             "X11 fullscreen detector puede comparar un parentWindow no inicializado")
     apply = rpc[rpc.index("void RpcClient::applySelected"):rpc.index("void RpcClient::stopSelected")]
-    require("setOnline(" not in apply,
+    page_apply = bridge[bridge.index("async function apply()"):bridge.index("async function stopOutput")]
+    require("setOnline(" not in apply and "notRunning" not in page_apply and "offline" not in page_apply,
             "un error de apply cambia erróneamente el estado de conexión del daemon")
 
 
@@ -227,7 +234,8 @@ def main():
     verify_ui_dp2_payload()
     verify_preview_throttle_does_not_gate_apply()
     verify_ui_daemon_lifecycle_contract()
-    require(DAEMON and DAEMON.is_file(), "usage: f4_integration.py daemon")
+    require(DAEMON and DAEMON.is_file() and CLIENT and CLIENT.is_file(),
+            "usage: f4_integration.py daemon ui-backend-test")
     with tempfile.TemporaryDirectory(prefix="anispaper-f4-") as temp:
         root = pathlib.Path(temp)
         if not unix_socket_available(root):
@@ -237,7 +245,7 @@ def main():
         daemon.chmod(0o700)
         runtime = root / "runtime"
         config = root / "config"
-        runtime.mkdir()
+        runtime.mkdir(mode=0o700)  # Qt ignores a runtime dir others can read
         config.mkdir()
         vdf, large_preview, control_preview = write_fixture(root)
         env = os.environ.copy()
@@ -303,6 +311,19 @@ def main():
                 require(status["watchdog"]["count"] == 0 and
                         status["watchdog"]["safeMode"] is False,
                         f"{label} scene touched watchdog state: {status['watchdog']}")
+
+            # The real apply path: RpcClient.daemonCall, as the page uses it.
+            client_env = env.copy()
+            for name in ("HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
+                client_env[name] = str(root / "client")
+            subprocess.run([str(CLIENT), "--apply", "steam:403", "F4-UI"], env=client_env,
+                           check=True, timeout=30)
+            applied = next((entry for entry in rpc.call("status.get")["renderers"]
+                            if entry["output"] == "F4-UI"), None)
+            require(applied and applied["wallpaperId"] == "steam:403",
+                    f"the UI client's apply did not reach the renderer: {applied}")
+            require(rpc.call("wallpaper.stop", {"output": "F4-UI"})["stopped"] is True,
+                    "F4-UI renderer did not stop")
 
             expect_invalid_scene("steam:400", "F4-MISSING", "missing")
             rpc.call("wallpaper.apply", {"id": "steam:403", "output": output})

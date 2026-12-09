@@ -24,10 +24,11 @@ require('!steamAppId.isEmpty() && validSteamAppId(steamAppId) && knownGameRuntim
         "SteamAppId detection is missing an executable/runtime evidence gate")
 require('isNonGameHelper' in MANAGER,
         "gaming mode still treats python/node/Steam helpers as games")
-require('setGamingMode(on ? "auto" : "off")' in BRIDGE,
-        "Gaming Mode switch off still maps to auto")
-require("setGaming(on)" not in BRIDGE.split("gamingActiveChanged")[1][:400],
+require('data-gaming="off">Never<' in INDEX and 'data-gaming="auto">Detect<' in INDEX and
+        'client.setGamingMode(b.dataset.gaming)' in BRIDGE,
+        "choosing Never does not send a hard off")
+require(BRIDGE.count("setGamingMode(") == 1 and "gamingActive" not in BRIDGE,
         "gamingActive still writes the Gaming Mode preference")
-require("paintGamingActive" in INDEX and "paintGamingPref" in INDEX,
+require('b.dataset.gaming === client.gamingMode' in BRIDGE,
         "UI no longer separates gaming preference from live pause")
 print("game_pause_contract: fullscreen pause is delegated to evidence-based gaming mode")
