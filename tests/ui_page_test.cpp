@@ -188,6 +188,9 @@ int main(int argc, char **argv) {
     qputenv(name, dir.toUtf8());
   }
   qputenv("QT_QPA_PLATFORM", "offscreen");
+  // Offscreen Chromium still opens the desktop's display for GPU work and traps.
+  qunsetenv("DISPLAY");
+  qunsetenv("WAYLAND_DISPLAY");
   qputenv("QTWEBENGINE_DISABLE_SANDBOX", "1");
   QApplication app(argc, argv);
   // Workshop is the stand-in; everything else is refused by it, so no network.
