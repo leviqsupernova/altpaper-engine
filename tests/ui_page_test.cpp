@@ -38,6 +38,8 @@ static const QString evil =
 class FakeDaemon : public QLocalServer {
  public:
   bool full = false;
+  bool holdApply = false;       // never answer wallpaper.apply
+  bool rejectSettings = false;  // fail settings.set
   QList<QJsonObject> calls;
   QString playing;  // wallpaper on FAKE-1
   QString root;     // of steam:1
@@ -93,6 +95,9 @@ class FakeDaemon : public QLocalServer {
                              {"bufferScale", 1}};
     QJsonObject reply{{"jsonrpc", "2.0"}, {"id", call.value("id")}};
     QJsonValue result = QJsonObject{};
+    if (method == "wallpaper.apply" && holdApply) return;
+    if (method == "settings.set" && rejectSettings)
+      reply.insert("error", QJsonObject{{"code", -32000}, {"message", "settings write failed"}});
     if (method == "catalog.list") {
       result = catalog();
     } else if (method == "monitor.list") {
@@ -191,8 +196,11 @@ int main(int argc, char **argv) {
   // A stand-in DepotDownloader: shows a code, then lets it expire when told.
   const QString expire = home.filePath(QStringLiteral("expire"));
   const QString depot = QString::fromUtf8(qgetenv("XDG_DATA_HOME")) + "/anispaper/depotdownloader/DepotDownloader";
-  write(depot, QStringLiteral("#!/bin/sh\ncat %1/steam_qr_1.txt\nwhile [ ! -f %2 ]; do sleep 0.1; done\nexit 1\n")
-                   .arg(QStringLiteral(DATA_DIR), expire).toUtf8());
+  const QString approve = home.filePath(QStringLiteral("approve"));
+  write(depot, QStringLiteral("#!/bin/sh\ncat %1/steam_qr_1.txt\n"
+                              "while [ ! -f %2 ] && [ ! -f %3 ]; do sleep 0.1; done\n"
+                              "[ -f %3 ] && { echo 'Got 12 licenses for account!'; sleep 1; }\nexit 1\n")
+                   .arg(QStringLiteral(DATA_DIR), expire, approve).toUtf8());
   QFile::setPermissions(depot, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
   // A Steam client that looks logged on, so a failed login falls back to waiting
   // for it.  Everything that fallback could start is a stub: no real Steam.
@@ -300,6 +308,40 @@ int main(int argc, char **argv) {
   click("#nav [data-open=\"home\"]");
   fakeSteamClient.kill();
   fakeSteamClient.waitForFinished();
+
+  // A download that fails after the phone approved is still reported.
+  write(home.filePath(QStringLiteral(".local/share/Steam/logs/connection_log.txt")), "[Logged Off]\n");
+  click("#nav [data-open=\"workshop\"]");
+  click("#wsGrid .get");
+  PAGE("document.querySelector('#login').dataset.state === 'waiting' && !!document.querySelector('#qrSvg path')");
+  write(approve, "x");
+  PAGE("document.querySelector('#login').dataset.state === 'approved'");
+  PAGE("!document.querySelector('#login').classList.contains('open')");
+  PAGE("document.querySelector('#toast b').textContent === 'Download failed'");
+  click("#nav [data-open=\"home\"]");
+
+  // The options panel follows the wallpaper that is picked.
+  click(".acts [data-open=\"options\"]");
+  click("#libGrid .card[data-id=\"steam:2\"]");
+  PAGE("document.querySelector('#optSub').textContent === 'Calm water'");
+  click("#libGrid .card[data-id=\"steam:1\"]");
+
+  // A setting the daemon refuses is not silently dropped.
+  daemon.rejectSettings = true;
+  click("#nav [data-open=\"settings\"]");
+  click("#gameSeg [data-gaming=\"off\"]");
+  PAGE("document.querySelector('#toast b').textContent === 'Could not save the setting'");
+  daemon.rejectSettings = false;
+  click("#nav [data-open=\"home\"]");
+
+  // The service goes away mid-request: the button is not stuck afterwards.
+  daemon.holdApply = true;
+  PAGE("!document.querySelector('#applyBtn').disabled");
+  click("#applyBtn");
+  PAGE("document.querySelector('#applyBtn').disabled");
+  daemon.peer->disconnectFromServer();
+  PAGE("document.querySelector('#offline').hidden && !document.querySelector('#applyBtn').disabled");
+  daemon.holdApply = false;
 
   // A newer daemon: the same controls come alive.
   daemon.full = true;

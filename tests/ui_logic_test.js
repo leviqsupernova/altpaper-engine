@@ -110,3 +110,10 @@ for (const file of ["bridge.js", "logic.js"]) {
   assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/, file);
 }
 console.log("ui_logic_test: no HTML sinks");
+
+// A 150% screen on the left reports less logical room than its pixels take.
+const scaled = L.apart([{ name: "B", x: 2560, y: 0, w: 1920, h: 1080 }, { name: "A", x: 0, y: 0, w: 3840, h: 2160 }]);
+assert.deepEqual(scaled.map((s) => [s.name, s.x]), [["B", 3840], ["A", 0]]);
+// Screens that do not cover each other stay where they are.
+assert.equal(L.apart([{ x: 0, y: 0, w: 1920, h: 1080 }, { x: 0, y: 1080, w: 1920, h: 1080 }])[1].y, 1080);
+console.log("ui_logic_test: apart ok");

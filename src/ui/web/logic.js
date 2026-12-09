@@ -165,6 +165,18 @@
   }
 
   // "Ultrawide 3440 x 1440" -> [3440, 1440]
+  // Pushes screens right until none covers another.
+  function apart(screens) {
+    const placed = [];
+    [...screens].sort((a, b) => a.x - b.x).forEach((s) => {
+      let hit;
+      while ((hit = placed.find((p) => s.x < p.x + p.w && p.x < s.x + s.w && s.y < p.y + p.h && p.y < s.y + s.h)))
+        s.x = hit.x + hit.w;
+      placed.push(s);
+    });
+    return screens;
+  }
+
   function size(resolution) {
     const match = /(\d+) x (\d+)\s*$/.exec(resolution || "");
     return match ? [Number(match[1]), Number(match[2])] : null;
@@ -215,7 +227,7 @@
     };
   }
 
-  const api = { plain, label, visible, same, sections, toHex, fromHex, size, place, capital, facets };
+  const api = { plain, label, visible, same, sections, toHex, fromHex, size, apart, place, capital, facets };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.Logic = api;
 })(this);

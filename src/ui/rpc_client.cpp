@@ -787,7 +787,7 @@ void RpcClient::pushSettings() {
   send("settings.set",
        {{"defaultVolume", volumePercent_ / 100.0}, {"fpsCap", fpsCap_}},
        [this](const QJsonValue &, const QString &error) {
-         if (!error.isEmpty()) setToast(error);
+         if (!error.isEmpty()) { setToast(error); emit settingsRejected(error); }
        });
 }
 
@@ -934,7 +934,7 @@ void RpcClient::setGamingMode(const QString &mode) {
     emit gamingModeChanged();
   }
   send("settings.set", {{"gamingMode", next}}, [this](const QJsonValue &, const QString &error) {
-    if (!error.isEmpty()) setToast(error);
+    if (!error.isEmpty()) { setToast(error); emit settingsRejected(error); }
   });
 }
 
@@ -953,7 +953,7 @@ void RpcClient::setGamingBlacklist(const QStringList &patterns) {
   QJsonArray payload;
   for (const QString &pattern : normalized) payload << pattern;
   send("settings.set", {{"gamingBlacklist", payload}}, [this](const QJsonValue &, const QString &error) {
-    if (!error.isEmpty()) setToast(error);
+    if (!error.isEmpty()) { setToast(error); emit settingsRejected(error); }
   });
 }
 

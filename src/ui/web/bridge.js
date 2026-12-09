@@ -87,13 +87,14 @@
     if (S.layout) {
       return S.layout.outputs.map((o) => ({ name: o.name, x: o.x, y: o.y, w: o.width, h: o.height }));
     }
-    return S.monitors.map((m) => {
+    return L.apart(S.monitors.map((m) => {
       const g = m.geometry || {};
-      // shortcut: monitor.list gives logical positions; layout.get replaces this.
+      // shortcut: monitor.list mixes logical positions with physical sizes, so
+      // scaled setups are approximate until layout.get replaces this.
       const k = m.bufferScale || 1;
       return { name: m.name, x: (g.x || 0) * k, y: (g.y || 0) * k, w: g.width || 1920, h: g.height || 1080,
                current: m.currentWallpaperId || "" };
-    });
+    }));
   }
   const mode = () => (S.layout && outputs().length > 1 ? S.layout.mode : "separate");
   const rowOf = (name) => S.renderers.find((r) => r.output === name);
@@ -372,8 +373,8 @@
     if (pullQueued) return;
     pullQueued = true;
     setTimeout(() => {
+      pullQueued = false;  // a change from here on needs its own pull
       client.catalogItems((items) => client.visibleCatalogItems((shown) => {
-        pullQueued = false;
         S.items = items;
         S.byId = new Map(items.map((item) => [item.id, item]));
         S.shown = shown;
@@ -396,6 +397,7 @@
     S.sel = id;
     $$("#libGrid .card").forEach((c) => c.classList.toggle("on", c.dataset.id === id));
     renderDetail(true);
+    if (S.page === "options") { flushOptions(); loadOptions(); }
   }
 
   function renderDetail(swap) {
@@ -1191,6 +1193,8 @@
 
   function onlineChanged() {
     if (client.online) { connected(); return; }
+    // Their replies will never come; answer them so nothing stays busy.
+    waiting.forEach((done) => done({ error: "anis-paperd no está conectado" }));
     waiting.clear();
     S.layout = null;
     S.renderers = [];
@@ -1226,6 +1230,7 @@
       else paintPlayback();
     });
     client.volumePercentChanged.connect(paintVolume);
+    client.settingsRejected.connect((error) => toast("Could not save the setting", explain(error)));
     [client.fpsCapChanged, client.gamingModeChanged, client.gamingBlacklistChanged, client.signedInChanged]
       .forEach((signal) => signal.connect(paintSettings));
 
@@ -1241,7 +1246,9 @@
       finishDownload(id);
     });
     client.downloadFailed.connect((id, error) => {
-      // A cancel was the user's own doing; the login dialog explains the rest.
+      // A cancel was the user's own doing; the login dialog explains sign-in
+      // failures, but not one that comes after it said "Signed in".
+      if (loginOpen() && $("#login").dataset.state === "approved") closeLogin();
       if (!/cancelada/.test(error) && !loginOpen()) toast("Download failed", explain(error));
       finishDownload(id);
     });

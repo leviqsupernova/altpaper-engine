@@ -185,6 +185,8 @@ class RpcClient : public QObject {
   void downloadSucceeded(const QString &id);
   void downloadFailed(const QString &id, const QString &error);
   void signedInChanged();
+  // The daemon refused a settings.set made through a property or setter.
+  void settingsRejected(const QString &error);
   void steamLoginApproved();
   // "expired", "notowned" or "offline"; sent before the matching downloadFailed.
   void steamLoginFailed(const QString &kind);
