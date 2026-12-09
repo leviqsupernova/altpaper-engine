@@ -152,6 +152,37 @@ def main():
         require(properties["steam:100"]["properties"]["size"]["value"] == 5,
                 "preset override leaked into the parent")
 
+        def set_values(values):
+            return rpc.call("wallpaper.setProperties", {"id": "steam:200", "values": values})
+
+        def shown():
+            listed = rpc.call("catalog.list")["result"]
+            return {i["id"]: i for i in listed}["steam:200"]["properties"]
+
+        picture = root + "/user picture.png"
+        with open(picture, "wb") as handle:
+            handle.write(PNG_1X1)
+        for key, value in (("image", picture), ("texture", "file://" + picture),
+                           ("missing", root)):
+            reply = set_values({key: value})
+            if key == "missing":
+                require(reply.get("error", {}).get("code") == -32602,
+                        f"a folder is not a file: {reply}")
+                continue
+            require("result" in reply, f"{key}: {reply}")
+            require(shown()[key]["value"] == picture and shown()[key]["anispaperGrant"] is True,
+                    f"user {key} must be granted: {shown()[key]}")
+        for bad in ("relative.png", root + "/nope.png"):
+            require(set_values({"image": bad}).get("error", {}).get("code") == -32602,
+                    f"path must be rejected: {bad}")
+        require("result" in set_values({"image": ""}), "clearing a file must work")
+        require(shown()["image"]["value"] == "" and "anispaperGrant" not in shown()["image"],
+                f"cleared file keeps no grant: {shown()['image']}")
+        require("result" in set_values({"image": None, "size": None}), "reset must work")
+        require(shown()["size"]["value"] == 9
+                and shown()["image"]["value"] == preset + "/files/a.jpg",
+                "null must reset to the preset default")
+
         orphan = items["steam:300"]
         require(orphan["type"] == "preset" and orphan["missingDependency"] is True
                 and orphan["dependency"] == "999", f"orphan preset: {orphan}")

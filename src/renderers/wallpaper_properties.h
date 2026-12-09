@@ -1,11 +1,14 @@
 #pragma once
 
+#include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QString>
 #include <QStringList>
+#include <QUrl>
 #include <QtGlobal>
 
 #include <cmath>
@@ -69,21 +72,61 @@ inline QJsonObject mergeOverrides(const QJsonObject &schema,
   QJsonObject merged = schema;
   for (auto it = overrides.begin(); it != overrides.end(); ++it) {
     const QJsonValue current = merged.value(it.key());
-    if (!current.isObject()) continue;
+    if (!current.isObject() || it.value().isNull()) continue;
     QJsonObject property = current.toObject();
     property.insert(QStringLiteral("value"), it.value());
+    if (isFileProperty(property)) {
+      if (QDir::isAbsolutePath(it.value().toString())) property.insert(kGrantKey, true);
+      else property.remove(kGrantKey);
+    }
     merged.insert(it.key(), property);
   }
   return merged;
+}
+
+// Pages build URLs as 'file:///' + value, so a '#' or '?' in a name must be
+// escaped.
+inline QString encodePath(const QString &path) {
+  return QString::fromLatin1(QUrl::toPercentEncoding(path, "/:"));
+}
+
+// The files of each picked folder, which Wallpaper Engine hands to the page.
+inline QJsonObject directoryFiles(const QJsonObject &schema) {
+  QJsonObject result;
+  for (auto it = schema.begin(); it != schema.end(); ++it) {
+    const QJsonObject property = it.value().toObject();
+    if (!property.value(kGrantKey).toBool() ||
+        property.value(QStringLiteral("type")).toString() != QStringLiteral("directory")) {
+      continue;
+    }
+    const bool video =
+        property.value(QStringLiteral("fileType")).toString() == QStringLiteral("video");
+    const QStringList filters =
+        video ? QStringList{"*.mp4", "*.webm", "*.ogv"}
+              : QStringList{"*.jpg", "*.jpeg", "*.png", "*.gif", "*.bmp", "*.webp", "*.svg"};
+    const QDir dir(property.value(QStringLiteral("value")).toString());
+    QJsonArray files;
+    for (const QFileInfo &file : dir.entryInfoList(
+             filters, QDir::Files | QDir::Readable | QDir::NoSymLinks, QDir::Name)) {
+      files.append(encodePath(file.absoluteFilePath()));
+      if (files.size() >= 1000) break;
+    }
+    result.insert(it.key(), files);
+  }
+  return result;
 }
 
 inline QJsonObject applyUserPropertiesPayload(const QJsonObject &schema) {
   QJsonObject payload;
   for (auto it = schema.begin(); it != schema.end(); ++it) {
     if (!it.value().isObject()) continue;
-    const QJsonObject property = it.value().toObject();
+    QJsonObject property = it.value().toObject();
     if (!isUserFacing(property) && !property.contains(QStringLiteral("value"))) {
       continue;
+    }
+    if (property.value(kGrantKey).toBool()) {
+      property.insert(QStringLiteral("value"),
+                      encodePath(property.value(QStringLiteral("value")).toString()));
     }
     payload.insert(it.key(), property);
   }
@@ -95,16 +138,35 @@ inline QString applyUserPropertiesScript(const QJsonObject &schema) {
   if (payload.isEmpty()) return {};
   const QByteArray json =
       QJsonDocument(payload).toJson(QJsonDocument::Compact);
+  const QByteArray dirs =
+      QJsonDocument(directoryFiles(schema)).toJson(QJsonDocument::Compact);
+  // Both values go into one arg() call: encoded paths contain '%' sequences.
   return QStringLiteral(
              "(function(){"
              "const props=%1;"
              "window.__anispaperUserProperties=props;"
+             "const dirs=%2;"
+             // Pages wait for the callback, so it also fires with no file.
+             "window.wallpaperRequestRandomFileForProperty=function(n,cb){"
+             "const f=dirs[n]||[];"
+             "if(typeof cb==='function'){"
+             "setTimeout(function(){cb(n,f[Math.floor(Math.random()*f.length)]||'');},0);"
+             "}};"
              "function deliver(){"
              "try{"
              "const l=window.wallpaperPropertyListener;"
              "if(l&&typeof l.applyUserProperties==='function'){"
              "l.applyUserProperties(props);"
              "}"
+             "}catch(e){}"
+             "try{"
+             "const l=window.wallpaperPropertyListener;"
+             "if(l&&typeof l.userDirectoryFilesAddedOrChanged==='function'"
+             "&&!window.__anispaperDirsSent){"
+             "window.__anispaperDirsSent=true;"
+             "for(const n in dirs){"
+             "if(dirs[n].length)l.userDirectoryFilesAddedOrChanged(n,dirs[n]);"
+             "}}"
              "}catch(e){}"
              "}"
              "if(document.readyState==='loading'){"
@@ -114,7 +176,7 @@ inline QString applyUserPropertiesScript(const QJsonObject &schema) {
              "setTimeout(deliver,250);"
              "setTimeout(deliver,1000);"
              "})();")
-      .arg(QString::fromUtf8(json));
+      .arg(QString::fromUtf8(json), QString::fromUtf8(dirs));
 }
 
 inline QStringList setPropertyAssignments(const QJsonObject &schema) {

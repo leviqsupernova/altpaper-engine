@@ -31,6 +31,7 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QThread>
+#include <QUrl>
 #include <QSet>
 #include <QHash>
 
@@ -1587,7 +1588,29 @@ class Daemon : public QObject {
           fail(-32602, "property string is too long");
           return;
         }
-        merged.insert(key, it.value());
+        if (it.value().isNull()) {  // back to the wallpaper's own default
+          merged.remove(key);
+          continue;
+        }
+        QJsonValue value = it.value();
+        const QJsonObject property = schema.value(key).toObject();
+        if (WallpaperProperties::isFileProperty(property)) {
+          QString path = value.toString();
+          if (path.startsWith(QStringLiteral("file:"))) path = QUrl(path).toLocalFile();
+          const bool folder = property.value("type").toString() == QStringLiteral("directory");
+          const QFileInfo info(path);
+          // The web page may read what is named here, so it must be a real
+          // file (or folder) given in full.  "" clears the choice.
+          if (!value.isString() ||
+              (!value.toString().isEmpty() &&
+               (!QDir::isAbsolutePath(path) || !(folder ? info.isDir() : info.isFile())))) {
+            fail(-32602, QStringLiteral("%1 must be an absolute path to an existing %2")
+                             .arg(key, folder ? "folder" : "file"));
+            return;
+          }
+          value = path;
+        }
+        merged.insert(key, value);
       }
       propertyOverrides_.insert(idValue, merged);
       QString saveError;

@@ -39,6 +39,18 @@ PAGES = {
                        "if(++n>5&&p[2]===0)document.body.style.background='#fff';"
                        "g.clearColor(0,0,0.02,1);g.clear(g.COLOR_BUFFER_BIT);"
                        "requestAnimationFrame(f)})();</script>",
+    # Stays black unless both directory protocols deliver loadable files.
+    "directory": "<!doctype html><body style='background:#000;margin:0'><script>"
+                 "var seen=0;function load(p){var i=new Image();i.onload=function(){"
+                 "if(++seen===3)document.body.style.background='#fff'};i.src='file:///'+p}"
+                 "window.wallpaperPropertyListener={"
+                 "userDirectoryFilesAddedOrChanged:function(n,f){load(f[0])},"
+                 "applyUserProperties:function(){if(window.asked)return;window.asked=1;"
+                 "window.wallpaperRequestRandomFileForProperty('folder',"
+                 "function(n,f){load(f)});"
+                 "window.wallpaperRequestRandomFileForProperty('nothing',"
+                 "function(n,f){if(f===''&&++seen===3)document.body.style.background='#fff'})"
+                 "}};</script>",
 }
 
 SVG = ("<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'>"
@@ -53,11 +65,15 @@ def real_frames_for(binary, html):
         outside.mkdir()
         (outside / "ok.svg").write_text(SVG)
         (outside / "no.svg").write_text(SVG)
+        (outside / "folder").mkdir()
+        (outside / "folder" / "pick me #1.svg").write_text(SVG)
         properties = pathlib.Path(directory) / "properties.json"
         properties.write_text(json.dumps({
             "image": {"type": "file", "value": str(outside / "ok.svg"),
                       "anispaperGrant": True},
             "other": {"type": "file", "value": str(outside / "no.svg")},
+            "folder": {"type": "directory", "value": str(outside / "folder"),
+                       "anispaperGrant": True},
         }))
         env = dict(os.environ, ANISPAPER_CHILD_SHM_TRANSPORT="0")
         env.pop("QTWEBENGINE_CHROMIUM_FLAGS", None)

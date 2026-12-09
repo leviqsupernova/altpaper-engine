@@ -1,6 +1,9 @@
 #include "../src/renderers/wallpaper_properties.h"
 
+#include <QDir>
+#include <QJsonArray>
 #include <QJsonObject>
+#include <QTemporaryDir>
 #include <cstdio>
 
 int main() {
@@ -33,6 +36,50 @@ int main() {
   if (!script.contains(QStringLiteral("applyUserProperties")) ||
       !script.contains(QStringLiteral("\"bloom\""))) {
     std::fprintf(stderr, "wallpaper_properties_test: inject script missing payload\\n");
+    return 1;
+  }
+
+  // User-picked paths: granted, URL-encoded for the page, raw for scenes.
+  QTemporaryDir dir;
+  const QString picture = dir.filePath(QStringLiteral("my #1.png"));
+  QFile(picture).open(QIODevice::WriteOnly);
+  QFile(dir.filePath(QStringLiteral("notes.txt"))).open(QIODevice::WriteOnly);
+  const QJsonObject files{
+      {QStringLiteral("image"), QJsonObject{{QStringLiteral("type"), QStringLiteral("file")},
+                                            {QStringLiteral("value"), QStringLiteral("a.png")}}},
+      {QStringLiteral("folder"),
+       QJsonObject{{QStringLiteral("type"), QStringLiteral("directory")}}},
+  };
+  const QJsonObject picked = WallpaperProperties::mergeOverrides(
+      files, QJsonObject{{QStringLiteral("image"), picture},
+                         {QStringLiteral("folder"), dir.path()}});
+  if (!picked.value(QStringLiteral("image")).toObject().value(WallpaperProperties::kGrantKey).toBool() ||
+      WallpaperProperties::grantedPaths(picked).size() != 2 ||
+      !WallpaperProperties::setPropertyAssignments(picked).contains(
+          QStringLiteral("image=") + picture)) {
+    std::fprintf(stderr, "wallpaper_properties_test: picked paths are not granted\n");
+    return 1;
+  }
+  const QString sent = WallpaperProperties::applyUserPropertiesPayload(picked)
+                           .value(QStringLiteral("image")).toObject()
+                           .value(QStringLiteral("value")).toString();
+  if (!sent.endsWith(QStringLiteral("/my%20%231.png"))) {
+    std::fprintf(stderr, "wallpaper_properties_test: path is not URL-encoded\n");
+    return 1;
+  }
+  const QJsonArray listed = WallpaperProperties::directoryFiles(picked)
+                                .value(QStringLiteral("folder")).toArray();
+  if (listed.size() != 1 || listed.first().toString() != sent) {
+    std::fprintf(stderr, "wallpaper_properties_test: directory listing is wrong\n");
+    return 1;
+  }
+  const QJsonObject cleared = WallpaperProperties::mergeOverrides(
+      picked, QJsonObject{{QStringLiteral("image"), QString()},
+                          {QStringLiteral("folder"), QJsonValue::Null}});
+  if (cleared.value(QStringLiteral("image")).toObject().contains(WallpaperProperties::kGrantKey) ||
+      cleared.value(QStringLiteral("folder")).toObject().value(QStringLiteral("value")).toString() !=
+          dir.path()) {
+    std::fprintf(stderr, "wallpaper_properties_test: clearing or null override is wrong\n");
     return 1;
   }
   return 0;
