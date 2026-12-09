@@ -453,13 +453,13 @@ QString largestPreview(const QString &root, const QString &declaredPreview) {
 // A Workshop preset has no type or file of its own: it names a parent item and
 // the values to start that item with.  Give it the parent's type, file, root and
 // properties, with the preset values as the new defaults.
-void resolvePresets(QJsonArray &items) {
+// manifestItems maps a project root to the index of its manifest-backed item.
+void resolvePresets(QJsonArray &items, const QHash<QString, int> &manifestItems) {
   QHash<QString, QJsonObject> parents;  // Workshop id (folder name) -> item
-  for (const auto &value : std::as_const(items)) {
-    const QJsonObject item = value.toObject();
+  for (qsizetype i = 0; i < items.size(); ++i) {
+    const QJsonObject item = items.at(i).toObject();
     const QString root = item.value("root").toString();
-    // Loose videos share their custom folder as root; only manifests count.
-    if (item.contains("preset") || !QFileInfo(root + "/project.json").isFile()) continue;
+    if (item.contains("preset") || manifestItems.value(root, -1) != i) continue;
     const QString name = QFileInfo(root).fileName();
     if (!parents.contains(name) || item.value("source").toString() == "steam") parents.insert(name, item);
   }
@@ -474,26 +474,25 @@ void resolvePresets(QJsonArray &items) {
       continue;
     }
     const QString presetRoot = item.value("root").toString();
-    QJsonObject properties = parent->value("properties").toObject();
+    const QJsonObject schema = parent->value("properties").toObject();
+    QJsonObject defaults;
     for (auto it = values.begin(); it != values.end(); ++it) {
       // Presets also carry Wallpaper Engine's own settings (alignment, colour
       // correction) that the parent does not declare.
-      QJsonObject property = properties.value(it.key()).toObject();
+      const QJsonObject property = schema.value(it.key()).toObject();
       QJsonValue value = it.value();
       if (property.isEmpty() || !WallpaperProperties::validOverrideValue(value)) continue;
       if (WallpaperProperties::isFileProperty(property) && !value.toString().isEmpty()) {
         const QString path = safeChild(presetRoot, value.toString());
         if (path.isEmpty() || !QFileInfo::exists(path)) continue;
         value = path;
-        property.insert(WallpaperProperties::kGrantKey, true);
       }
-      property.insert("value", value);
-      properties.insert(it.key(), property);
+      defaults.insert(it.key(), value);
     }
     item.insert("type", parent->value("type"));
     item.insert("file", parent->value("file"));
     item.insert("root", parent->value("root"));
-    item.insert("properties", properties);
+    item.insert("properties", WallpaperProperties::mergeOverrides(schema, defaults));
     items[i] = item;
   }
 }
@@ -659,7 +658,7 @@ ScanResult scan(const Settings &settings) {
   r.vdfWatchPaths=configuredVdfPaths();
   for(const auto&vdf:vdfPaths()) { if(!QFileInfo::exists(vdf)) continue; r.vdfParsePaths<<vdf; for(const auto&lib:librariesFromVdf(vdf)) { QString content=lib+"/steamapps/workshop/content/431960"; auto cc=canonicalDir(content); if(cc.isEmpty()) { addMissingContentWatch(lib,r); continue; } if(contentRoots.contains(cc)) continue; contentRoots.insert(cc); r.watchDirs<<cc; QDir d(cc); for(auto n:d.entryList(QDir::Dirs|QDir::NoDotAndDotDot,QDir::Name)) { if(!n.contains(QRegularExpression("^\\d+$"))) continue; const QFileInfo entry(cc+"/"+n); if(entry.isSymLink()) continue; auto root=canonicalDir(entry.absoluteFilePath()); if(root.isEmpty()||!isWithin(cc,root)||canonicalDir(QFileInfo(root).absolutePath())!=cc) continue; r.watchDirs<<root; auto project=root+"/project.json"; if(QFileInfo(project).isFile()) appendProject(projectItem(root,project,"steam:"+n,"steam")); } } }
   for(const auto&custom:settings.customFolders) { auto root=canonicalDir(custom); if(root.isEmpty()) continue; r.watchDirs<<root; QDirIterator dirs(root,QDir::Dirs|QDir::NoDotAndDotDot,QDirIterator::Subdirectories); while(dirs.hasNext()) { auto d=canonicalDir(dirs.next()); if(!d.isEmpty()&&isWithin(root,d))r.watchDirs<<d; } QDirIterator it(root,{"project.json"},QDir::Files,QDirIterator::Subdirectories); while(it.hasNext()) { auto pj=it.next(); auto pRoot=canonicalDir(QFileInfo(pj).absolutePath()); if(!pRoot.isEmpty()&&isWithin(root,pRoot)) { r.watchDirs<<pRoot; appendProject(projectItem(pRoot,pj,hashId("custom:",pRoot),"custom")); } } QDirIterator videos(root,{"*.mp4","*.webm","*.mkv"},QDir::Files,QDirIterator::Subdirectories); while(videos.hasNext()) { auto f=videos.next(); auto cf=QFileInfo(f).canonicalFilePath(); if(cf.isEmpty()||!isWithin(root,cf)||projectFiles.contains(cf)) continue; append(QJsonObject{{"id",hashId("custom:",cf)},{"title",QFileInfo(cf).completeBaseName()},{"type","video"},{"file",cf},{"preview",QString()},{"tags",QJsonArray{}},{"properties",QJsonObject{}},{"source","custom"},{"root",root}}); } }
-  resolvePresets(r.items);
+  resolvePresets(r.items, projectIndexByRoot);
   r.watchDirs.removeDuplicates(); r.vdfParsePaths.removeDuplicates(); r.vdfWatchPaths.removeDuplicates(); return r;
 }
 

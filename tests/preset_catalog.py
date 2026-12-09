@@ -67,9 +67,15 @@ class Rpc:
             request["params"] = params
         self.socket.sendall(json.dumps(request).encode() + b"\n")
         while b"\n" not in self.buffer:
-            self.buffer += self.socket.recv(65536)
+            chunk = self.socket.recv(65536)
+            require(chunk, "daemon closed the connection")
+            self.buffer += chunk
         line, self.buffer = self.buffer.split(b"\n", 1)
         return json.loads(line)
+
+
+def by_id(rpc):
+    return {item["id"]: item for item in rpc.call("catalog.list")["result"]}
 
 
 def main():
@@ -121,7 +127,7 @@ def main():
             if rpc is None and os.path.exists(path):
                 rpc = Rpc(path)
             if rpc is not None:
-                items = {item["id"]: item for item in rpc.call("catalog.list")["result"]}
+                items = by_id(rpc)
             time.sleep(0.05)
         require(len(items) == 4, f"catalog did not fill: {list(items)}")
         require(list(items["steam:400"]["properties"]) == ["speed"],
@@ -155,7 +161,7 @@ def main():
         require("alignment" not in properties, "unknown preset keys are dropped")
 
         rpc.call("wallpaper.setProperties", {"id": "steam:200", "values": {"size": 3}})
-        properties = {i["id"]: i for i in rpc.call("catalog.list")["result"]}
+        properties = by_id(rpc)
         require(properties["steam:200"]["properties"]["size"]["value"] == 3,
                 "user override must win over the preset")
         require(properties["steam:100"]["properties"]["size"]["value"] == 5,
@@ -165,8 +171,7 @@ def main():
             return rpc.call("wallpaper.setProperties", {"id": "steam:200", "values": values})
 
         def shown():
-            listed = rpc.call("catalog.list")["result"]
-            return {i["id"]: i for i in listed}["steam:200"]["properties"]
+            return by_id(rpc)["steam:200"]["properties"]
 
         picture = root + "/user picture.png"
         with open(picture, "wb") as handle:

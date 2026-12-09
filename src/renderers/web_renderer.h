@@ -37,6 +37,7 @@ class WebRenderer final : public Renderer {
  private:
   void captureFrame();
   bool tryGrab();
+  bool frameUsable(const QImage &image) const;
   void advancePushGrid(qint64 now);
   void onJsCapture(const QVariant &result);
   void acceptFrame(const QImage &image);
@@ -57,6 +58,7 @@ class WebRenderer final : public Renderer {
   bool jsInFlight_ = false;
   QElapsedTimer jsClock_;
   QElapsedTimer loadClock_;
+  QString propertiesScript_;
   qint64 lastPushMs_ = 0;
   int frameCount_ = 0;
   qint64 fpsEpochMs_ = 0;

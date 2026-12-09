@@ -135,6 +135,14 @@ class LoggingPage final : public QWebEnginePage {
 // After this long a dim frame is what the page really draws, not a boot screen.
 constexpr qint64 kBootGraceMs = 3000;
 
+// grab() of the hidden view is complete under xcb; the Wayland platform can
+// paint a corner only, and then frames come from the canvas readback.
+bool grabIsComplete() {
+  return QGuiApplication::platformName() == QStringLiteral("xcb");
+}
+
+bool isLit(QRgb pixel) { return qRed(pixel) + qGreen(pixel) + qBlue(pixel) > 12; }
+
 // True when a dense grid finds no lit pixel at all.
 bool imageIsBlank(const QImage &image) {
   if (image.isNull()) return true;
@@ -142,8 +150,7 @@ bool imageIsBlank(const QImage &image) {
   const int stepY = qMax(1, image.height() / 180);
   for (int y = 0; y < image.height(); y += stepY) {
     for (int x = 0; x < image.width(); x += stepX) {
-      const QRgb pixel = image.pixel(x, y);
-      if (qRed(pixel) + qGreen(pixel) + qBlue(pixel) > 12) return false;
+      if (isLit(image.pixel(x, y))) return false;
     }
   }
   return true;
@@ -157,11 +164,10 @@ bool imageHasContent(const QImage &image) {
   int samples = 0;
   for (int y = 1; y < image.height(); y += stepY) {
     for (int x = 1; x < image.width(); x += stepX) {
-      const QRgb pixel = image.pixel(x, y);
       // Dark Spine/night scenes are mostly near-black with a lit character in
       // the middle.  The old >25% lit test rejected them as "empty" and pinned
       // the wallpaper on its static preview.  >10% barely-lit pixels counts.
-      if (qRed(pixel) + qGreen(pixel) + qBlue(pixel) > 12) ++lit;
+      if (isLit(image.pixel(x, y))) ++lit;
       ++samples;
     }
   }
@@ -193,17 +199,14 @@ QImage decodeDataUrl(const QString &dataUrl) {
   return image.convertToFormat(QImage::Format_RGBA8888);
 }
 
-const char kBootstrapScript[] = R"JS(
+// The canvas readback fallback needs the WebGL buffer kept between frames.
+// That changes what pages draw, so it is only forced where the fallback is used.
+// shortcut: a Wayland-platform child still forces it, so auto-clearing pages
+// draw wrong there; capturing inside the page's own frame would lift that.
+const char kKeepBufferScript[] = R"JS(
 (function(){
-  // The hidden child runs at Wayland DPR 2 while the wallpaper is displayed
-  // at CSS pixels: wallpaper libs (Spine) size their canvas by
-  // window.devicePixelRatio, burning 4x raster for pixels that are
-  // downscaled away.  Pin it to 1 before any page script runs.
-  try{ Object.defineProperty(window, 'devicePixelRatio', {value: 1}); }catch(e){}
-  // The canvas readback fallback needs the buffer kept between frames.  That
-  // changes what pages draw, so it is only forced where the fallback is needed.
   function wrap(proto){
-    if(!window.__anispaperKeepBuffer || !proto || proto.__anispaperWrapped) return;
+    if(!proto || proto.__anispaperWrapped) return;
     const orig = proto.getContext;
     if(typeof orig !== 'function') return;
     proto.getContext = function(type, attrs){
@@ -217,6 +220,16 @@ const char kBootstrapScript[] = R"JS(
   }
   wrap(window.HTMLCanvasElement && HTMLCanvasElement.prototype);
   try{ wrap(window.OffscreenCanvas && OffscreenCanvas.prototype); }catch(e){}
+})();
+)JS";
+
+const char kBootstrapScript[] = R"JS(
+(function(){
+  // The hidden child runs at Wayland DPR 2 while the wallpaper is displayed
+  // at CSS pixels: wallpaper libs (Spine) size their canvas by
+  // window.devicePixelRatio, burning 4x raster for pixels that are
+  // downscaled away.  Pin it to 1 before any page script runs.
+  try{ Object.defineProperty(window, 'devicePixelRatio', {value: 1}); }catch(e){}
   function fixBg(){
     try{
       if(!document.body) return;
@@ -247,18 +260,11 @@ const char kBootstrapScript[] = R"JS(
   // Wallpaper Engine host API.  Pages call these at load and stop dead when
   // they are missing.  No audio is captured, so listeners receive silence, which
   // is what Wallpaper Engine sends while nothing plays.
-  const audioListeners = [];
   window.wallpaperRegisterAudioListener = function(cb){
     if(typeof cb !== 'function') return;
-    if(!audioListeners.length){
-      setInterval(function(){
-        if(window.__anispaperPaused) return;
-        audioListeners.forEach(function(l){
-          try{ l(new Array(128).fill(0)); }catch(e){}
-        });
-      }, 33);
-    }
-    audioListeners.push(cb);
+    setInterval(function(){
+      if(!window.__anispaperPaused) cb(new Array(128).fill(0));
+    }, 33);
   };
   window.wallpaperRequestAnimationFrame = window.wallpaperRequestAnimationFrame
       || function(cb){ return window.requestAnimationFrame(cb); };
@@ -555,10 +561,8 @@ bool WebRenderer::start(QString *error) {
       return;
     }
     applyMediaVolume();
-    const QString late =
-        WallpaperProperties::applyUserPropertiesScript(spec_.properties);
-    if (view_ && view_->page() && !late.isEmpty()) {
-      view_->page()->runJavaScript(late);
+    if (view_ && view_->page() && !propertiesScript_.isEmpty()) {
+      view_->page()->runJavaScript(propertiesScript_);
     }
   });
   view_->load(QUrl::fromLocalFile(QFileInfo(spec_.file).absoluteFilePath()));
@@ -708,6 +712,10 @@ void WebRenderer::captureFrame() {
   if (tryGrab()) {
     return;
   }
+  if (grabIsComplete()) {
+    emit frameReady(frame_);  // the readback could not see more than grab did
+    return;
+  }
   if (jsInFlight_) {
     return;
   }
@@ -739,6 +747,12 @@ void WebRenderer::advancePushGrid(qint64 now) {
   }
 }
 
+bool WebRenderer::frameUsable(const QImage &image) const {
+  return imageHasContent(image) ||
+         (loadClock_.isValid() && loadClock_.elapsed() > kBootGraceMs &&
+          !imageIsBlank(image));
+}
+
 // Synchronous compositor snapshot.  Returns true when a usable frame was
 // published (throttle grid updated too).
 bool WebRenderer::tryGrab() {
@@ -761,10 +775,8 @@ bool WebRenderer::tryGrab() {
     g_webProfiler.convMs += tConv.elapsed();
     tCheck.start();
   }
-  const bool ok =
-      imageHasContent(grabbed) ||
-      (loadClock_.isValid() && loadClock_.elapsed() > kBootGraceMs &&
-       !imageIsBlank(grabbed));
+  // A partial grab must not pass as a dim page, or the readback never runs.
+  const bool ok = grabIsComplete() ? frameUsable(grabbed) : imageHasContent(grabbed);
   if (g_webProfiler.enabled) g_webProfiler.checkMs += tCheck.elapsed();
   if (!ok) {
     return false;
@@ -818,7 +830,7 @@ void WebRenderer::onJsCapture(const QVariant &result) {
     if (!decoded.isNull()) ++g_webProfiler.jpgN;
   }
   if (g_webProfiler.enabled) g_webProfiler.decMs += decClock.elapsed();
-  if (imageHasContent(decoded)) {
+  if (frameUsable(decoded)) {
     advancePushGrid(QDateTime::currentMSecsSinceEpoch());
     acceptFrame(decoded);
     return;
@@ -891,12 +903,11 @@ void WebRenderer::injectScripts() {
     script.setSourceCode(source);
     view_->page()->scripts().insert(script);
   };
-  // grab() of the hidden view is complete under xcb; the Wayland platform can
-  // paint a corner only, and then frames come from the canvas readback.
-  const bool keepBuffer = QGuiApplication::platformName() != QStringLiteral("xcb");
+  if (!grabIsComplete()) {
+    insert(QStringLiteral("anispaper-keep-buffer"), QString::fromUtf8(kKeepBufferScript));
+  }
   insert(QStringLiteral("anispaper-we-bootstrap"),
-         (keepBuffer ? QStringLiteral("window.__anispaperKeepBuffer=true;") : QString()) +
-             QString::fromUtf8(kBootstrapScript));
+         QString::fromUtf8(kBootstrapScript));
   QFile channelFile(QStringLiteral(":/qtwebchannel/qwebchannel.js"));
   if (channelFile.open(QIODevice::ReadOnly)) {
     insert(QStringLiteral("anispaper-qwebchannel"),
@@ -904,8 +915,9 @@ void WebRenderer::injectScripts() {
   }
   insert(QStringLiteral("anispaper-we-pump"),
          QString::fromUtf8(kChannelPumpScript));
-  insert(QStringLiteral("anispaper-we-properties"),
-         WallpaperProperties::applyUserPropertiesScript(spec_.properties));
+  // Built once: it lists the picked folders.
+  propertiesScript_ = WallpaperProperties::applyUserPropertiesScript(spec_.properties);
+  insert(QStringLiteral("anispaper-we-properties"), propertiesScript_);
 }
 
 void WebRenderer::applyMediaVolume() {

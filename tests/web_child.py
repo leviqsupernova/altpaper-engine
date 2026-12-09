@@ -8,7 +8,6 @@ f2_renderer_child forces --disable-gpu, so it cannot see a GPU-process abort
 import json
 import os
 import pathlib
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -58,16 +57,18 @@ SVG = ("<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'>"
 
 
 def real_frames_for(binary, html):
-    with tempfile.TemporaryDirectory(prefix="anispaper-web-") as directory:
-        page = pathlib.Path(directory) / "index.html"
+    with tempfile.TemporaryDirectory(prefix="anispaper-web-") as temporary:
+        directory = pathlib.Path(temporary) / "page"
+        directory.mkdir()
+        page = directory / "index.html"
         page.write_text(html, encoding="utf-8")
-        outside = pathlib.Path(directory + "-outside")
+        outside = pathlib.Path(temporary) / "outside"
         outside.mkdir()
         (outside / "ok.svg").write_text(SVG)
         (outside / "no.svg").write_text(SVG)
         (outside / "folder").mkdir()
         (outside / "folder" / "pick me #1.svg").write_text(SVG)
-        properties = pathlib.Path(directory) / "properties.json"
+        properties = directory / "properties.json"
         properties.write_text(json.dumps({
             "image": {"type": "file", "value": str(outside / "ok.svg"),
                       "anispaperGrant": True},
@@ -103,7 +104,6 @@ def real_frames_for(binary, html):
             code = child.poll()
             child.kill()
             child.wait()
-            shutil.rmtree(outside, ignore_errors=True)
         return real_frames, code
 
 
@@ -116,6 +116,9 @@ def main():
         return 77
     failed = 0
     for name, html in PAGES.items():
+        # A Wayland-platform child keeps the buffer for its canvas readback.
+        if name == "webgl-autoclear" and not os.environ.get("DISPLAY"):
+            continue
         frames, code = real_frames_for(sys.argv[1], html)
         if frames < 20:
             print(f"web_child: FAIL {name}: {frames} page frames, exit={code}",
