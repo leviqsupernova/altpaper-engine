@@ -147,7 +147,7 @@ int main(int argc, char *argv[]) {
   RpcClient client;
 
   auto *view = new QWebEngineView;
-  view->setWindowTitle(QStringLiteral("ANISPAPER · STARLIGHT"));
+  view->setWindowTitle(QStringLiteral("AnisPaper"));
   view->resize(1320, 860);
   view->setMinimumSize(1080, 720);
   const QIcon appIcon(QStringLiteral(":/anis-star.png"));

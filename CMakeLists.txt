@@ -430,5 +430,20 @@ if(BUILD_TESTING)
   target_compile_definitions(anispaper-ui-backend-test PRIVATE
       DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
   add_test(NAME ui_backend COMMAND anispaper-ui-backend-test)
+  add_executable(anispaper-ui-page-test
+      tests/ui_page_test.cpp
+      src/ui/rpc_client.h src/ui/rpc_client.cpp
+      src/ui/catalog_model.h src/ui/catalog_model.cpp
+      src/ui/anispaper-ui.qrc)
+  target_compile_features(anispaper-ui-page-test PRIVATE cxx_std_20)
+  target_include_directories(anispaper-ui-page-test PRIVATE src/ui)
+  target_link_libraries(anispaper-ui-page-test PRIVATE
+      Qt6::Core Qt6::Gui Qt6::Network Qt6::Widgets Qt6::WebChannel Qt6::WebEngineWidgets ZLIB::ZLIB)
+  add_test(NAME ui_page COMMAND anispaper-ui-page-test)
+  set_tests_properties(ui_page PROPERTIES TIMEOUT 180)
+  find_program(NODE_EXECUTABLE NAMES node nodejs)
+  if(NODE_EXECUTABLE)
+    add_test(NAME ui_logic COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_logic_test.js)
+  endif()
   add_test(NAME signal_shutdown_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/signal_shutdown_contract.py)
 endif()

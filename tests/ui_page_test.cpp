@@ -1,0 +1,278 @@
+// The real page (qrc:/ui/index.html) with a real RpcClient against a stand-in
+// daemon.  No network, no live daemon: HOME and every XDG directory point into a
+// temporary directory.
+#include "rpc_client.h"
+
+#include <QApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QNetworkProxy>
+#include <QPointer>
+#include <QTemporaryDir>
+#include <QWebChannel>
+#include <QWebEnginePage>
+#include <QWebEngineView>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+
+#define REQUIRE(cond)                                                        \
+  do {                                                                       \
+    if (!(cond)) {                                                           \
+      std::fprintf(stderr, "%s:%d: failed: %s\n", __FILE__, __LINE__, #cond); \
+      std::exit(1);                                                          \
+    }                                                                        \
+  } while (0)
+
+static const QString evil =
+    QStringLiteral("<img src=x onerror=\"window.pwned=1\"><b>Bad</b> & \"title\"");
+
+// Answers like anis-paperd; `full` adds the methods and keys of the UI contract.
+class FakeDaemon : public QLocalServer {
+ public:
+  bool full = false;
+  QList<QJsonObject> calls;
+  QString playing;  // wallpaper on FAKE-1
+  QString root;     // of steam:1
+  QPointer<QLocalSocket> peer;
+
+  FakeDaemon() {
+    connect(this, &QLocalServer::newConnection, [this] {
+      peer = nextPendingConnection();
+      QLocalSocket *socket = peer;
+      connect(socket, &QLocalSocket::readyRead, socket, [this, socket] {
+        while (socket->canReadLine()) answer(socket, QJsonDocument::fromJson(socket->readLine()).object());
+      });
+    });
+  }
+
+  QList<QJsonObject> paramsOf(const QString &method) const {
+    QList<QJsonObject> out;
+    for (const auto &call : calls)
+      if (call.value("method").toString() == method) out << call.value("params").toObject();
+    return out;
+  }
+
+ private:
+  QJsonObject settings() const {
+    QJsonObject s{{"fpsCap", 60},         {"defaultVolume", 0.8},       {"gamingMode", "auto"},
+                  {"gamingBlacklist", QJsonArray{}}, {"customFolders", QJsonArray{}},
+                  {"favorites", QJsonArray{}}};
+    if (full)
+      for (const char *key : {"muted", "paused", "pauseOnFullscreen", "pauseOnMaximized"})
+        s.insert(key, false);
+    return s;
+  }
+
+  QJsonArray catalog() const {
+    const QJsonObject properties{
+        {"shadow", QJsonObject{{"type", "bool"}, {"text", "<font color=red>Shadow"}, {"value", false}, {"order", 1}}},
+        {"tint", QJsonObject{{"type", "color"}, {"text", "Tint"}, {"value", "0 0 0"}, {"order", 2},
+                             {"condition", "shadow.value == 1"}}},
+        {"word", QJsonObject{{"type", "textinput"}, {"text", "<img src=x onerror=\"window.pwned=2\">Word"},
+                             {"value", ""}, {"order", 3}}}};
+    return {QJsonObject{{"id", "steam:1"}, {"title", evil}, {"type", "scene"}, {"root", root},
+                        {"tags", QJsonArray{"<i>tag</i>"}}, {"properties", properties}},
+            QJsonObject{{"id", "steam:2"}, {"title", "Calm water"}, {"type", "video"},
+                        {"properties", QJsonObject{}}}};
+  }
+
+  void answer(QLocalSocket *socket, const QJsonObject &call) {
+    calls << call;
+    const QString method = call.value("method").toString();
+    const QJsonObject params = call.value("params").toObject();
+    const QJsonObject output{{"name", "FAKE-1"},
+                             {"geometry", QJsonObject{{"x", 0}, {"y", 0}, {"width", 2560}, {"height", 1440}}},
+                             {"bufferScale", 1}};
+    QJsonObject reply{{"jsonrpc", "2.0"}, {"id", call.value("id")}};
+    QJsonValue result = QJsonObject{};
+    if (method == "catalog.list") {
+      result = catalog();
+    } else if (method == "monitor.list") {
+      result = QJsonArray{output};
+    } else if (method == "settings.get" || method == "settings.set") {
+      QJsonObject s = settings();
+      for (auto it = params.begin(); it != params.end(); ++it) s.insert(it.key(), it.value());
+      result = s;
+    } else if (method == "status.get") {
+      QJsonArray renderers;
+      if (!playing.isEmpty())
+        renderers.append(QJsonObject{{"output", "FAKE-1"}, {"wallpaperId", playing}, {"fps", 60.0}, {"state", "running"}});
+      result = QJsonObject{{"renderers", renderers}, {"catalog", QJsonObject{{"items", 2}}}};
+    } else if (method == "wallpaper.apply") {
+      playing = params.value("id").toString();
+    } else if (method == "wallpaper.stop") {
+      playing.clear();
+    } else if ((method == "layout.get" || method == "layout.set") && full) {
+      result = QJsonObject{{"mode", "separate"},
+                           {"outputs", QJsonArray{QJsonObject{{"name", "FAKE-1"}, {"x", 0}, {"y", 0},
+                                                              {"width", 2560}, {"height", 1440}, {"scale", 1}}}},
+                           {"placement", params.value("placement").toObject()}};
+    } else if (method == "layout.get" || method == "layout.set") {
+      reply.insert("error", QJsonObject{{"code", -32601}, {"message", "method not found"}});
+    }
+    if (!reply.contains("error")) reply.insert("result", result);
+    socket->write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
+  }
+};
+
+static bool waitFor(const std::function<bool()> &done, int ms = 20000) {
+  QElapsedTimer timer;
+  timer.start();
+  while (!done()) {
+    if (timer.elapsed() > ms) return false;
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+  }
+  return true;
+}
+
+static QWebEnginePage *page = nullptr;
+
+static QVariant js(const QString &code) {
+  QVariant out;
+  bool done = false;
+  page->runJavaScript(code, [&](const QVariant &value) {
+    out = value;
+    done = true;
+  });
+  REQUIRE(waitFor([&] { return done; }));
+  return out;
+}
+
+// Waits for the page to reach a state; prints it if it never does.
+#define PAGE(expr)                                                            \
+  do {                                                                        \
+    if (!waitFor([&] { return js(QStringLiteral(expr)).toBool(); })) {        \
+      std::fprintf(stderr, "%s:%d: page never reached: %s\n", __FILE__, __LINE__, expr); \
+      std::exit(1);                                                           \
+    }                                                                         \
+  } while (0)
+
+static void click(const char *selector) {
+  js(QStringLiteral("document.querySelector('%1').click()").arg(QString::fromUtf8(selector)));
+}
+
+int main(int argc, char **argv) {
+  QTemporaryDir home;
+  REQUIRE(home.isValid());
+  qputenv("HOME", home.path().toUtf8());
+  for (const char *name : {"XDG_RUNTIME_DIR", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"}) {
+    const QString dir = home.filePath(QString::fromLatin1(name));
+    QDir().mkpath(dir);
+    QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    qputenv(name, dir.toUtf8());
+  }
+  qputenv("QT_QPA_PLATFORM", "offscreen");
+  qputenv("QTWEBENGINE_DISABLE_SANDBOX", "1");
+  QApplication app(argc, argv);
+  QNetworkProxy::setApplicationProxy({QNetworkProxy::HttpProxy, "127.0.0.1", 1});  // offline
+
+  FakeDaemon daemon;
+  daemon.root = home.filePath(QStringLiteral("item1"));
+  QDir().mkpath(daemon.root);
+  {
+    QFile project(daemon.root + "/project.json");
+    REQUIRE(project.open(QIODevice::WriteOnly));
+    project.write(R"({"general":{"properties":{"shadow":{"value":false},"tint":{"value":"0 0 0"},"word":{"value":""}}}})");
+  }
+  const QString socket = QString::fromUtf8(qgetenv("XDG_RUNTIME_DIR")) + "/anispaper.sock";
+  REQUIRE(daemon.listen(socket));
+
+  RpcClient client;
+  QWebEngineView view;
+  page = view.page();
+  QWebChannel channel;
+  channel.registerObject(QStringLiteral("client"), &client);
+  page->setWebChannel(&channel);
+  view.resize(1320, 860);
+  view.show();
+  view.load(QUrl(QStringLiteral("qrc:/ui/index.html")));
+
+  // A title with HTML shows up as text, everywhere it appears.
+  PAGE("document.querySelectorAll('#libGrid .card').length === 2");
+  PAGE("document.querySelector('#offline').hidden");
+  const auto textOf = [](const char *selector) {
+    return js(QStringLiteral("document.querySelector('%1').textContent").arg(QString::fromUtf8(selector))).toString();
+  };
+  click("#libGrid .card[data-id=\"steam:1\"]");
+  REQUIRE(textOf("#libGrid .card[data-id=\"steam:1\"] .ttl") == evil);
+  REQUIRE(textOf("#dTitle") == evil);
+  PAGE("document.querySelector('#dTags').textContent === '<i>tag</i>'");
+  PAGE("document.querySelectorAll('#libGrid .ttl *, #dTitle *, #dTags b, #dTags i, img[src=x]').length === 0");
+
+  // Apply goes to the daemon with the selected id and the output's own name.
+  PAGE("document.querySelector('#applyBtn').textContent === 'Apply to FAKE-1'");
+  click("#applyBtn");
+  PAGE("document.querySelector('#applyBtn').textContent === 'Applied'");
+  REQUIRE(daemon.paramsOf("wallpaper.apply") == QList<QJsonObject>{(QJsonObject{{"id", "steam:1"}, {"output", "FAKE-1"}})});
+  REQUIRE(textOf("#toast span") == evil);
+  PAGE("document.querySelector('#dState').textContent === 'Playing on FAKE-1'");
+  PAGE("document.querySelector('#dScreens .orow span').textContent.startsWith('<img')");
+  REQUIRE(daemon.paramsOf("wallpaper.stop").isEmpty());
+  click("#dScreens .orow .btn");
+  PAGE("document.querySelector('#dState').textContent === 'Not on a screen'");
+  REQUIRE(daemon.paramsOf("wallpaper.stop") == QList<QJsonObject>{(QJsonObject{{"output", "FAKE-1"}})});
+
+  // Today's daemon: what it cannot do is visible, disabled and says why.
+  PAGE("document.querySelector('#pauseAll').disabled && !!document.querySelector('#pauseAll').dataset.why");
+  PAGE("document.querySelector('#dockMute').disabled && document.querySelector('#setFull').disabled");
+  click("#nav [data-open=\"screens\"]");
+  PAGE("document.querySelectorAll('#canvas .mon').length === 1");
+  PAGE("document.querySelector('#ox').disabled && document.querySelector('#modeSeg [data-mode=\"clone\"]').disabled");
+  PAGE("document.querySelector('#modeNote').textContent.includes('newer version')");
+
+  // Options: labels as text, conditions, one debounced write, reset.
+  click("#nav [data-open=\"home\"]");
+  click(".acts [data-open=\"options\"]");
+  PAGE("document.querySelectorAll('#optRows .row').length === 3");
+  REQUIRE(textOf("#optSub") == evil);
+  PAGE("[...document.querySelectorAll('#optRows .lb')].map(e => e.textContent).join() === 'Shadow,Tint,Word'");
+  PAGE("document.querySelectorAll('#optRows img').length === 0");
+  PAGE("document.querySelectorAll('#optRows .row')[1].hidden");
+  click("#optRows .knob");
+  PAGE("!document.querySelectorAll('#optRows .row')[1].hidden");
+  PAGE("document.querySelector('#optCount').textContent === '3 options, 1 changed'");
+  REQUIRE(waitFor([&] { return daemon.paramsOf("wallpaper.setProperties").size() == 1; }));
+  REQUIRE(daemon.paramsOf("wallpaper.setProperties").first() ==
+          QJsonObject({{"id", "steam:1"}, {"values", QJsonObject{{"shadow", true}}}}));
+  click("#optReset");
+  PAGE("document.querySelector('#optCount').textContent === '3 options, 0 changed'");
+  REQUIRE(waitFor([&] { return daemon.paramsOf("wallpaper.setProperties").size() == 2; }));
+  REQUIRE(daemon.paramsOf("wallpaper.setProperties").last().value("values").toObject() ==
+          QJsonObject({{"shadow", false}}));
+  PAGE("window.pwned === undefined");
+
+  // A newer daemon: the same controls come alive.
+  daemon.full = true;
+  daemon.calls.clear();
+  daemon.peer->disconnectFromServer();
+  PAGE("!document.querySelector('#pauseAll').disabled && !document.querySelector('#dockMute').disabled");
+  click("#pauseAll");
+  PAGE("document.querySelector('#pauseAll').textContent === 'Resume all'");
+  REQUIRE(daemon.paramsOf("settings.set").last() == QJsonObject({{"paused", true}}));
+  click("#nav [data-open=\"screens\"]");
+  PAGE("!document.querySelector('#fitSeg [data-fit=\"fit\"]').disabled");
+  click("#fitSeg [data-fit=\"fit\"]");
+  REQUIRE(waitFor([&] { return daemon.paramsOf("layout.set").size() == 1; }));
+  REQUIRE(daemon.paramsOf("layout.set").first().value("placement").toObject().value("FAKE-1")
+              .toObject().value("fit").toString() == "fit");
+
+  // No daemon: say so, offer Retry.
+  daemon.close();
+  daemon.peer->disconnectFromServer();
+  PAGE("!document.querySelector('#offline').hidden");
+  PAGE("document.querySelector('#offTitle').textContent === 'AnisPaper is not running'");
+  PAGE("!document.querySelector('#offRetry').hidden");
+  REQUIRE(daemon.listen(socket));
+  click("#offRetry");
+  PAGE("document.querySelector('#offline').hidden");
+
+  std::puts("ui_page: ok");
+  return 0;
+}
