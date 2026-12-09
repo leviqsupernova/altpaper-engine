@@ -35,8 +35,9 @@ The old path (`/anispaper-scene-<pid>` → `/anispaper-<output>`) runs whenever:
 
 With only zero-copy views connected there is no per-frame readback, and the
 public bridge is **stale**. `preview.frame` and `sddm.snapshot` ask the child for
-one synchronous readback (daemon waits at most 250 ms). Anything else that reads
-the bridge live must ask the daemon instead.
+one synchronous readback (daemon waits at most 250 ms), then keep CPU frames on
+for 2 s, so a client that polls previews blocks the daemon once rather than on
+every call. Anything else that reads the bridge live must ask the daemon instead.
 
 ## Plugin item
 

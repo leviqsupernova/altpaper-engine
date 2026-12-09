@@ -11,6 +11,7 @@
 #include <QHash>
 #include <QSocketNotifier>
 #include <QString>
+#include <QTimer>
 
 #include <algorithm>
 #include <functional>
@@ -25,6 +26,8 @@ class DmabufRelay final {
   explicit DmabufRelay(const QString &output) {
     const std::string path = anispaper::dmabuf::socketPath(
         sanitizeBridgeOutput(output).toStdString());
+    cpuHold_.setSingleShot(true);
+    QObject::connect(&cpuHold_, &QTimer::timeout, &cpuHold_, [this] { update(); });
     if (!server_.listen(path)) return;
     listenNotifier_ = std::make_unique<QSocketNotifier>(server_.listenFd(),
                                                         QSocketNotifier::Read);
@@ -82,7 +85,13 @@ class DmabufRelay final {
   // The current child has delivered a picture, not just connected.
   bool hasFrame() const { return latest_ >= 0; }
   // False when every view imports the buffers: no CPU frames are produced.
-  bool cpuNeeded() const { return server_.cpuNeeded(); }
+  bool cpuNeeded() const { return server_.cpuNeeded() || cpuHold_.isActive(); }
+
+  // Keeps CPU frames coming for `ms` even if no view needs them (snapshots).
+  void holdCpu(int ms) {
+    cpuHold_.start(ms);
+    update();
+  }
 
   bool requestSnapshot() { return reply(anispaper::dmabuf::kSnapshot, 0); }
 
@@ -173,4 +182,5 @@ class DmabufRelay final {
   uint32_t owed_ = 0;
   int latest_ = -1;
   int sentCpuNeeded_ = -1;
+  QTimer cpuHold_;
 };
