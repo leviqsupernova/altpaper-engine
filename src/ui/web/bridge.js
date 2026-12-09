@@ -19,8 +19,10 @@
   // Steam's resolution tags, in the mockup's shorter words.
   const res = (r) => r.replace(/ x /, " × ").replace("Standard Definition", "SD")
     .replace("Dynamic resolution", "Any size").replace("Other resolution", "Other size");
-  // Presets carry no type in project.json, so the daemon calls them "unknown".
-  const typeName = (t) => (!t || t === "unknown" ? "Preset" : L.capital(String(t)));
+  // An older daemon calls presets "unknown".  One that resolves them names each
+  // preset's parent, and then "unknown" is something else.
+  const typeName = (t) => (!t || t === "unknown"
+    ? (S.items.some((i) => i.dependency) ? "Other" : "Preset") : L.capital(String(t)));
   const DEFAULT_PLACE = { fit: "fill", ox: 0, oy: 0 };
 
   let client = null;

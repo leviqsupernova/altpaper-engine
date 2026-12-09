@@ -269,6 +269,7 @@ int main(int argc, char **argv) {
 
   // A preset whose parent is not installed says why and cannot be applied.
   click("#nav [data-open=\"home\"]");
+  PAGE("[...document.querySelectorAll('.rail .fbtn')].filter(b => b.textContent.startsWith('Preset')).length === 1");
   PAGE("document.querySelector('#libGrid .card[data-id=\"steam:3\"]').classList.contains('missing')");
   click("#libGrid .card[data-id=\"steam:3\"]");
   PAGE("document.querySelector('#applyBtn').disabled && !document.querySelector('#dWhy').hidden");
