@@ -18,52 +18,8 @@ WallpaperItem {
         return current.length > 0 && configured !== current ? current
              : configured.length > 0 ? configured : current
     }
-    readonly property real frameNo: watcher.frameNo
-    readonly property string scaleMode: {
-        const requested = String(root.configuration.ScaleMode || "cover").trim().toLowerCase()
-        return requested === "fit" || requested === "stretch" ? requested : "cover"
-    }
-
-    Rectangle {
+    AnisPaperFrame.AnisPaperView {
         anchors.fill: parent
-        color: "#0A0D14"
-    }
-
-    // Zero-copy scene frames.  Active only while a producer hands out buffers
-    // this view can import; otherwise the shared-memory Image below is shown.
-    AnisPaperFrame.DmabufFrame {
-        id: zeroCopy
-        anchors.fill: parent
-        output: root.frameOutput
-        fillMode: root.scaleMode
-        z: 1
-    }
-
-    Image {
-        id: bridgeImage
-        visible: !zeroCopy.active
-        anchors.fill: parent
-        fillMode: root.scaleMode === "stretch" ? Image.Stretch
-                : root.scaleMode === "fit" ? Image.PreserveAspectFit
-                : Image.PreserveAspectCrop
-        smooth: true
-        mipmap: false
-        cache: false
-        asynchronous: false
-        horizontalAlignment: Image.AlignHCenter
-        verticalAlignment: Image.AlignVCenter
-        source: "image://anispaper/" +
-                (root.frameOutput.length > 0 ? root.frameOutput : "unknown") +
-                "?f=" + root.frameNo
-        Component.onCompleted: {
-            const parts = String(Qt.version).split(".")
-            if (Number(parts[0]) > 6 || (Number(parts[0]) === 6 && Number(parts[1]) >= 5))
-                retainWhileLoading = true
-        }
-    }
-
-    AnisPaperFrame.FrameWatcher {
-        id: watcher
         output: root.frameOutput
     }
 }

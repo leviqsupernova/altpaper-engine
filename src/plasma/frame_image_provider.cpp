@@ -2,6 +2,7 @@
 
 #include "../bridge/frame_bridge.h"
 #include "../bridge/frame_protocol.h"
+#include "../common/picture_size.h"
 
 #include <QDebug>
 #include <QFileInfo>
@@ -28,8 +29,8 @@ struct FrameImageProvider::MappedRegion {
 };
 
 namespace {
-constexpr quint32 kMaxWidth = 7680;
-constexpr quint32 kMaxHeight = 4320;
+constexpr quint32 kMaxWidth = anispaper::kMaxPictureSide;
+constexpr quint32 kMaxHeight = anispaper::kMaxPictureSide;
 
 quint64 requestedFrameNo(const QString &id) {
   const int question = id.indexOf(QLatin1Char('?'));

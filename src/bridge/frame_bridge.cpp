@@ -1,5 +1,7 @@
 #include "frame_bridge.h"
 
+#include "../common/picture_size.h"
+
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -14,8 +16,9 @@
 
 namespace {
 constexpr int kMinDimension = 64;
-constexpr int kMaxWidth = 3840;
-constexpr int kMaxHeight = 2160;
+// Pictures and span frames can be larger than one screen (picture_size.h).
+constexpr int kMaxWidth = anispaper::kMaxPictureSide;
+constexpr int kMaxHeight = anispaper::kMaxPictureSide;
 
 QString errnoText() { return QString::fromLocal8Bit(strerror(errno)); }
 
@@ -389,6 +392,11 @@ FrameBridgeManager::~FrameBridgeManager() {
 }
 
 void FrameBridgeManager::stop(const QString &output) { delete bridges_.take(output); }
+
+QSize FrameBridgeManager::frameSize(const QString &output) const {
+  const FrameBridge *bridge = bridges_.value(output, nullptr);
+  return bridge ? bridge->frameSize() : QSize();
+}
 
 QJsonObject FrameBridgeManager::statusFor(const QString &output) const {
   const auto it = bridges_.constFind(output);

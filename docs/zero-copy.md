@@ -42,14 +42,14 @@ the bridge live must ask the daemon instead.
 
 ```qml
 DmabufFrame {
-    output: "DP-1"                      // which producer to show
-    sourceRect: Qt.rect(0, 0, 0, 0)     // buffer pixels; empty = whole frame
-    fillMode: "cover"                   // cover | fit | stretch
+    output: "DP-1"     // which producer to show ("*": the shared one)
+    // fills its item with the whole picture; position and size the item
     // read-only: active, frameWidth, frameHeight
 }
 ```
 
-Any number of views may use the same `output` (for span and clone).
+Any number of views may use the same `output`. `AnisPaperView` wraps this item,
+the fallback `Image` and the placement; see [layout.md](layout.md).
 
 After installing a new build, restart plasmashell (or log in again): the new
 `main.qml` needs the new plugin library.

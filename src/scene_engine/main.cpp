@@ -19,6 +19,7 @@
 
 #include <GL/glew.h>
 
+#include "../common/picture_size.h"
 #include "dmabuf_export.h"
 
 #include <jpeglib.h>
@@ -506,6 +507,9 @@ struct CaptureSource {
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
 };
 
+// Output the whole picture instead of the engine's crop for the window.
+bool g_wholePicture = false;
+
 // False until the wallpaper framebuffer is available.
 bool captureSource (WallpaperApplication& app, int width, int height, CaptureSource& out) {
     auto& renderContext = app.getRenderContext ();
@@ -520,7 +524,12 @@ bool captureSource (WallpaperApplication& app, int width, int height, CaptureSou
     if (srcWidth <= 0 || srcHeight <= 0) {
         return false;
     }
-    const auto [ustart, uend, vstart, vend] = wallpaper->getState ().getTextureUVs ();
+    auto [ustart, uend, vstart, vend] = wallpaper->getState ().getTextureUVs ();
+    if (g_wholePicture) {
+        // The views place and crop the picture.
+        ustart = vstart = 0.0f;
+        uend = vend = 1.0f;
+    }
     const bool vflip = renderContext.getOutput ().renderVFlip ();
     const int sx0 = ::std::clamp (static_cast<int> (ustart * srcWidth), 0, srcWidth - 1);
     const int sx1 = ::std::clamp (static_cast<int> (uend * srcWidth + 0.5f), 1, srcWidth);
@@ -663,46 +672,51 @@ void stdinCommandLoop (ApplicationContext* context) {
     char buffer [4096];
     ::std::string pending;
     while (context->state.general.keepRunning) {
-        pending.clear ();
         const ssize_t count = ::read (STDIN_FILENO, buffer, sizeof (buffer));
         if (count <= 0) {
             ::std::this_thread::sleep_for (::std::chrono::milliseconds (50));
             continue;
         }
         pending.append (buffer, static_cast<size_t> (count));
-        if (pending.find ("\"pause\"") != ::std::string::npos) {
-            g_paused = true;
-        } else if (pending.find ("\"resume\"") != ::std::string::npos) {
-            g_paused = false;
-        } else if (pending.find ("\"stop\"") != ::std::string::npos) {
-            context->state.general.keepRunning = false;
-        } else if (pending.find ("\"configure\"") != ::std::string::npos) {
-            const auto extractNumber = [&pending] (const char* key) -> double {
-                const auto pos = pending.find (key);
-                if (pos == ::std::string::npos) return -1.0;
-                const auto colon = pending.find (':', pos);
-                if (colon == ::std::string::npos) return -1.0;
-                try {
-                    return ::std::stod (pending.substr (colon + 1));
-                } catch (...) {
-                    return -1.0;
+        // One command per line: a read can carry several (a pause and the
+        // resume that undoes it, while the scene is still loading).
+        for (size_t end; (end = pending.find ('\n')) != ::std::string::npos;) {
+            const ::std::string line = pending.substr (0, end);
+            pending.erase (0, end + 1);
+            if (line.find ("\"pause\"") != ::std::string::npos) {
+                g_paused = true;
+            } else if (line.find ("\"resume\"") != ::std::string::npos) {
+                g_paused = false;
+            } else if (line.find ("\"stop\"") != ::std::string::npos) {
+                context->state.general.keepRunning = false;
+            } else if (line.find ("\"configure\"") != ::std::string::npos) {
+                const auto extractNumber = [&line] (const char* key) -> double {
+                    const auto pos = line.find (key);
+                    if (pos == ::std::string::npos) return -1.0;
+                    const auto colon = line.find (':', pos);
+                    if (colon == ::std::string::npos) return -1.0;
+                    try {
+                        return ::std::stod (line.substr (colon + 1));
+                    } catch (...) {
+                        return -1.0;
+                    }
+                };
+                const double fpsValue = extractNumber ("\"fps\"");
+                const double volumeValue = extractNumber ("\"volume\"");
+                if (fpsValue >= 1.0) {
+                    const int fps = ::std::clamp (static_cast<int> (::std::lround (fpsValue)), 1, 60);
+                    g_targetFps = fps;
+                    context->settings.render.maximumFPS = fps;
                 }
-            };
-            const double fpsValue = extractNumber ("\"fps\"");
-            const double volumeValue = extractNumber ("\"volume\"");
-            if (fpsValue >= 1.0) {
-                const int fps = ::std::clamp (static_cast<int> (::std::lround (fpsValue)), 1, 60);
-                g_targetFps = fps;
-                context->settings.render.maximumFPS = fps;
-            }
-            if (volumeValue >= 0.0) {
-                const int volume = volumeValue <= 1.0
-                    ? ::std::clamp (static_cast<int> (::std::lround (volumeValue * 128.0)), 0, 128)
-                    : ::std::clamp (static_cast<int> (::std::lround (volumeValue)), 0, 128);
-                context->settings.audio.volume = volume;
-                context->settings.audio.enabled = volume > 0;
-                context->state.audio.volume = volume;
-                context->state.audio.enabled = volume > 0;
+                if (volumeValue >= 0.0) {
+                    const int volume = volumeValue <= 1.0
+                        ? ::std::clamp (static_cast<int> (::std::lround (volumeValue * 128.0)), 0, 128)
+                        : ::std::clamp (static_cast<int> (::std::lround (volumeValue)), 0, 128);
+                    context->settings.audio.volume = volume;
+                    context->settings.audio.enabled = volume > 0;
+                    context->state.audio.volume = volume;
+                    context->state.audio.enabled = volume > 0;
+                }
             }
         }
     }
@@ -742,6 +756,8 @@ int main (int argc, char* argv []) {
     int width = 1920, height = 1080, fps = 60, volume = 0;
     ::std::string scaling = "fill";
     ::std::vector<::std::string> setProperties;
+    int coverW = 0, coverH = 0;
+    float pictureScale = 1.0f;
     for (int i = 1; i < argc; ++i) {
         const ::std::string arg = argv [i];
         if (arg == "--file" && i + 1 < argc) {
@@ -758,6 +774,10 @@ int main (int argc, char* argv []) {
             scaling = argv [++i];
         } else if (arg == "--set-property" && i + 1 < argc) {
             setProperties.emplace_back (argv [++i]);
+        } else if (arg == "--picture" && i + 1 < argc) {
+            g_wholePicture = ::std::sscanf (argv [++i], "%dx%d", &coverW, &coverH) == 2;
+        } else if (arg == "--picture-scale" && i + 1 < argc) {
+            pictureScale = ::std::clamp (::std::stof (argv [++i]), 0.5f, 1.0f);
         }
     }
 
@@ -862,6 +882,20 @@ int main (int argc, char* argv []) {
                     return;
                 }
                 readyEmitted = true;
+                // From here on width x height is the output picture; the
+                // window (and the engine's own framebuffer) stay as they are.
+                if (g_wholePicture) {
+                    const auto& all = application.getRenderContext ().getWallpapers ();
+                    const auto it = all.find ("default");
+                    if (it != all.end () && it->second) {
+                        const auto size = anispaper::pictureSize (
+                            it->second->getWidth (), it->second->getHeight (), coverW, coverH);
+                        if (size.width > 0) {
+                            width = static_cast<int> (size.width * pictureScale);
+                            height = static_cast<int> (size.height * pictureScale);
+                        }
+                    }
+                }
                 // The scratch FBO and PBO ring must be created on the render
                 // thread, once the GL context is fully initialized.
                 readbackReady = g_readback.initialize (width, height);

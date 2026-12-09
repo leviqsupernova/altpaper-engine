@@ -1,7 +1,6 @@
 #include "dmabuf_frame_item.h"
 
 #include "../bridge/frame_bridge.h"
-#include "frame_geometry.h"
 
 #include <QDebug>
 #include <QOpenGLContext>
@@ -182,20 +181,6 @@ void DmabufFrameItem::setOutput(const QString &output) {
   connectToProducer();
 }
 
-void DmabufFrameItem::setSourceRect(const QRectF &rect) {
-  if (sourceRect_ == rect) return;
-  sourceRect_ = rect;
-  emit sourceRectChanged();
-  update();
-}
-
-void DmabufFrameItem::setFillMode(const QString &mode) {
-  if (fillMode_ == mode) return;
-  fillMode_ = mode;
-  emit fillModeChanged();
-  update();
-}
-
 void DmabufFrameItem::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) {
   QQuickItem::geometryChange(newGeometry, oldGeometry);
   update();
@@ -338,10 +323,8 @@ QSGNode *DmabufFrameItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
     }
   }
   node->show(shown_.index);
-  const anispaper::FramePlacement placement = anispaper::placeFrame(
-      QSizeF(width_, height_), sourceRect_, size(), fillMode_);
-  node->setRect(placement.target);
-  node->setSourceRect(placement.source);
+  node->setRect(boundingRect());
+  node->setSourceRect(QRectF(0, 0, width_, height_));
   node->setFiltering(QSGTexture::Linear);
   return node;
 }

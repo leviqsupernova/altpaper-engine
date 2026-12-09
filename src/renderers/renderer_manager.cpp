@@ -1,5 +1,6 @@
 #include "renderer_manager.h"
 
+#include "../common/picture_size.h"
 #include "../common/wayland_monitor.h"
 #include "isolated_renderer.h"
 #include "scene_renderer.h"
@@ -9,6 +10,7 @@
 #include <QFileInfo>
 #include <QDir>
 #include <QDebug>
+#include <QPainter>
 #include <QTimer>
 
 #include <algorithm>
@@ -256,38 +258,130 @@ if (Entry *existing = byOutput_.value(normalizedOutput, nullptr)) {
   return true;
 }
 
-QJsonObject RendererManager::stop(const QString &output) {
+QJsonObject RendererManager::stop(const QString &output, const QString &reason) {
   const QString normalizedOutput = output.trimmed();
   const bool existed = byOutput_.contains(normalizedOutput);
   if (existed) {
-    removeEntry(normalizedOutput, QStringLiteral("stopped"), true);
+    removeEntry(normalizedOutput, reason, true);
   }
   return {{QStringLiteral("output"), normalizedOutput},
           {QStringLiteral("stopped"), existed}};
 }
 
+QString RendererManager::sourceFor(const QString &output) const {
+  const auto view = views_.constFind(output);
+  if (view != views_.cend()) return view->source;
+  return byOutput_.contains(output) || !byOutput_.contains(anispaper::kSharedOutput)
+             ? output
+             : anispaper::kSharedOutput;
+}
+
 QImage RendererManager::lastFrame(const QString &output) const {
-  const Entry *entry = byOutput_.value(output, nullptr);
+  const QString source = sourceFor(output);
+  const Entry *entry = byOutput_.value(source, nullptr);
   if (!entry) return {};
-  if (entry->renderer) {
-    const QImage frame = entry->renderer->lastFrame();
-    if (!frame.isNull()) return frame;
-  }
+  QImage picture;
+  if (entry->renderer) picture = entry->renderer->lastFrame();
   // A child can die between watchdog attempts.  handleFailure() has already
   // published a static image to the existing bridge.  The same bridge
   // fallback is also used while Gaming Mode pauses a child before its first
   // frame, so previews remain usable instead of returning -32001.
-  return bridges_.snapshot(output);
+  if (picture.isNull()) picture = bridges_.snapshot(source);
+
+  const auto view = views_.constFind(output);
+  if (picture.isNull() || view == views_.cend()) return picture;
+  const QRectF target =
+      anispaper::placeRect(view->frame, QSizeF(picture.size()), view->placement);
+  if (target == QRectF(QPointF(0, 0), QSizeF(view->screen)) && picture.size() == view->screen) {
+    return picture;
+  }
+  QImage screen(view->screen, QImage::Format_RGBA8888);
+  screen.fill(Qt::black);
+  QPainter painter(&screen);
+  painter.setRenderHint(QPainter::SmoothPixmapTransform);
+  painter.drawImage(target, picture);
+  return screen;
 }
 
-bool RendererManager::safeMode(const QString &output) const {
+void RendererManager::setViews(const QHash<QString, anispaper::ScreenView> &views) {
+  // Placement alone cannot change what is covered, and checking for a game
+  // reads all of /proc: too slow for every step of a dragged slider.
+  bool moved = views.size() != views_.size();
+  for (auto it = views.cbegin(); !moved && it != views.cend(); ++it) {
+    moved = !views_.contains(it.key()) || views_.value(it.key()).source != it->source;
+  }
+  views_ = views;
+  if (moved) refreshGamingState();
+}
+
+QSize RendererManager::frameFor(const QString &output, bool *centre) const {
+  QSize largest;
+  *centre = false;
+  for (auto it = views_.cbegin(); it != views_.cend(); ++it) {
+    if (it->source != output) continue;
+    largest = largest.expandedTo(it->frame.size().toSize());
+    *centre = *centre || it->placement.fit == QLatin1String("centre");
+  }
+  return largest;
+}
+
+void RendererManager::sizeSpec(RendererSpec &spec, const QSize &frame, bool centre) {
+  // A span can be wider than one buffer may be (and the video/web child stops
+  // at 3840x2160): shrink, keeping the shape.
+  QSize size = frame;
+  if (spec.wholePicture) {
+    const anispaper::PictureSize fitted =
+        anispaper::pictureSize(frame.width(), frame.height(), 0, 0);
+    size = QSize(fitted.width, fitted.height);
+  } else if (frame.width() > 3840 || frame.height() > 2160) {
+    size = frame.scaled(3840, 2160, Qt::KeepAspectRatio);
+  }
+  spec.width = qMax(64, size.width());
+  spec.height = qMax(64, size.height());
+  spec.cover = centre ? QSize() : frame;
+}
+
+bool RendererManager::needsRestart(const QString &output) const {
   const Entry *entry = byOutput_.value(output, nullptr);
-  return entry && entry->safeMode;
+  if (!entry || entry->safeMode ||
+      (!entry->spec.wholePicture && output != anispaper::kSharedOutput)) {
+    return false;
+  }
+  bool centre = false;
+  const QSize frame = frameFor(output, &centre);
+  if (frame.isEmpty()) return false;  // no screens known: nothing to follow
+  RendererSpec wanted = entry->spec;
+  sizeSpec(wanted, frame, centre);
+  return wanted.width != entry->spec.width || wanted.height != entry->spec.height ||
+         (wanted.wholePicture && wanted.cover != entry->spec.cover);
+}
+
+QStringList RendererManager::outputs() const {
+  QStringList names = byOutput_.keys();
+  std::sort(names.begin(), names.end());
+  return names;
 }
 
 QString RendererManager::wallpaperId(const QString &output) const {
-  const Entry *entry = byOutput_.value(output, nullptr);
+  const Entry *entry = byOutput_.value(sourceFor(output), nullptr);
   return entry ? entry->spec.id : QString();
+}
+
+bool RendererManager::safeMode(const QString &output) const {
+  const Entry *entry = byOutput_.value(sourceFor(output), nullptr);
+  return entry && entry->safeMode;
+}
+
+// The shared renderer pauses only when every screen it feeds is covered.
+bool RendererManager::covered(const QString &output) const {
+  if (output != anispaper::kSharedOutput) return coveredOutputs_.contains(output);
+  bool any = false;
+  for (auto it = views_.cbegin(); it != views_.cend(); ++it) {
+    if (it->source != output) continue;
+    if (!coveredOutputs_.contains(it.key())) return false;
+    any = true;
+  }
+  return any;
 }
 
 QJsonObject RendererManager::status() const {
@@ -474,7 +568,7 @@ void RendererManager::refreshGamingState() {
   for (Entry *entry : std::as_const(byOutput_)) {
     if (!entry || !entry->renderer) continue;
     const bool shouldPause =
-        pauseAll || (honourCovered && coveredOutputs_.contains(entry->output));
+        pauseAll || (honourCovered && covered(entry->output));
     if (shouldPause == entry->occluded) continue;
     entry->occluded = shouldPause;
     if (shouldPause) {
@@ -522,20 +616,23 @@ RendererSpec RendererManager::makeSpec(const QJsonObject &item,
                          ? mode
                          : QStringLiteral("cover");
   }
-  QSize physical = physicalSessionOutputSize(output);
-  if (physical.isEmpty()) {
-    // Lets a disposable daemon render a made-up output at a real size.
-    const QStringList size = qEnvironmentVariable("ANISPAPER_TEST_OUTPUT_SIZE")
-                                 .split(QLatin1Char('x'));
-    if (size.size() == 2) physical = QSize(size[0].toInt(), size[1].toInt());
+  spec.wholePicture = spec.type == QStringLiteral("scene");
+  bool centre = false;
+  QSize frame = frameFor(output, &centre);
+  if (frame.isEmpty()) {
+    // A screen the layout does not know yet.
+    frame = physicalSessionOutputSize(output);
+    if (frame.isEmpty()) {
+      // Lets a disposable daemon render a made-up output at a real size.
+      const QStringList size = qEnvironmentVariable("ANISPAPER_TEST_OUTPUT_SIZE")
+                                   .split(QLatin1Char('x'));
+      if (size.size() == 2) frame = QSize(size[0].toInt(), size[1].toInt());
+    }
   }
-  if (physical.width() >= 64 && physical.width() <= 3840 &&
-      physical.height() >= 64 && physical.height() <= 2160) {
-    spec.width = physical.width();
-    spec.height = physical.height();
+  if (frame.width() >= 64 && frame.height() >= 64) {
+    sizeSpec(spec, frame, centre);
     qInfo().noquote() << "anispaper renderer spec" << output
-                      << spec.width << "x" << spec.height
-                      << "(wl_output CURRENT)";
+                      << spec.width << "x" << spec.height;
   } else {
     // Unknown/test outputs keep the 640x360 RendererSpec default.  A live
     // connector must never land here -- IsolatedRenderer re-queries and the
@@ -567,6 +664,14 @@ void RendererManager::createRenderer(Entry *entry, bool staticFallback) {
     isolated->setSceneTransportCallbacks(
         [this, entry](const SceneTransportView &source, quint64 *lastSceneFrame) {
           if (!isCurrent(entry)) return SceneTransportPublishResult::Ineligible;
+          // The scene child chooses the picture size; the bridge follows it.
+          const QSize picture(static_cast<int>(source.width),
+                              static_cast<int>(source.height));
+          if (entry->spec.wholePicture && bridges_.frameSize(entry->output) != picture) {
+            QString bridgeError;
+            bridges_.ensure(entry->output, bridges_.snapshot(entry->output), picture,
+                            entry->spec.scaleMode, &bridgeError);
+          }
           const SceneTransportPublishResult result =
               bridges_.publishSceneTransport(entry->output, source, lastSceneFrame);
           if (result == SceneTransportPublishResult::Published) endZeroCopy(entry->output);
@@ -604,8 +709,8 @@ void RendererManager::createRenderer(Entry *entry, bool staticFallback) {
             const int bridgeW = bridge.value(QStringLiteral("width")).toInt();
             const int bridgeH = bridge.value(QStringLiteral("height")).toInt();
             if ((frame.width() != bridgeW || frame.height() != bridgeH) &&
-                frame.width() >= 64 && frame.width() <= 3840 &&
-                frame.height() >= 64 && frame.height() <= 2160) {
+                frame.width() >= 64 && frame.width() <= anispaper::kMaxPictureSide &&
+                frame.height() >= 64 && frame.height() <= anispaper::kMaxPictureSide) {
               QString bridgeError;
               qInfo().noquote() << "anispaper bridge resize" << entry->output
                                 << bridgeW << "x" << bridgeH << "->"
@@ -644,7 +749,7 @@ void RendererManager::createRenderer(Entry *entry, bool staticFallback) {
   const bool pauseThisOutput =
       gamingMode_ == QStringLiteral("on") ||
       (gamingMode_ != QStringLiteral("off") &&
-       (coveredOutputs_.contains(entry->output) || steamGameRunning(gamingBlacklist_)));
+       (covered(entry->output) || steamGameRunning(gamingBlacklist_)));
   if (pauseThisOutput && !staticFallback) {
     renderer->pause();
     entry->occluded = true;

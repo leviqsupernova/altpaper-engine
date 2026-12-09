@@ -94,7 +94,6 @@ class IsolatedRenderer final : public Renderer {
   bool stopRequested_ = false;
   bool fallback_ = false;
   bool fatalReported_ = false;
-  bool reducedSceneResolution_ = false;
   bool waitingForSession_ = false;
   QString childFailure_;
   QString sceneEnginePath_;
