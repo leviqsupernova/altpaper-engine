@@ -4,6 +4,7 @@
 #include "../src/bridge/dmabuf_relay.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QTemporaryDir>
 
 #include <sys/mman.h>
@@ -87,6 +88,18 @@ int main(int argc, char **argv) {
   child.service();
   CHECK(!child.cpuNeeded());  // both views import buffers
   CHECK(!relay.cpuNeeded());
+
+  // A snapshot (preview.frame) keeps CPU frames on for a while, so a caller
+  // that polls does not block the daemon on a readback every time.
+  relay.holdCpu(300);
+  spin();
+  child.service();
+  CHECK(relay.cpuNeeded() && child.cpuNeeded());
+  QElapsedTimer held;
+  held.start();
+  while (held.elapsed() < 400) spin();
+  child.service();
+  CHECK(!relay.cpuNeeded() && !child.cpuNeeded());
 
   // One buffer description with an fd per slot reaches each view.
   dmabuf::Buffer received;

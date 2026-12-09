@@ -483,8 +483,11 @@ QImage IsolatedRenderer::lastFrame() const {
   // demand, never as part of the per-frame path.
   if (sceneTransportMap_ && bridgeSnapshot_) {
     // With zero-copy consumers only, shared memory is stale until asked.
-    if (zeroCopy() && !relay_->cpuNeeded()) {
-      const_cast<IsolatedRenderer *>(this)->refreshCpuFrame();
+    if (zeroCopy()) {
+      if (!relay_->cpuNeeded()) const_cast<IsolatedRenderer *>(this)->refreshCpuFrame();
+      // A caller that polls must not block the daemon (and every view) on
+      // each call: keep shared memory current while it keeps asking.
+      relay_->holdCpu(2000);
     }
     return bridgeSnapshot_();
   }
