@@ -418,5 +418,13 @@ if(BUILD_TESTING)
   add_test(NAME ui_preview_cards_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_preview_cards_contract.py)
   add_test(NAME game_pause_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/game_pause_contract.py)
   add_test(NAME gaming_blacklist_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/gaming_blacklist_contract.py)
+  add_executable(anispaper-ui-backend-test
+      tests/ui_backend_test.cpp
+      src/ui/rpc_client.h src/ui/rpc_client.cpp
+      src/ui/catalog_model.h src/ui/catalog_model.cpp)
+  target_compile_features(anispaper-ui-backend-test PRIVATE cxx_std_20)
+  target_include_directories(anispaper-ui-backend-test PRIVATE src/ui)
+  target_link_libraries(anispaper-ui-backend-test PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Widgets)
+  add_test(NAME ui_backend COMMAND anispaper-ui-backend-test)
   add_test(NAME signal_shutdown_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/signal_shutdown_contract.py)
 endif()

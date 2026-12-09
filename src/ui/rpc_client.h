@@ -3,6 +3,7 @@
 #include "catalog_model.h"
 
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QLocalSocket>
@@ -13,6 +14,7 @@
 #include <QSet>
 #include <QStringList>
 #include <QTimer>
+#include <QUrl>
 #include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
@@ -23,6 +25,11 @@ class QLabel;
 class QLineEdit;
 class QProcess;
 class QPushButton;
+
+// Workshop browse page helpers (free so the tests can call them offline).
+QUrl workshopBrowseUrl(const QString &query, int page, const QSet<QString> &ratings,
+                       const QStringList &tags, const QString &sort, int days);
+bool parseWorkshopBrowse(const QString &html, QJsonArray *results, int *totalPages);
 
 class RpcClient : public QObject {
   Q_OBJECT
@@ -49,6 +56,8 @@ class RpcClient : public QObject {
   Q_PROPERTY(QVariantList workshopItems READ workshopItems NOTIFY workshopItemsChanged)
   Q_PROPERTY(int workshopPage READ workshopPage NOTIFY workshopPageChanged)
   Q_PROPERTY(int workshopPageCount READ workshopPageCount NOTIFY workshopPageChanged)
+  Q_PROPERTY(QVariantList workshopTagGroups READ workshopTagGroups CONSTANT)
+  Q_PROPERTY(QVariantList workshopSortOptions READ workshopSortOptions CONSTANT)
   Q_PROPERTY(bool downloadActive READ downloadActive NOTIFY downloadChanged)
   Q_PROPERTY(int downloadPercent READ downloadPercent NOTIFY downloadChanged)
   Q_PROPERTY(QString downloadLabel READ downloadLabel NOTIFY downloadChanged)
@@ -86,6 +95,8 @@ class RpcClient : public QObject {
   QVariantList workshopItems() const { return workshopItems_; }
   int workshopPage() const { return workshopPage_; }
   int workshopPageCount() const { return workshopPageCount_; }
+  QVariantList workshopTagGroups() const;
+  QVariantList workshopSortOptions() const;
   bool downloadActive() const { return downloadActive_; }
   int downloadPercent() const { return downloadPercent_; }
   QString downloadLabel() const { return downloadLabel_; }
@@ -118,7 +129,9 @@ class RpcClient : public QObject {
                                         const QVariant &value);
   Q_INVOKABLE QVariantList wallpaperPropertyRows(const QString &id) const;
   Q_INVOKABLE void openExternal(const QString &url);
-  Q_INVOKABLE void searchWorkshop(const QString &query, int page, const QString &ratings);
+  Q_INVOKABLE void searchWorkshop(const QString &query, int page, const QString &ratings,
+                                  const QStringList &tags = {}, const QString &sort = {},
+                                  int days = 7);
   Q_INVOKABLE void subscribeWorkshop(const QString &publishedFileId);
   Q_INVOKABLE void submitSteamAuth(const QString &user, const QString &password,
                                    const QString &guard);
@@ -167,7 +180,7 @@ class RpcClient : public QObject {
   void pollStatus();
   void setWorkshopBusy(bool busy);
   void setWorkshopError(const QString &error);
-  void fetchWorkshopDetails(const QStringList &ids, int gen);
+  void showWorkshopResults(const QJsonArray &results);
   void ensureSteamcmdThenInstall(const QString &id);
   void runSteamcmdInstall(const QString &id);
   void runLicensedSteamcmd(const QString &id);
@@ -221,7 +234,6 @@ class RpcClient : public QObject {
   int workshopPageCount_ = 1;
   int workshopSearchGen_ = 0;
   QPointer<QNetworkReply> workshopBrowseReply_;
-  QPointer<QNetworkReply> workshopDetailsReply_;
   bool workshopInstallBusy_ = false;
   QSet<QString> workshopRatings_{QStringLiteral("everyone"), QStringLiteral("questionable")};
   bool downloadActive_ = false;

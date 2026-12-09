@@ -42,27 +42,6 @@ QString socketPath() {
   return runtime + QStringLiteral("/anispaper.sock");
 }
 
-int parseSteamWorkshopPages(const QString &html, int currentPage, int idCount) {
-  const int page = qMax(1, currentPage);
-  QRegularExpression ofRe(QStringLiteral(R"(of\s+([\d,]+)\s+entries)"),
-                          QRegularExpression::CaseInsensitiveOption);
-  const auto ofMatch = ofRe.match(html);
-  if (ofMatch.hasMatch()) {
-    QString digits = ofMatch.captured(1);
-    digits.remove(QLatin1Char(','));
-    bool ok = false;
-    const qint64 total = digits.toLongLong(&ok);
-    if (ok && total > 0) return qMax(1, int((total + 29) / 30));
-  }
-  int maxLink = page;
-  QRegularExpression pagelinkRe(QStringLiteral(R"(class=['"]pagelink['"][^>]*>\s*(\d+))"),
-                                QRegularExpression::CaseInsensitiveOption);
-  auto it = pagelinkRe.globalMatch(html);
-  while (it.hasNext()) maxLink = qMax(maxLink, it.next().captured(1).toInt());
-  if (idCount >= 30) return qMax(maxLink, page + 1);
-  return qMax(maxLink, page);
-}
-
 void fillMonitors(const QJsonValue &result, QVariantList *monitors, QStringList *names) {
   monitors->clear();
   names->clear();
@@ -553,7 +532,101 @@ void ensureWallpaperEngineVisibleToSteam() {
   }
 }
 
+const QList<std::pair<QString, QStringList>> &workshopTagTable() {
+  // Copied from declaredTags.readytouse_tags on the live browse page of app 431960.
+  static const QList<std::pair<QString, QStringList>> table{
+      {"Type", {"Scene", "Video", "Application", "Web"}},
+      {"Genre",
+       {"Abstract", "Animal", "Anime", "Cartoon", "CGI", "Cyberpunk", "Fantasy", "Game", "Girls",
+        "Guys", "Landscape", "Medieval", "Memes", "MMD", "Music", "Nature", "Pixel art",
+        "Relaxing", "Retro", "Sci-Fi", "Sports", "Technology", "Television", "Vehicle",
+        "Unspecified"}},
+      {"Resolution",
+       {"Standard Definition", "1280 x 720", "1366 x 768", "1920 x 1080", "2560 x 1440",
+        "3840 x 2160", "Ultrawide Standard Definition", "Ultrawide 2560 x 1080",
+        "Ultrawide 3440 x 1440", "Dual Standard Definition", "Dual 3840 x 1080",
+        "Dual 5120 x 1440", "Dual 7680 x 2160", "Triple Standard Definition",
+        "Triple 4096 x 768", "Triple 5760 x 1080", "Triple 7680 x 1440",
+        "Triple 11520 x 2160", "Portrait Standard Definition", "Portrait 720 x 1280",
+        "Portrait 1080 x 1920", "Portrait 1440 x 2560", "Portrait 2160 x 3840",
+        "Other resolution", "Dynamic resolution"}},
+      {"Category", {"Wallpaper", "Preset", "Asset"}},
+      {"Miscellaneous",
+       {"Approved", "Audio responsive", "3D", "Customizable", "Puppet Warp", "HDR",
+        "Media Integration", "User Shortcut", "Video Texture", "Asset Pack"}},
+  };
+  return table;
+}
+
+QByteArray browserUserAgent() {
+  return QByteArrayLiteral("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                           "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
+}
+
 }  // namespace
+
+QUrl workshopBrowseUrl(const QString &query, int page, const QSet<QString> &ratings,
+                       const QStringList &tags, const QString &sort, int days) {
+  const QString needle = query.trimmed();
+  static const QStringList sorts{"trend", "mostrecent", "totaluniquesubscribers", "toprated",
+                                 "textsearch"};
+  QString order = sort;
+  if (order.isEmpty() && !needle.isEmpty()) order = QStringLiteral("textsearch");
+  if (!sorts.contains(order) || (order == QLatin1String("textsearch") && needle.isEmpty()))
+    order = QStringLiteral("trend");
+
+  QUrlQuery items;
+  items.addQueryItem(QStringLiteral("appid"), QStringLiteral("431960"));
+  items.addQueryItem(QStringLiteral("section"), QStringLiteral("readytouseitems"));
+  items.addQueryItem(QStringLiteral("p"), QString::number(qMax(1, page)));
+  items.addQueryItem(QStringLiteral("browsesort"), order);
+  if (order == QLatin1String("trend")) {
+    static const QList<int> periods{1, 7, 30, 90, 180, 365};
+    items.addQueryItem(QStringLiteral("days"), QString::number(periods.contains(days) ? days : 7));
+  }
+  const auto encoded = [](const QString &value) {
+    return QString::fromLatin1(QUrl::toPercentEncoding(value));
+  };
+  if (!needle.isEmpty()) items.addQueryItem(QStringLiteral("searchtext"), encoded(needle));
+  for (const auto &tag : tags) {
+    if (!tag.trimmed().isEmpty())
+      items.addQueryItem(QStringLiteral("requiredtags[]"), encoded(tag.trimmed()));
+  }
+  for (const auto &tag : {QStringLiteral("Everyone"), QStringLiteral("Questionable"),
+                          QStringLiteral("Mature"), QStringLiteral("Adult")}) {
+    if (!ratings.contains(tag.toLower()))
+      items.addQueryItem(QStringLiteral("excludedtags[]"), tag);
+  }
+  QUrl url(QStringLiteral("https://steamcommunity.com/workshop/browse/"));
+  url.setQuery(items);
+  return url;
+}
+
+// The browse page is server-rendered React: results sit in a JSON blob.
+bool parseWorkshopBrowse(const QString &html, QJsonArray *results, int *totalPages) {
+  static const QRegularExpression open(QStringLiteral("<script[^>]*id=\"valve-ssr-data\"[^>]*>"));
+  const auto match = open.match(html);
+  if (!match.hasMatch()) return false;
+  const qsizetype end = html.indexOf(QLatin1String("</script>"), match.capturedEnd());
+  if (end < 0) return false;
+  const auto root = QJsonDocument::fromJson(
+      html.mid(match.capturedEnd(), end - match.capturedEnd()).toUtf8());
+  const QString queryData =
+      root.object().value("renderContext").toObject().value("queryData").toString();
+  const auto queries =
+      QJsonDocument::fromJson(queryData.toUtf8()).object().value("queries").toArray();
+  for (const auto &value : queries) {
+    const auto query = value.toObject();
+    if (query.value("queryKey").toArray().at(0).toString() != QLatin1String("workshop_browse"))
+      continue;
+    const auto data = query.value("state").toObject().value("data").toObject();
+    if (!data.value("results").isArray()) return false;
+    *results = data.value("results").toArray();
+    *totalPages = qMax(1, data.value("total_pages").toInt(1));
+    return true;
+  }
+  return false;
+}
 
 QString extractQrAscii(const QString &output);
 QString writeQrPng(const QString &ascii, QString *steamLink);
@@ -577,10 +650,6 @@ RpcClient::~RpcClient() {
   if (workshopBrowseReply_) {
     workshopBrowseReply_->disconnect(this);
     workshopBrowseReply_->abort();
-  }
-  if (workshopDetailsReply_) {
-    workshopDetailsReply_->disconnect(this);
-    workshopDetailsReply_->abort();
   }
   stopQrProcess();
   stopUgcProcess();
@@ -1687,19 +1756,35 @@ void RpcClient::runDepotDownloader(const QString &id) {
   }
 }
 
-void RpcClient::searchWorkshop(const QString &query, int page, const QString &ratings) {
+QVariantList RpcClient::workshopTagGroups() const {
+  QVariantList groups;
+  for (const auto &[category, tags] : workshopTagTable())
+    groups.append(QVariantMap{{"category", category}, {"tags", tags}});
+  return groups;
+}
+
+QVariantList RpcClient::workshopSortOptions() const {
+  const auto option = [](const char *id, const char *label) {
+    return QVariantMap{{"id", QString::fromLatin1(id)}, {"label", QString::fromLatin1(label)}};
+  };
+  QVariantMap trend = option("trend", "Most popular");
+  trend.insert("periods", QVariantList{1, 7, 30, 90, 180, 365});
+  return {trend, option("mostrecent", "Most recent"),
+          option("totaluniquesubscribers", "Most subscribed"), option("toprated", "Top rated"),
+          option("textsearch", "Text relevance")};
+}
+
+void RpcClient::searchWorkshop(const QString &query, int page, const QString &ratings,
+                               const QStringList &tags, const QString &sort, int days) {
   ++workshopSearchGen_;
   const int gen = workshopSearchGen_;
-  auto drop = [](QPointer<QNetworkReply> &slot) {
-    if (!slot) return;
-    QNetworkReply *old = slot.data();
-    slot.clear();
+  if (workshopBrowseReply_) {
+    QNetworkReply *old = workshopBrowseReply_.data();
+    workshopBrowseReply_.clear();
     old->disconnect();
     old->abort();
     old->deleteLater();
-  };
-  drop(workshopBrowseReply_);
-  drop(workshopDetailsReply_);
+  }
 
   workshopRatings_ = parseWorkshopRatings(ratings);
   workshopPage_ = qMax(1, page);
@@ -1714,31 +1799,9 @@ void RpcClient::searchWorkshop(const QString &query, int page, const QString &ra
   }
   setWorkshopBusy(true);
 
-  QUrl url(QStringLiteral("https://steamcommunity.com/workshop/browse/"));
-  QUrlQuery queryItems;
-  queryItems.addQueryItem(QStringLiteral("appid"), QStringLiteral("431960"));
-  queryItems.addQueryItem(QStringLiteral("section"), QStringLiteral("readytouseitems"));
-  queryItems.addQueryItem(QStringLiteral("p"), QString::number(workshopPage_));
-  const QString needle = query.trimmed();
-  if (needle.isEmpty()) {
-    queryItems.addQueryItem(QStringLiteral("browsesort"), QStringLiteral("trend"));
-  } else {
-    queryItems.addQueryItem(QStringLiteral("browsesort"), QStringLiteral("textsearch"));
-    queryItems.addQueryItem(QStringLiteral("searchtext"), needle);
-    queryItems.addQueryItem(QStringLiteral("childpublishedfileid"), QStringLiteral("0"));
-  }
-  for (const auto &tag : {QStringLiteral("Everyone"), QStringLiteral("Questionable"),
-                          QStringLiteral("Mature"), QStringLiteral("Adult")}) {
-    if (!workshopRatings_.contains(tag.toLower())) {
-      queryItems.addQueryItem(QStringLiteral("excludedtags[]"), tag);
-    }
-  }
-  url.setQuery(queryItems);
-
-  QNetworkRequest request(url);
-  request.setHeader(QNetworkRequest::UserAgentHeader,
-                    QStringLiteral("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                                   "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"));
+  QNetworkRequest request(
+      workshopBrowseUrl(query, workshopPage_, workshopRatings_, tags, sort, days));
+  request.setHeader(QNetworkRequest::UserAgentHeader, browserUserAgent());
   request.setRawHeader(QByteArrayLiteral("Accept"),
                        QByteArrayLiteral("text/html,application/xhtml+xml;q=0.9,*/*;q=0.8"));
   request.setRawHeader(QByteArrayLiteral("Accept-Language"), QByteArrayLiteral("en-US,en;q=0.9"));
@@ -1757,106 +1820,63 @@ void RpcClient::searchWorkshop(const QString &query, int page, const QString &ra
       setWorkshopError(QStringLiteral("Steam Community: %1").arg(reply->errorString()));
       return;
     }
-    const QString html = QString::fromUtf8(reply->readAll());
-    QRegularExpression re(QStringLiteral("sharedfiles/filedetails/\\?id=(\\d+)"));
-    QStringList ids;
-    QSet<QString> seen;
-    auto it = re.globalMatch(html);
-    while (it.hasNext()) {
-      const QString id = it.next().captured(1);
-      if (seen.contains(id)) continue;
-      seen.insert(id);
-      ids << id;
-      if (ids.size() >= 30) break;
-    }
-    workshopPageCount_ = parseSteamWorkshopPages(html, workshopPage_, ids.size());
-    emit workshopPageChanged();
-    if (ids.isEmpty()) {
+    QJsonArray results;
+    int pages = 1;
+    if (!parseWorkshopBrowse(QString::fromUtf8(reply->readAll()), &results, &pages)) {
       setWorkshopBusy(false);
-      setWorkshopError(QStringLiteral("Sin resultados en esta página."));
-      return;
-    }
-    fetchWorkshopDetails(ids, gen);
-  });
-}
-
-void RpcClient::fetchWorkshopDetails(const QStringList &ids, int gen) {
-  QUrl url(QStringLiteral(
-      "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/"));
-  QUrlQuery body;
-  body.addQueryItem(QStringLiteral("itemcount"), QString::number(ids.size()));
-  for (int i = 0; i < ids.size(); ++i) {
-    body.addQueryItem(QStringLiteral("publishedfileids[%1]").arg(i), ids.at(i));
-  }
-  QNetworkRequest request(url);
-  request.setHeader(QNetworkRequest::ContentTypeHeader,
-                    QStringLiteral("application/x-www-form-urlencoded;charset=UTF-8"));
-  request.setHeader(QNetworkRequest::UserAgentHeader,
-                    QStringLiteral("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                                   "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"));
-
-  auto *reply = http_.post(request, body.query(QUrl::FullyEncoded).toUtf8());
-  workshopDetailsReply_ = reply;
-  connect(reply, &QNetworkReply::finished, this, [this, reply, gen] {
-    if (workshopDetailsReply_ == reply) workshopDetailsReply_.clear();
-    reply->deleteLater();
-    if (gen != workshopSearchGen_) return;
-    setWorkshopBusy(false);
-    if (reply->error() != QNetworkReply::NoError) {
-      if (reply->error() == QNetworkReply::OperationCanceledError) return;
-      setWorkshopError(QStringLiteral("Steam API: %1").arg(reply->errorString()));
-      return;
-    }
-    QJsonParseError parseError;
-    const auto document = QJsonDocument::fromJson(reply->readAll(), &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
       setWorkshopError(QStringLiteral("Respuesta inválida de Steam."));
       return;
     }
-    const auto details = document.object()
-                             .value(QStringLiteral("response"))
-                             .toObject()
-                             .value(QStringLiteral("publishedfiledetails"))
-                             .toArray();
-    QVariantList rows;
-    for (const auto &value : details) {
-      const auto object = value.toObject();
-      const auto id = object.value(QStringLiteral("publishedfileid")).toVariant().toString();
-      if (id.isEmpty()) continue;
-      QString type = QStringLiteral("static");
-      QString rating = ratingFromTagList(object.value(QStringLiteral("tags")).toArray());
-      for (const auto &tagValue : object.value(QStringLiteral("tags")).toArray()) {
-        const QString tag = (tagValue.isObject()
-                                 ? tagValue.toObject().value(QStringLiteral("tag")).toString()
-                                 : tagValue.toString())
-                                .toLower();
-        if (tag.contains(QLatin1String("scene"))) type = QStringLiteral("scene");
-        else if (tag.contains(QLatin1String("video"))) type = QStringLiteral("video");
-        else if (tag.contains(QLatin1String("web"))) type = QStringLiteral("web");
-      }
-      if (!workshopRatings_.contains(rating)) continue;
-      QVariantMap row;
-      row.insert(QStringLiteral("id"), id);
-      row.insert(QStringLiteral("title"),
-                 object.value(QStringLiteral("title")).toString(id));
-      row.insert(QStringLiteral("preview"),
-                 object.value(QStringLiteral("preview_url")).toString());
-      row.insert(QStringLiteral("type"), type);
-      row.insert(QStringLiteral("rating"), rating);
-      row.insert(QStringLiteral("fileSize"),
-                 object.value(QStringLiteral("file_size")).toVariant().toLongLong());
-      const bool installed = !findInstalledWorkshopItem(id).isEmpty() ||
-                             !catalog_.itemById(QStringLiteral("steam:") + id).isEmpty();
-      row.insert(QStringLiteral("installed"), installed);
-      rows.append(row);
-    }
-    if (rows.isEmpty()) {
-      setWorkshopError(QStringLiteral("Sin resultados con esos filtros en esta página."));
-      return;
-    }
-    workshopItems_ = rows;
-    emit workshopItemsChanged();
+    workshopPageCount_ = pages;
+    emit workshopPageChanged();
+    showWorkshopResults(results);
   });
+}
+
+void RpcClient::showWorkshopResults(const QJsonArray &results) {
+  setWorkshopBusy(false);
+  QVariantList rows;
+  for (const auto &value : results) {
+    const auto object = value.toObject();
+    const auto id = object.value(QStringLiteral("publishedfileid")).toVariant().toString();
+    if (id.isEmpty()) continue;
+    QString type = QStringLiteral("static");
+    const auto tagArray = object.value(QStringLiteral("tags")).toArray();
+    const QString rating = ratingFromTagList(tagArray);
+    QStringList tags;
+    for (const auto &tagValue : tagArray) {
+      const QString tag = tagValue.toObject().value(QStringLiteral("tag")).toString();
+      if (tag.isEmpty()) continue;
+      tags << tag;
+      const QString lower = tag.toLower();
+      if (lower == QLatin1String("scene") || lower == QLatin1String("video") ||
+          lower == QLatin1String("web"))
+        type = lower;
+    }
+    if (!workshopRatings_.contains(rating)) continue;
+    QVariantMap row;
+    row.insert(QStringLiteral("id"), id);
+    row.insert(QStringLiteral("title"), object.value(QStringLiteral("title")).toString(id));
+    row.insert(QStringLiteral("preview"),
+               object.value(QStringLiteral("preview_url")).toString());
+    row.insert(QStringLiteral("type"), type);
+    row.insert(QStringLiteral("rating"), rating);
+    row.insert(QStringLiteral("tags"), tags);
+    row.insert(QStringLiteral("fileSize"),
+               object.value(QStringLiteral("file_size")).toVariant().toLongLong());
+    row.insert(QStringLiteral("installed"),
+               !findInstalledWorkshopItem(id).isEmpty() ||
+                   !catalog_.itemById(QStringLiteral("steam:") + id).isEmpty());
+    rows.append(row);
+  }
+  if (rows.isEmpty()) {
+    setWorkshopError(results.isEmpty()
+                         ? QStringLiteral("Sin resultados en esta página.")
+                         : QStringLiteral("Sin resultados con esos filtros en esta página."));
+    return;
+  }
+  workshopItems_ = rows;
+  emit workshopItemsChanged();
 }
 
 void RpcClient::connectDaemon() {
