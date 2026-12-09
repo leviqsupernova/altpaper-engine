@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -27,6 +28,30 @@ inline QString encodeValue(const QJsonValue &value) {
   }
   if (value.isString()) return value.toString();
   return {};
+}
+
+// Set by the daemon on a file-like property whose value it vouches for: a file
+// shipped by a preset, or a path the user picked.  The web child lets the page
+// read exactly these outside the wallpaper folder.  Authors cannot set it: the
+// catalog removes it from manifests.
+inline const QString kGrantKey = QStringLiteral("anispaperGrant");
+
+inline bool isFileProperty(const QJsonObject &property) {
+  const QString type = property.value(QStringLiteral("type")).toString();
+  return type == QStringLiteral("file") || type == QStringLiteral("scenetexture") ||
+         type == QStringLiteral("directory");
+}
+
+inline QStringList grantedPaths(const QJsonObject &schema) {
+  QStringList paths;
+  for (auto it = schema.begin(); it != schema.end(); ++it) {
+    const QJsonObject property = it.value().toObject();
+    if (!property.value(kGrantKey).toBool() || !isFileProperty(property)) continue;
+    const QString path = QFileInfo(property.value(QStringLiteral("value")).toString())
+                             .canonicalFilePath();
+    if (!path.isEmpty()) paths << path;
+  }
+  return paths;
 }
 
 inline bool isUserFacing(const QJsonObject &property) {

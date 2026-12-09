@@ -8,6 +8,7 @@ f2_renderer_child forces --disable-gpu, so it cannot see a GPU-process abort
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,20 +21,52 @@ PAGES = {
                   "<div id=d style='width:24px;height:24px'></div><script>"
                   "window.wallpaperRegisterAudioListener(function(a){"
                   "if(a.length===128)d.style.background='#fff'});</script>",
+    # Stays black unless the page may read the granted file outside its folder
+    # and may not read its ungranted neighbour.
+    "granted-file": "<!doctype html><body style='background:#000;margin:0'><script>"
+                    "window.wallpaperPropertyListener={applyUserProperties:function(p){"
+                    "if(window.started)return;window.started=1;"
+                    "var ok=new Image();ok.onload=function(){var no=new Image();"
+                    "no.onerror=function(){document.body.style.background='#fff'};"
+                    "no.src='file:///'+p.other.value;};"
+                    "ok.src='file:///'+p.image.value;}};</script>",
+    # Stays black unless the WebGL buffer clears itself between frames, as in a
+    # browser.  Pages that blend over a transparent canvas depend on that.
+    "webgl-autoclear": "<!doctype html><body style='background:#000;margin:0'>"
+                       "<canvas id=c width=8 height=8></canvas><script>"
+                       "var g=c.getContext('webgl'),n=0,p=new Uint8Array(4);"
+                       "(function f(){g.readPixels(0,0,1,1,g.RGBA,g.UNSIGNED_BYTE,p);"
+                       "if(++n>5&&p[2]===0)document.body.style.background='#fff';"
+                       "g.clearColor(0,0,0.02,1);g.clear(g.COLOR_BUFFER_BIT);"
+                       "requestAnimationFrame(f)})();</script>",
 }
+
+SVG = ("<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'>"
+       "<rect width='8' height='8' fill='red'/></svg>")
 
 
 def real_frames_for(binary, html):
     with tempfile.TemporaryDirectory(prefix="anispaper-web-") as directory:
         page = pathlib.Path(directory) / "index.html"
         page.write_text(html, encoding="utf-8")
+        outside = pathlib.Path(directory + "-outside")
+        outside.mkdir()
+        (outside / "ok.svg").write_text(SVG)
+        (outside / "no.svg").write_text(SVG)
+        properties = pathlib.Path(directory) / "properties.json"
+        properties.write_text(json.dumps({
+            "image": {"type": "file", "value": str(outside / "ok.svg"),
+                      "anispaperGrant": True},
+            "other": {"type": "file", "value": str(outside / "no.svg")},
+        }))
         env = dict(os.environ, ANISPAPER_CHILD_SHM_TRANSPORT="0")
         env.pop("QTWEBENGINE_CHROMIUM_FLAGS", None)
         env.pop("QTWEBENGINE_FORCE_USE_GBM", None)
         child = subprocess.Popen(
             [binary, "--renderer-child", "--type", "web", "--file", str(page),
              "--width", "640", "--height", "360", "--fps", "10", "--volume", "0",
-             "--speed", "1", "--loop", "1", "--output", "TEST-NONE"],
+             "--speed", "1", "--loop", "1", "--output", "TEST-NONE",
+             "--properties-file", str(properties)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             env=env,
         )
@@ -54,6 +87,7 @@ def real_frames_for(binary, html):
             code = child.poll()
             child.kill()
             child.wait()
+            shutil.rmtree(outside, ignore_errors=True)
         return real_frames, code
 
 

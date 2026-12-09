@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Catalog contract for Workshop presets and developer-defined properties."""
+
+import base64
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+SCHEMA = {
+    "sec": {"type": "group", "text": "<h4>Colors</h4>", "order": 1},
+    "note": {"type": "text", "text": "ui_browse_properties_scheme_color", "order": 2},
+    "label": {"text": "label only"},
+    "mode": {"type": "combo", "value": "1", "order": 3,
+             "options": [{"label": "A", "value": "1"}, {"label": "B", "value": "2"}]},
+    "size": {"type": "slider", "value": 5, "min": 0, "max": 10, "step": 1,
+             "condition": "mode.value == 1"},
+    "on": {"type": "bool", "value": False},
+    "image": {"type": "file", "value": ""},
+    "missing": {"type": "file", "value": "keep"},
+    "escape": {"type": "file", "value": "keep"},
+    "texture": {"type": "scenetexture", "value": ""},
+    "key": {"type": "usershortcut", "value": ""},
+    "unset": {"type": "textinput", "value": "parent"},
+    # An author must not be able to widen the web sandbox from the manifest.
+    "forged": {"type": "file", "value": "/etc/passwd", "anispaperGrant": True},
+}
+
+
+PNG_1X1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGA"
+    "WjR9awAAAABJRU5ErkJggg==")
+
+
+def project(content, workshop_id, body, files=()):
+    directory = os.path.join(content, workshop_id)
+    os.makedirs(directory)
+    for name in files:
+        os.makedirs(os.path.dirname(os.path.join(directory, name)), exist_ok=True)
+        with open(os.path.join(directory, name), "wb") as handle:
+            handle.write(PNG_1X1 if name.endswith(".png") else b"x")
+    with open(os.path.join(directory, "project.json"), "w") as handle:
+        json.dump(body, handle)
+    return directory
+
+
+class Rpc:
+    def __init__(self, path):
+        self.socket = socket.socket(socket.AF_UNIX)
+        self.socket.connect(path)
+        self.socket.settimeout(5)
+        self.buffer = b""
+
+    def call(self, method, params=None):
+        request = {"jsonrpc": "2.0", "id": method, "method": method}
+        if params is not None:
+            request["params"] = params
+        self.socket.sendall(json.dumps(request).encode() + b"\n")
+        while b"\n" not in self.buffer:
+            self.buffer += self.socket.recv(65536)
+        line, self.buffer = self.buffer.split(b"\n", 1)
+        return json.loads(line)
+
+
+def main():
+    daemon = sys.argv[1]
+    root = tempfile.mkdtemp(prefix="anispaper-preset-", dir="/tmp")
+    process = None
+    try:
+        runtime, config = root + "/runtime", root + "/config"
+        os.makedirs(runtime, mode=0o700)
+        os.makedirs(config)
+        library = root + "/library"
+        content = library + "/steamapps/workshop/content/431960"
+        os.makedirs(content)
+        parent = project(content, "100", {
+            "title": "Parent", "type": "Web", "file": "index.html",
+            "general": {"properties": SCHEMA},
+        }, ("index.html",))
+        preset = project(content, "200", {
+            "title": "Preset", "dependency": "100", "preview": "preview.png",
+            "preset": {"size": 9, "on": True, "image": "files/a.jpg",
+                       "missing": "files/none.jpg", "escape": "../100/index.html",
+                       "texture": "files/a.jpg", "unset": None,
+                       "alignment": 0},
+        }, ("files/a.jpg", "preview.png"))
+        project(content, "300", {"title": "Orphan", "dependency": "999",
+                                 "preset": {"size": 1}})
+        vdf = root + "/libraryfolders.vdf"
+        with open(vdf, "w") as handle:
+            handle.write('"libraryfolders" { "0" { "path" "%s" } }' % library)
+        env = dict(os.environ, XDG_RUNTIME_DIR=runtime, XDG_CONFIG_HOME=config,
+                   ANISPAPER_STEAM_VDF=vdf)
+        env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+        env.pop("WAYLAND_DISPLAY", None)
+        env.pop("DISPLAY", None)
+        process = subprocess.Popen([daemon], env=env, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL)
+        path = runtime + "/anispaper.sock"
+        deadline = time.monotonic() + 10
+        rpc = None
+        items = {}
+        while time.monotonic() < deadline and len(items) < 3:
+            if rpc is None and os.path.exists(path):
+                rpc = Rpc(path)
+            if rpc is not None:
+                items = {item["id"]: item for item in rpc.call("catalog.list")["result"]}
+            time.sleep(0.05)
+        require(len(items) == 3, f"catalog did not fill: {list(items)}")
+
+        original = items["steam:100"]["properties"]
+        expected = {key: {k: v for k, v in value.items() if k != "anispaperGrant"}
+                    for key, value in SCHEMA.items()}
+        require(original == expected, f"properties not passed through: {original}")
+
+        item = items["steam:200"]
+        require(item["type"] == "web", f"preset type: {item['type']}")
+        require(item["title"] == "Preset", "preset keeps its own title")
+        require(item["preview"] == preset + "/preview.png", "preset keeps its preview")
+        require(item["root"] == parent, "preset root must be the parent's")
+        require(item["file"] == parent + "/index.html", "preset file must be the parent's")
+        require(item["dependency"] == "100" and "missingDependency" not in item,
+                "preset dependency")
+        properties = item["properties"]
+        require(properties["size"]["value"] == 9 and properties["on"]["value"] is True,
+                "preset values must replace the defaults")
+        require(properties["size"]["condition"] == "mode.value == 1",
+                "preset keeps parent metadata")
+        for key in ("image", "texture"):
+            require(properties[key]["value"] == preset + "/files/a.jpg"
+                    and properties[key]["anispaperGrant"] is True,
+                    f"preset {key} must resolve inside the preset: {properties[key]}")
+        for key in ("missing", "escape"):
+            require(properties[key]["value"] == "keep", f"{key} must keep the default")
+        require(properties["unset"]["value"] == "parent", "null means unset")
+        require("alignment" not in properties, "unknown preset keys are dropped")
+
+        rpc.call("wallpaper.setProperties", {"id": "steam:200", "values": {"size": 3}})
+        properties = {i["id"]: i for i in rpc.call("catalog.list")["result"]}
+        require(properties["steam:200"]["properties"]["size"]["value"] == 3,
+                "user override must win over the preset")
+        require(properties["steam:100"]["properties"]["size"]["value"] == 5,
+                "preset override leaked into the parent")
+
+        orphan = items["steam:300"]
+        require(orphan["type"] == "preset" and orphan["missingDependency"] is True
+                and orphan["dependency"] == "999", f"orphan preset: {orphan}")
+        reply = rpc.call("wallpaper.apply", {"id": "steam:300", "output": "TEST-1"})
+        require("999" in reply.get("error", {}).get("message", ""),
+                f"apply of an orphan preset must name the missing item: {reply}")
+        print("preset_catalog: presets and properties resolved")
+        return 0
+    finally:
+        if process is not None:
+            process.terminate()
+            process.wait(5)
+        shutil.rmtree(root, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print(f"preset_catalog: FAIL {exc}", file=sys.stderr)
+        sys.exit(1)

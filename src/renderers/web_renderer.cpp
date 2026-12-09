@@ -7,6 +7,7 @@
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QImageReader>
 #include <QJsonDocument>
 #include <QPainter>
@@ -15,6 +16,7 @@
 #include <QTextStream>
 #include <QtGlobal>
 
+#include <algorithm>
 #include <memory>
 #include <QUrl>
 #include <QWebChannel>
@@ -56,18 +58,24 @@ QString canonicalDirPrefix(const QString &filePath) {
   return root;
 }
 
-bool allowedLocalFile(const QUrl &url, const QString &rootPrefix) {
+bool allowedLocalFile(const QUrl &url, const QString &rootPrefix,
+                      const QStringList &granted) {
   if (!url.isLocalFile()) return false;
   QString path = QFileInfo(url.toLocalFile()).canonicalFilePath();
   if (path.isEmpty()) path = QFileInfo(url.toLocalFile()).absoluteFilePath();
   if (path.isEmpty() || rootPrefix.isEmpty()) return false;
-  return path.startsWith(rootPrefix);
+  if (path.startsWith(rootPrefix)) return true;
+  // A granted file, or anything inside a granted folder.
+  return std::any_of(granted.begin(), granted.end(), [&path](const QString &grant) {
+    return path == grant || path.startsWith(grant + QLatin1Char('/'));
+  });
 }
 
 class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
  public:
-  explicit SandboxInterceptor(QString rootPrefix, QObject *parent = nullptr)
-      : QWebEngineUrlRequestInterceptor(parent), rootPrefix_(std::move(rootPrefix)) {}
+  SandboxInterceptor(QString rootPrefix, QStringList granted, QObject *parent)
+      : QWebEngineUrlRequestInterceptor(parent), rootPrefix_(std::move(rootPrefix)),
+        granted_(std::move(granted)) {}
 
   void interceptRequest(QWebEngineUrlRequestInfo &info) override {
     const QUrl url = info.requestUrl();
@@ -76,7 +84,7 @@ class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
         scheme == QLatin1String("qrc") || scheme == QLatin1String("about")) {
       return;
     }
-    if (scheme == QLatin1String("file") && allowedLocalFile(url, rootPrefix_)) {
+    if (scheme == QLatin1String("file") && allowedLocalFile(url, rootPrefix_, granted_)) {
       return;
     }
     // Spine/CDN wallpapers fetch JS/atlas over https.  Keep the main document
@@ -96,6 +104,7 @@ class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
 
  private:
   QString rootPrefix_;
+  QStringList granted_;
 };
 
 // QWebEnginePage that mirrors page console output to a file when
@@ -191,8 +200,10 @@ const char kBootstrapScript[] = R"JS(
   // window.devicePixelRatio, burning 4x raster for pixels that are
   // downscaled away.  Pin it to 1 before any page script runs.
   try{ Object.defineProperty(window, 'devicePixelRatio', {value: 1}); }catch(e){}
+  // The canvas readback fallback needs the buffer kept between frames.  That
+  // changes what pages draw, so it is only forced where the fallback is needed.
   function wrap(proto){
-    if(!proto || proto.__anispaperWrapped) return;
+    if(!window.__anispaperKeepBuffer || !proto || proto.__anispaperWrapped) return;
     const orig = proto.getContext;
     if(typeof orig !== 'function') return;
     proto.getContext = function(type, attrs){
@@ -466,8 +477,9 @@ bool WebRenderer::start(QString *error) {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
   profile_->setPushServiceEnabled(false);
 #endif
-  auto *interceptor =
-      new SandboxInterceptor(canonicalDirPrefix(spec_.file), profile_.get());
+  auto *interceptor = new SandboxInterceptor(
+      canonicalDirPrefix(spec_.file),
+      WallpaperProperties::grantedPaths(spec_.properties), profile_.get());
   profile_->setUrlRequestInterceptor(interceptor);
   QObject::connect(profile_.get(), &QWebEngineProfile::downloadRequested, this,
                    [](QWebEngineDownloadRequest *download) {
@@ -879,8 +891,12 @@ void WebRenderer::injectScripts() {
     script.setSourceCode(source);
     view_->page()->scripts().insert(script);
   };
+  // grab() of the hidden view is complete under xcb; the Wayland platform can
+  // paint a corner only, and then frames come from the canvas readback.
+  const bool keepBuffer = QGuiApplication::platformName() != QStringLiteral("xcb");
   insert(QStringLiteral("anispaper-we-bootstrap"),
-         QString::fromUtf8(kBootstrapScript));
+         (keepBuffer ? QStringLiteral("window.__anispaperKeepBuffer=true;") : QString()) +
+             QString::fromUtf8(kBootstrapScript));
   QFile channelFile(QStringLiteral(":/qtwebchannel/qwebchannel.js"));
   if (channelFile.open(QIODevice::ReadOnly)) {
     insert(QStringLiteral("anispaper-qwebchannel"),
