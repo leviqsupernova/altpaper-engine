@@ -482,10 +482,15 @@ void resolvePresets(QJsonArray &items, const QHash<QString, int> &manifestItems)
       const QJsonObject property = schema.value(it.key()).toObject();
       QJsonValue value = it.value();
       if (property.isEmpty() || !WallpaperProperties::validOverrideValue(value)) continue;
-      if (WallpaperProperties::isFileProperty(property) && !value.toString().isEmpty()) {
-        const QString path = safeChild(presetRoot, value.toString());
-        if (path.isEmpty() || !QFileInfo::exists(path)) continue;
-        value = WallpaperProperties::pickedPath(path);
+      if (WallpaperProperties::isFileProperty(property)) {
+        if (!value.isString()) continue;
+        if (!value.toString().isEmpty()) {
+          // Same rule as setProperties: a file for file types, a folder for directory.
+          const QString path = safeChild(presetRoot, value.toString());
+          const bool folder = property.value("type").toString() == QStringLiteral("directory");
+          if (path.isEmpty() || !(folder ? QFileInfo(path).isDir() : QFileInfo(path).isFile())) continue;
+          value = WallpaperProperties::pickedPath(path);
+        }
       }
       defaults.insert(it.key(), value);
     }
@@ -1609,6 +1614,11 @@ class Daemon : public QObject {
           if (value == property.value("value")) continue;
           QString path = value.toString();
           if (path.startsWith(QStringLiteral("file:"))) path = QUrl(path).toLocalFile();
+          // Also an echo when spelled differently (file: URL, '//', trailing '/').
+          if (value.isString() && !path.isEmpty() &&
+              QDir::cleanPath(path) == QDir::cleanPath(property.value("value").toString())) {
+            continue;
+          }
           const bool folder = property.value("type").toString() == QStringLiteral("directory");
           const QFileInfo info(path);
           // The web page may read what is named here, so it must be a real
