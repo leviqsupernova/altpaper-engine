@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dmabuf_publisher.h"
 #include "renderer.h"
 
 #include <QElapsedTimer>
@@ -8,6 +9,9 @@
 
 #include <memory>
 
+class QOpenGLShaderProgram;
+class QOpenGLVertexArrayObject;
+class QQuickWindow;
 class QWebEngineProfile;
 class QWebEngineView;
 
@@ -30,12 +34,17 @@ class WebRenderer final : public Renderer {
   bool isFallback() const override;
   double frameRate() const override;
   void applyPlayback(int fps, double volume) override;
+  void startZeroCopy(std::function<void()> announce) override;
 
  public slots:
   void ingestCapturedFrame(const QString &dataUrl);
 
  private:
   void captureFrame();
+  void watchComposites();
+  void onComposite();
+  void paintUnder(unsigned int framebuffer, const QColor &color);
+  bool grabWanted() const;
   bool tryGrab();
   bool frameUsable(const QImage &image) const;
   void advancePushGrid(qint64 now);
@@ -48,6 +57,16 @@ class WebRenderer final : public Renderer {
 
   std::unique_ptr<QWebEngineProfile> profile_;
   std::unique_ptr<QWebEngineView> view_;
+  DmabufPublisher publisher_;
+  std::unique_ptr<QOpenGLShaderProgram> underlay_;
+  std::unique_ptr<QOpenGLVertexArrayObject> underlayVao_;
+  std::function<void()> announce_;
+  QQuickWindow *window_ = nullptr;  // the view's, once composites are watched
+  QElapsedTimer shared_;
+  bool pageDirty_ = true;
+  bool grabbing_ = false;
+  bool snapshotPending_ = false;
+  bool retryPending_ = false;
   QTimer frameTimer_;
   QImage frame_;
   bool running_ = false;

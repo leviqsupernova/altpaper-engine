@@ -28,13 +28,13 @@ def require(ok, message):
 
 
 class Child:
-    def __init__(self, binary, kind, source):
+    def __init__(self, binary, kind, source, size=(640, 360)):
         env = dict(os.environ)
         env.pop("ANISPAPER_CHILD_SHM_TRANSPORT", None)
         env.pop("QTWEBENGINE_CHROMIUM_FLAGS", None)
         self.process = subprocess.Popen(
             [binary, "--renderer-child", "--type", kind, "--file", str(source),
-             "--width", "640", "--height", "360", "--fps", "30", "--volume", "0",
+             "--width", str(size[0]), "--height", str(size[1]), "--fps", "30", "--volume", "0",
              "--speed", "1", "--loop", "1", "--output", "TEST-NONE"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
         os.set_blocking(self.process.stdout.fileno(), False)
@@ -79,19 +79,28 @@ def signal(sock, kind, index=0, generation=0):
     sock.send(MESSAGE.pack(MAGIC, kind, generation, index, *([0] * 16)))
 
 
-def check(binary, kind, source, size):
-    child = Child(binary, kind, source)
+def pixel(path, x, y):
+    """RGB of the newest frame in a child's shared-memory transport."""
+    data = pathlib.Path("/dev/shm" + path).read_bytes()
+    index, _, height, stride = struct.unpack_from("=4I", data, 24)
+    offset = 64 + index * stride * height + y * stride + x * 4
+    return tuple(data[offset:offset + 3])
+
+
+def check(binary, kind, source, size, animated=True, expect=()):
+    child = Child(binary, kind, source, (640, 360) if kind == "video" else size)
     try:
-        transport = announced = False
+        transport = announced = ready = False
         for event in child.events(20):
             require(event.get("event") != "fatal", f"{kind}: {event}")
-            transport = transport or event.get("event") == "transport" and (
-                event["width"], event["height"])
+            if event.get("event") == "transport":
+                transport, path = (event["width"], event["height"]), event["path"]
             announced = announced or event.get("event") == "dmabuf"
-            if event.get("event") == "ready":
+            ready = ready or event.get("event") == "ready"
+            if ready and announced:
                 break
-        require(announced, f"{kind}: no dmabuf event before ready")
-        require(transport == size, f"{kind}: transport {transport}, want the native {size}")
+        require(announced, f"{kind}: no dmabuf event")
+        require(transport == size, f"{kind}: transport {transport}, want {size}")
 
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         sock.connect(f"{os.environ['XDG_RUNTIME_DIR']}/anispaper-frames-producer-"
@@ -124,12 +133,19 @@ def check(binary, kind, source, size):
         list(child.events(0.2))
         published = drain(1.5)
         cpu = [e for e in child.events(0.2) if e.get("event") == "frame"]
-        require(published >= 10, f"{kind}: only {published} dmabuf frames in 1.5 s")
+        if animated:
+            require(published >= 10, f"{kind}: only {published} dmabuf frames in 1.5 s")
+        else:
+            require(published == 0, f"{kind}: {published} frames from a page that does not change")
         require(len(cpu) <= 1, f"{kind}: {len(cpu)} CPU frames while no consumer reads them")
 
         signal(sock, SNAPSHOT, 0, generation)
         require(any(e.get("event") == "frame" for e in child.events(1.0)),
                 f"{kind}: a snapshot request must read one frame back")
+        for x, y, want in expect:
+            got = pixel(path, x, y)
+            require(all(abs(a - b) <= 6 for a, b in zip(got, want)),
+                    f"{kind}: snapshot pixel {x},{y} is {got}, want {want}")
         sock.close()
     finally:
         child.close()
@@ -149,6 +165,33 @@ def main():
                         str(video)], check=True)
         check(sys.argv[1], "video", video, (320, 240))
         print("dmabuf_child: video ok")
+        if not os.environ.get("DISPLAY"):
+            print("dmabuf_child: web skipped, no X display")
+            return 0
+        page = pathlib.Path(directory) / "index.html"
+        page.write_text("<body style='margin:0;background:#c00'><div id=d style='width:99px;"
+                        "height:99px;background:#0f0'></div><script>let x=0;(function f(){"
+                        "d.style.marginLeft=(x=(x+7)%500)+'px';requestAnimationFrame(f)})()</script>")
+        check(sys.argv[1], "web", page, (640, 360))
+        print("dmabuf_child: animated web ok")
+        # A transparent canvas over a CSS background: Chromium leaves those
+        # pixels for the host to paint.  The square checks the row order.
+        page.write_text("<body style='margin:0;overflow:hidden;background:#6f85ff'>"
+                        "<canvas id=c width=640 height=360></canvas><script>"
+                        "const g=c.getContext('2d');g.fillStyle='#0f0';g.fillRect(0,0,50,50)</script>")
+        check(sys.argv[1], "web", page, (640, 360), animated=False,
+              expect=((320, 180, (111, 133, 255)), (20, 20, (0, 255, 0)),
+                      (20, 340, (111, 133, 255))))
+        print("dmabuf_child: static web ok")
+        page.write_text("<body style='margin:0;overflow:hidden;background:#6f85ff'>"
+                        "<canvas id=c width=2560 height=1440></canvas><script>"
+                        "const g=c.getContext('2d');let x=0;(function f(){g.clearRect(0,0,2560,1440);"
+                        "g.fillStyle='#0f0';g.fillRect(0,0,200,200);g.fillRect(x=(x+31)%2000,300,200,200);"
+                        "requestAnimationFrame(f)})()</script>")
+        check(sys.argv[1], "web", page, (2560, 1440),
+              expect=((1280, 720, (111, 133, 255)), (80, 80, (0, 255, 0)),
+                      (80, 1360, (111, 133, 255))))
+        print("dmabuf_child: web background ok")
     return 0
 
 

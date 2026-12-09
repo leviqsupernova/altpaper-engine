@@ -43,7 +43,7 @@ class VideoRenderer final : public Renderer {
   bool isRunning() const override;
   double frameRate() const override;
   void applyPlayback(int fps, double volume) override;
-  bool startZeroCopy() override;
+  void startZeroCopy(std::function<void()> announce) override;
   // Direct-publish hook: when the child protocol owns a ShmFrameTransport
   // matching this renderer's geometry, readbacks land straight in the
   // transport slot (PBO map -> slot memcpy, GL bottom-up rows flipped in the

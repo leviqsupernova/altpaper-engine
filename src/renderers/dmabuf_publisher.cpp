@@ -129,6 +129,10 @@ void DmabufPublisher::endFrame() {
 
 bool DmabufPublisher::cpuNeeded() const { return !impl_ || impl_->server.cpuNeeded(); }
 
+unsigned int DmabufPublisher::latestFramebuffer() const {
+  return impl_ && impl_->latest >= 0 ? impl_->ring.fbo[impl_->latest] : 0;
+}
+
 void DmabufPublisher::blitLatestFlipped(unsigned int fbo) {
   if (!impl_ || impl_->latest < 0) return;
   glBindFramebuffer(GL_READ_FRAMEBUFFER, impl_->ring.fbo[impl_->latest]);

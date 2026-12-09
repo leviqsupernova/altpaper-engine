@@ -30,6 +30,8 @@ class DmabufPublisher final {
   void endFrame();
   // False when every consumer imports the buffers.
   bool cpuNeeded() const;
+  // Framebuffer of the newest published picture, 0 before the first.
+  unsigned int latestFramebuffer() const;
   // Draws the newest picture into `fbo` upside down, i.e. in GL's row order.
   void blitLatestFlipped(unsigned int fbo);
 

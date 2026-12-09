@@ -784,12 +784,12 @@ void VideoRenderer::adoptVideoSize() {
   }
 }
 
-bool VideoRenderer::startZeroCopy() {
-  if (!running_ || !context_->makeCurrent(surface_.get())) return false;
+void VideoRenderer::startZeroCopy(std::function<void()> announce) {
+  if (!running_ || !context_->makeCurrent(surface_.get())) return;
   publisher_.onSnapshot = [this] { snapshotFrame(); };
   const bool started = publisher_.start(spec_.width, spec_.height);
   context_->doneCurrent();
-  return started;
+  if (started) announce();
 }
 
 // preview.frame / sddm.snapshot while nothing else reads CPU frames.
