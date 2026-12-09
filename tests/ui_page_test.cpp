@@ -112,8 +112,11 @@ class FakeDaemon : public QLocalServer {
       result = s;
     } else if (method == "status.get") {
       QJsonArray renderers;
-      if (!playing.isEmpty())
-        renderers.append(QJsonObject{{"output", "FAKE-1"}, {"wallpaperId", playing}, {"fps", 60.0}, {"state", "running"}});
+      if (!playing.isEmpty()) {
+        QJsonObject row{{"output", "FAKE-1"}, {"wallpaperId", playing}, {"fps", 60.0}, {"state", "running"}};
+        if (full) row.insert("zeroCopy", true);
+        renderers.append(row);
+      }
       result = QJsonObject{{"renderers", renderers}, {"catalog", QJsonObject{{"items", 2}}}};
     } else if (method == "wallpaper.apply") {
       playing = params.value("id").toString();
@@ -377,13 +380,17 @@ int main(int argc, char **argv) {
 
   // A newer daemon: the same controls come alive.
   daemon.full = true;
+  daemon.playing = QStringLiteral("steam:1");
   daemon.calls.clear();
   daemon.peer->disconnectFromServer();
   PAGE("!document.querySelector('#pauseAll').disabled && !document.querySelector('#dockMute').disabled");
   click("#pauseAll");
   PAGE("document.querySelector('#pauseAll').textContent === 'Resume all'");
   REQUIRE(daemon.paramsOf("settings.set").last() == QJsonObject({{"paused", true}}));
+  click("#nav [data-open=\"settings\"]");
+  PAGE("document.querySelector('#frameVal').textContent === 'GPU direct'");
   click("#nav [data-open=\"screens\"]");
+  PAGE("document.querySelector('#scrRows .scr-row').textContent.includes('GPU direct')");
   PAGE("!document.querySelector('#fitSeg [data-fit=\"fit\"]').disabled");
   click("#fitSeg [data-fit=\"fit\"]");
   REQUIRE(waitFor([&] { return daemon.paramsOf("layout.set").size() == 1; }));

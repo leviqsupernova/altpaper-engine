@@ -871,7 +871,7 @@
     const rows = $("#scrRows");
     const data = outs.map((o) => {
       const row = rowOf(o.name), id = wallpaperOf(o.name);
-      const path = { dmabuf: "GPU direct", shm: "CPU copy" }[row?.framePath] || "—";
+      const path = { true: "GPU direct", false: "CPU copy" }[row?.zeroCopy] || "—";
       return [o.name, S.byId.get(id)?.title || id || "Nothing playing", fpsText(row), path, !!id];
     });
     const key = JSON.stringify(data);
@@ -1110,8 +1110,8 @@
   }
 
   function paintFrames() {
-    const paths = S.renderers.map((r) => r.framePath).filter(Boolean);
-    const copied = paths.includes("shm");
+    const paths = S.renderers.map((r) => r.zeroCopy).filter((z) => typeof z === "boolean");
+    const copied = paths.includes(false);
     $("#frameDs").textContent = !paths.length
       ? (S.renderers.length ? "This version of the daemon does not report it." : "No wallpaper is playing.")
       : copied ? "Frames are copied through the processor." : "Frames go from the graphics card straight to the desktop.";
