@@ -32,7 +32,8 @@ install_deps_arch() {
     mpv libjpeg-turbo \
     mesa glew freeglut \
     sdl2 lz4 ffmpeg libpulse freetype2 dbus \
-    libx11 libxrandr libxinerama libxcursor libxi libxxf86vm
+    libx11 libxrandr libxinerama libxcursor libxi libxxf86vm \
+    noto-fonts-cjk  # Japanese and Chinese wallpaper titles
 }
 
 install_deps_debian() {
@@ -46,7 +47,7 @@ install_deps_debian() {
     libglew-dev freeglut3-dev \
     libsdl2-dev liblz4-dev libpulse-dev libfreetype-dev libdbus-1-dev \
     libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
-    libxxf86vm-dev
+    libxxf86vm-dev fonts-noto-cjk
 }
 
 main() {
