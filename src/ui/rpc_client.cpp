@@ -667,6 +667,8 @@ RpcClient::RpcClient(QObject *parent) : QObject(parent) {
   reconnect_.setSingleShot(false);
   connect(&reconnect_, &QTimer::timeout, this, &RpcClient::connectDaemon);
   catalog_.loadTagCache(tagCachePath());
+  // Steam can hold a connection open without sending anything.
+  http_.setTransferTimeout(15000);
   settingsDebounce_.setInterval(250);
   settingsDebounce_.setSingleShot(true);
   connect(&settingsDebounce_, &QTimer::timeout, this, &RpcClient::pushSettings);
@@ -1028,7 +1030,7 @@ void RpcClient::subscribeWorkshop(const QString &publishedFileId) {
   const QString id = publishedFileId.trimmed();
   if (id.isEmpty() || id.size() > 20) return;
   for (const QChar ch : id) {
-    if (!ch.isDigit()) return;
+    if (ch < u'0' || ch > u'9') return;  // isDigit() also takes other scripts' digits
   }
   if (workshopInstallBusy_ && downloadId_ == id) {
     if (!steamLoginUrl_.isEmpty()) emit steamLoginRequired(steamLoginUrl_);
@@ -1093,7 +1095,9 @@ void RpcClient::finishWorkshopInstall(QString id, bool ok, const QString &detail
   refreshCatalog();
   setToast(QStringLiteral("Listo — %1 ya está en el catálogo.").arg(id));
   emit downloadSucceeded(id);
-  QTimer::singleShot(1400, this, [this] { setDownload(false, 0, {}); });
+  QTimer::singleShot(1400, this, [this] {
+    if (!workshopInstallBusy_) setDownload(false, 0, {});  // not a newer download's bar
+  });
 }
 
 QNetworkReply *RpcClient::requestFileDetails(const QStringList &ids) {
@@ -1545,6 +1549,8 @@ void RpcClient::searchWorkshop(const QString &query, int page, const QString &ra
       return;
     }
     workshopPageCount_ = pages;
+    // Past the end Steam serves its last page.
+    workshopPage_ = qMin(workshopPage_, pages);
     emit workshopPageChanged();
     showWorkshopResults(results);
   });

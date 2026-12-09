@@ -8,12 +8,22 @@
 #include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QNetworkProxy>
+#include <QProcess>
+#include <QSslCertificate>
+#include <QSslConfiguration>
+#include <QSslKey>
+#include <QSslSocket>
+#include <QTcpServer>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QUrlQuery>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <zlib.h>
 
 #define REQUIRE(cond)                                                        \
@@ -244,6 +254,12 @@ static void waitFor(const std::function<bool()> &done) {
   REQUIRE(done());
 }
 
+static void waitLong(const std::function<bool()> &done, int ms) {
+  QElapsedTimer timer;
+  timer.start();
+  while (!done() && timer.elapsed() < ms) QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+}
+
 // The whole subscribe flow against a stand-in DepotDownloader.
 static void testDownloadFlow(const QString &dir) {
   const QString data = QString::fromUtf8(qgetenv("XDG_DATA_HOME"));
@@ -328,6 +344,305 @@ echo "Total downloaded: 1 bytes"
   }
 }
 
+// Odd endings of a download, against a second stand-in DepotDownloader.
+static void testDownloadEdges(const QString &dir) {
+  const QString data = QString::fromUtf8(qgetenv("XDG_DATA_HOME"));
+  const QString fake = data + "/anispaper/depotdownloader/DepotDownloader";
+  const QString calls = dir + "/calls-edges";
+  writeFile(fake, QStringLiteral(R"(#!/bin/sh
+echo "$@" >> %1
+out=; id=; qr=
+while [ $# -gt 0 ]; do
+  case $1 in -dir) out=$2 ;; -pubfile) id=$2 ;; -qr) qr=1 ;; esac
+  shift
+done
+case $id in
+  5) echo "Got 1 licenses for account!"; printf '\377\376garbage\033[31m https://s.team/q/1/5\n'; exit 0 ;;
+  6) exec sleep 30 ;;
+  7) if [ -z "$qr" ]; then echo "Access token was rejected (AccessDenied)."; exit 1; fi ;;
+  8) kill -9 $$ ;;
+esac
+echo "Got 12 licenses for account!"
+[ "$id" = 10 ] && exit 0
+mkdir -p "$out"
+echo '{"title":"t"}' > "$out/project.json"
+)").arg(calls).toUtf8());
+  QFile::setPermissions(fake, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+  const QString content = data + "/anispaper/workshop/steamapps/workshop/content/431960";
+  const QString staging = data + "/anispaper/workshop/steamapps/workshop/anispaper-staging";
+
+  RpcClient client;
+  QStringList urls, succeeded, failed;
+  QObject::connect(&client, &RpcClient::steamLoginRequired, [&](const QString &url) { urls << url; });
+  QObject::connect(&client, &RpcClient::downloadSucceeded, [&](const QString &id) { succeeded << id; });
+  QObject::connect(&client, &RpcClient::downloadFailed,
+                   [&](const QString &id, const QString &error) { failed << id + " " + error; });
+  const auto callCount = [&calls] {
+    return QFileInfo::exists(calls) ? readFile(calls).count('\n') : 0;
+  };
+
+  // Ends "well" without project.json, printing junk: a failure that says nothing secret.
+  client.subscribeWorkshop("5");
+  waitFor([&] { return failed.size() == 1; });
+  REQUIRE(failed.last().startsWith("5 ") && !failed.last().contains("s.team"));
+  REQUIRE(!QFileInfo::exists(content + "/5") && !client.downloadActive());
+
+  client.subscribeWorkshop("8");  // killed by a signal
+  waitFor([&] { return failed.size() == 2; });
+  REQUIRE(failed.last().startsWith("8 "));
+
+  // Cancelled before it says anything; then a cancel with nothing running.
+  client.subscribeWorkshop("6");
+  waitFor([&] { return callCount() == 3; });
+  client.cancelDownload();
+  client.cancelDownload();
+  REQUIRE(failed.size() == 3 && failed.last().startsWith("6 ") && !client.downloadActive());
+
+  // Only ASCII digits are Workshop ids.
+  client.subscribeWorkshop(QStringLiteral("١٢٣"));
+  client.subscribeWorkshop(QStringLiteral("１２"));
+  client.subscribeWorkshop("12a");
+  QCoreApplication::processEvents();
+  REQUIRE(callCount() == 3 && !client.downloadActive() && failed.size() == 3);
+
+  // A stale remembered login: rejected, so it falls back to a fresh QR scan.
+  writeFile(data + "/anispaper/steam-login/data/IsolatedStorage/x/AssemFiles/account.config",
+            accountConfig("some_user"));
+  client.subscribeWorkshop("7");
+  waitFor([&] { return succeeded.contains("7"); });
+  const auto lines = QString::fromUtf8(readFile(calls)).split('\n', Qt::SkipEmptyParts);
+  REQUIRE(lines.at(3).contains("-username some_user") && lines.at(4).contains("-qr"));
+
+  // Leftovers of a crashed run are finished, not refetched from scratch.
+  writeFile(staging + "/10/project.json", "{}");
+  writeFile(staging + "/10/.DepotDownloader/state", "x");
+  client.subscribeWorkshop("10");
+  waitFor([&] { return succeeded.contains("10"); });
+  REQUIRE(QFileInfo::exists(content + "/10/project.json") &&
+          !QFileInfo::exists(content + "/10/.DepotDownloader"));
+
+  // A destination that cannot be written fails cleanly.
+  QFile::setPermissions(content, QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+  client.subscribeWorkshop("11");
+  waitFor([&] { return failed.size() == 4; });
+  QFile::setPermissions(content, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                     QFileDevice::ExeOwner);
+  REQUIRE(failed.last().startsWith("11 ") && !client.downloadActive());
+
+  // An installed item finishes at once; the next download must still show.
+  client.subscribeWorkshop("10");
+  REQUIRE(succeeded.last() == "10");
+  client.subscribeWorkshop("6");
+  waitLong([] { return false; }, 1700);
+  REQUIRE(client.downloadActive());
+  client.subscribeWorkshop("10");  // installed: leaves 6 running
+  REQUIRE(client.downloadActive() && failed.size() == 4);
+  client.cancelDownload();
+  REQUIRE(failed.last().startsWith("6 ") && !client.downloadActive());
+}
+
+// Stands in for Steam: an HTTP proxy that answers every tunnelled HTTPS request
+// itself, with a throwaway certificate the test trusts.
+class FakeSteam : public QTcpServer {
+ public:
+  std::function<QByteArray(const QByteArray &head)> respond;  // empty reply: never answer
+  QList<QByteArray> requests;                                  // request lines
+  QSslConfiguration tls;
+
+ protected:
+  void incomingConnection(qintptr fd) override {
+    auto *socket = new QSslSocket(this);
+    socket->setSocketDescriptor(fd);
+    socket->setSslConfiguration(tls);
+    auto buffer = std::make_shared<QByteArray>();
+    connect(socket, &QSslSocket::readyRead, socket, [this, socket, buffer] {
+      *buffer += socket->readAll();
+      const auto end = buffer->indexOf("\r\n\r\n");
+      if (end < 0) return;
+      const QByteArray head = buffer->left(end);
+      buffer->clear();  // a POST body is not needed
+      if (!socket->isEncrypted() && head.startsWith("CONNECT ")) {
+        socket->write("HTTP/1.1 200 Connection established\r\n\r\n");
+        socket->startServerEncryption();
+        return;
+      }
+      requests << head.left(head.indexOf("\r\n"));
+      const QByteArray response = respond ? respond(head) : QByteArray();
+      if (response.isEmpty()) return;
+      socket->write(response);
+      socket->disconnectFromHost();
+    });
+  }
+};
+
+static QByteArray http(int code, const QByteArray &body) {
+  return "HTTP/1.1 " + QByteArray::number(code) + " X\r\nContent-Type: text/html\r\n" +
+         "Content-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" +
+         body;
+}
+
+// The browse page as Steam renders it, trimmed to what the parser reads.
+static QByteArray browsePage(const QJsonArray &results, int totalPages) {
+  const QJsonObject data{{"total_pages", totalPages}, {"results", results}};
+  const QJsonObject queryData{
+      {"queries", QJsonArray{QJsonObject{{"queryKey", QJsonArray{"workshop_browse"}},
+                                         {"state", QJsonObject{{"data", data}}}}}}};
+  const QJsonObject root{
+      {"renderContext",
+       QJsonObject{{"queryData", QString::fromUtf8(QJsonDocument(queryData).toJson())}}}};
+  return "<html><script type=\"application/json\" id=\"valve-ssr-data\">" +
+         QJsonDocument(root).toJson() + "</script></html>";
+}
+
+static void startFakeSteam(FakeSteam &steam, const QString &dir) {
+  QProcess openssl;
+  openssl.start("openssl", {"req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+                            "-subj", "/CN=steamcommunity.com", "-addext",
+                            "subjectAltName=DNS:steamcommunity.com,DNS:api.steampowered.com",
+                            "-keyout", dir + "/fake.key", "-out", dir + "/fake.crt"});
+  REQUIRE(openssl.waitForFinished(30000) && openssl.exitCode() == 0);
+  const auto certs = QSslCertificate::fromData(readFile(dir + "/fake.crt"));
+  REQUIRE(certs.size() == 1);
+  steam.tls = QSslConfiguration::defaultConfiguration();
+  steam.tls.setLocalCertificate(certs.first());
+  steam.tls.setPrivateKey(QSslKey(readFile(dir + "/fake.key"), QSsl::Rsa));
+  auto trusted = QSslConfiguration::defaultConfiguration();
+  trusted.addCaCertificates(certs);
+  QSslConfiguration::setDefaultConfiguration(trusted);
+  REQUIRE(steam.listen(QHostAddress::LocalHost));
+  QNetworkProxy::setApplicationProxy({QNetworkProxy::HttpProxy, "127.0.0.1", steam.serverPort()});
+}
+
+static void testWorkshopSearch(FakeSteam &steam) {
+  RpcClient client;
+  const auto search = [&client](const QString &query, int page) {
+    client.searchWorkshop(query, page, "everyone");
+    waitFor([&client] { return !client.workshopBusy(); });
+  };
+  const QJsonArray one{QJsonObject{{"publishedfileid", "42"},
+                                   {"title", "<img src=x onerror=\"a()\"> & 'q' ✦"},
+                                   {"file_size", "86573504"}}};
+
+  steam.respond = [](const QByteArray &) { return http(503, "busy"); };
+  search("a", 1);
+  REQUIRE(!client.workshopError().isEmpty() && client.workshopItems().isEmpty());
+
+  steam.respond = [](const QByteArray &) {
+    return http(200, "<script id=\"valve-ssr-data\">{\"renderContext\":{\"queryData\":\"{");
+  };
+  search("a", 1);
+  REQUIRE(!client.workshopError().isEmpty() && client.workshopItems().isEmpty());
+
+  steam.respond = [](const QByteArray &) { return http(200, "{\"not\":\"html\"}"); };
+  search("a", 1);
+  REQUIRE(!client.workshopError().isEmpty());
+
+  steam.respond = [](const QByteArray &) { return http(200, browsePage({}, 0)); };
+  search("zqxjv", 1);  // no match: Steam says 0 pages
+  REQUIRE(!client.workshopError().isEmpty() && client.workshopPageCount() == 1);
+
+  // Past the last page Steam serves its last page; the pager must say so.
+  steam.respond = [&one](const QByteArray &) { return http(200, browsePage(one, 1000)); };
+  search({}, 9999);
+  REQUIRE(client.workshopItems().size() == 1 && client.workshopError().isEmpty());
+  REQUIRE(client.workshopPage() <= client.workshopPageCount());
+
+  // Odd and long text reaches Steam intact, titles come back verbatim.
+  const QString odd = QStringLiteral("miku & \"q\" +100% #x 初音 a=b/c?") + QString(3000, 'z');
+  search(odd, 1);
+  const QUrl sent(QString::fromLatin1(steam.requests.last().split(' ').at(1)));
+  REQUIRE(QUrlQuery(sent).queryItemValue("searchtext", QUrl::FullyDecoded) == odd);
+  REQUIRE(client.workshopItems().first().toMap().value("title").toString() ==
+          one.at(0).toObject().value("title").toString());
+  REQUIRE(client.workshopItems().first().toMap().value("fileSize").toLongLong() == 86573504);
+
+  // A newer search wins even when the older reply arrives later.
+  steam.respond = [&one](const QByteArray &head) {
+    return head.contains("searchtext=slow") ? QByteArray() : http(200, browsePage(one, 3));
+  };
+  client.searchWorkshop("slow", 1, "everyone");
+  client.searchWorkshop("fast", 2, "everyone");
+  waitFor([&client] { return !client.workshopBusy(); });
+  REQUIRE(client.workshopItems().size() == 1 && client.workshopPage() == 2);
+
+  // A stalled connection must not leave the search busy for ever.
+  steam.respond = {};
+  client.searchWorkshop("stalled", 1, "everyone");
+  waitLong([&client] { return !client.workshopBusy(); }, 40000);
+  REQUIRE(!client.workshopBusy() && !client.workshopError().isEmpty());
+}
+
+// Library tags end to end: a stand-in daemon lists Steam items, FakeSteam
+// answers GetPublishedFileDetails, the tag cache starts out corrupt.
+static void testTagFetch(FakeSteam &steam) {
+  const QString cache = QString::fromUtf8(qgetenv("XDG_CACHE_HOME")) + "/anispaper/workshop-tags.json";
+  writeFile(cache, QByteArray("{\"1\":[\"Anime\"", 13) + QByteArray(1, '\0') + "\xff");
+  QJsonArray items{QJsonObject{{"id", "steam:1"}, {"title", "a"}},
+                   QJsonObject{{"id", "steam:2"}, {"title", "b"}}};
+  QLocalServer daemon;
+  QLocalSocket *peer = nullptr;
+  REQUIRE(daemon.listen(QString::fromUtf8(qgetenv("XDG_RUNTIME_DIR")) + "/anispaper.sock"));
+  QObject::connect(&daemon, &QLocalServer::newConnection, [&] {
+    peer = daemon.nextPendingConnection();
+    QObject::connect(peer, &QLocalSocket::readyRead, [&] {
+      while (peer->canReadLine()) {
+        const auto call = QJsonDocument::fromJson(peer->readLine()).object();
+        const QJsonValue result = call.value("method").toString() == "catalog.list"
+                                      ? QJsonValue(items)
+                                      : QJsonValue(QJsonObject{});
+        peer->write(QJsonDocument(QJsonObject{{"jsonrpc", "2.0"}, {"id", call.value("id")},
+                                              {"result", result}})
+                        .toJson(QJsonDocument::Compact) +
+                    '\n');
+      }
+    });
+  });
+  const auto posts = [&steam] {
+    return std::count_if(steam.requests.cbegin(), steam.requests.cend(),
+                         [](const QByteArray &line) { return line.startsWith("POST "); });
+  };
+  const auto tagsOf = [](RpcClient &client, const QString &id) {
+    for (const auto &row : client.catalogItems())
+      if (row.toMap().value("id") == id) return row.toMap().value("tags").toStringList();
+    return QStringList{"missing"};
+  };
+  const auto changed = [&] {
+    peer->write(R"({"jsonrpc":"2.0","method":"catalog.changed"})" "\n");
+  };
+
+  steam.requests.clear();
+  steam.respond = [](const QByteArray &) { return http(500, "{}"); };  // offline-ish first run
+  RpcClient client;
+  waitFor([&] { return posts() == 1; });
+  waitLong([] { return false; }, 300);
+  REQUIRE(tagsOf(client, "steam:1").isEmpty());
+
+  steam.respond = [](const QByteArray &) {
+    return http(200, R"({"response":{"publishedfiledetails":[
+      {"publishedfileid":"1","result":1,"tags":[{"tag":"Anime"},{"tag":"3840 x 2160"}]},
+      {"publishedfileid":"2","result":9}]}})");
+  };
+  changed();
+  waitFor([&] { return tagsOf(client, "steam:1").size() == 2; });
+  const auto saved = QJsonDocument::fromJson(readFile(cache)).object();
+  REQUIRE(saved.value("1").toArray().size() == 2 && saved.value("2").toArray().isEmpty());
+
+  // A read-only cache still tags the new item for this run.
+  const QString cacheDir = QFileInfo(cache).absolutePath();
+  QFile::setPermissions(cacheDir, QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+  items.append(QJsonObject{{"id", "steam:3"}, {"title", "c"}});
+  steam.respond = [](const QByteArray &) {
+    return http(200, R"({"response":{"publishedfiledetails":[
+      {"publishedfileid":"3","result":1,"tags":[{"tag":"Video"}]}]}})");
+  };
+  changed();
+  waitFor([&] { return tagsOf(client, "steam:3") == QStringList{"Video"}; });
+  QFile::setPermissions(cacheDir, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                      QFileDevice::ExeOwner);
+  REQUIRE(!QJsonDocument::fromJson(readFile(cache)).object().contains("3"));
+  REQUIRE(posts() == 3);  // 1 and 2 were not asked again
+}
+
 int main(int argc, char **argv) {
   QTemporaryDir home;
   REQUIRE(home.isValid());
@@ -348,7 +663,15 @@ int main(int argc, char **argv) {
   testQrDecode();
   testAccountConfig();
   testDownloadFlow(home.path());
+  testDownloadEdges(home.path());
   testCatalog(home.path());
+  {
+    FakeSteam steam;
+    startFakeSteam(steam, home.path());
+    testWorkshopSearch(steam);
+    testTagFetch(steam);
+    QNetworkProxy::setApplicationProxy({QNetworkProxy::HttpProxy, "127.0.0.1", 1});
+  }
   RpcClient client;
   testTagGroups(client);
   std::puts("ui_backend: ok");
