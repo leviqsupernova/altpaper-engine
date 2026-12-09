@@ -541,15 +541,7 @@ const QList<std::pair<QString, QStringList>> &workshopTagTable() {
         "Guys", "Landscape", "Medieval", "Memes", "MMD", "Music", "Nature", "Pixel art",
         "Relaxing", "Retro", "Sci-Fi", "Sports", "Technology", "Television", "Vehicle",
         "Unspecified"}},
-      {"Resolution",
-       {"Standard Definition", "1280 x 720", "1366 x 768", "1920 x 1080", "2560 x 1440",
-        "3840 x 2160", "Ultrawide Standard Definition", "Ultrawide 2560 x 1080",
-        "Ultrawide 3440 x 1440", "Dual Standard Definition", "Dual 3840 x 1080",
-        "Dual 5120 x 1440", "Dual 7680 x 2160", "Triple Standard Definition",
-        "Triple 4096 x 768", "Triple 5760 x 1080", "Triple 7680 x 1440",
-        "Triple 11520 x 2160", "Portrait Standard Definition", "Portrait 720 x 1280",
-        "Portrait 1080 x 1920", "Portrait 1440 x 2560", "Portrait 2160 x 3840",
-        "Other resolution", "Dynamic resolution"}},
+      {"Resolution", CatalogModel::resolutionTags()},
       {"Category", {"Wallpaper", "Preset", "Asset"}},
       {"Miscellaneous",
        {"Approved", "Audio responsive", "3D", "Customizable", "Puppet Warp", "HDR",
@@ -561,6 +553,11 @@ const QList<std::pair<QString, QStringList>> &workshopTagTable() {
 QByteArray browserUserAgent() {
   return QByteArrayLiteral("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
                            "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
+}
+
+QString tagCachePath() {
+  return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) +
+         QStringLiteral("/anispaper/workshop-tags.json");
 }
 
 }  // namespace
@@ -647,6 +644,10 @@ RpcClient::~RpcClient() {
   pending_.clear();
   workshopInstallBusy_ = false;
   downloadId_.clear();
+  if (tagsReply_) {
+    tagsReply_->disconnect(this);
+    tagsReply_->abort();
+  }
   if (workshopBrowseReply_) {
     workshopBrowseReply_->disconnect(this);
     workshopBrowseReply_->abort();
@@ -659,6 +660,7 @@ RpcClient::RpcClient(QObject *parent) : QObject(parent) {
   reconnect_.setInterval(1500);
   reconnect_.setSingleShot(false);
   connect(&reconnect_, &QTimer::timeout, this, &RpcClient::connectDaemon);
+  catalog_.loadTagCache(tagCachePath());
   settingsDebounce_.setInterval(250);
   settingsDebounce_.setSingleShot(true);
   connect(&settingsDebounce_, &QTimer::timeout, this, &RpcClient::pushSettings);
@@ -687,6 +689,34 @@ void RpcClient::setFilter(const QString &filter) {
   if (filter_ == filter) return;
   filter_ = filter;
   catalog_.setFilter(filter_);
+  emit filterChanged();
+}
+
+void RpcClient::setTypeFilter(const QString &type) {
+  if (typeFilter_ == type) return;
+  typeFilter_ = type;
+  catalog_.setTypeFilter(type);
+  emit filterChanged();
+}
+
+void RpcClient::setTagFilter(const QStringList &tags) {
+  if (tagFilter_ == tags) return;
+  tagFilter_ = tags;
+  catalog_.setTagFilter(tags);
+  emit filterChanged();
+}
+
+void RpcClient::setResolutionFilter(const QString &resolution) {
+  if (resolutionFilter_ == resolution) return;
+  resolutionFilter_ = resolution;
+  catalog_.setResolutionFilter(resolution);
+  emit filterChanged();
+}
+
+void RpcClient::setSortMode(const QString &mode) {
+  if (sortMode_ == mode) return;
+  sortMode_ = mode;
+  catalog_.setSortMode(mode);
   emit filterChanged();
 }
 
@@ -820,14 +850,19 @@ void RpcClient::refreshCatalog() {
 
 void RpcClient::dismissToast() { setToast({}); }
 
-QVariantList RpcClient::catalogItems() const {
-  QVariantList items = catalog_.allItems();
+static QVariantList withPreviewUrls(QVariantList items) {
   for (auto &value : items) {
     auto row = value.toMap();
     row.insert(QStringLiteral("preview"), previewUrl(row.value("preview").toString()));
     value = row;
   }
   return items;
+}
+
+QVariantList RpcClient::catalogItems() const { return withPreviewUrls(catalog_.allItems()); }
+
+QVariantList RpcClient::visibleCatalogItems() const {
+  return withPreviewUrls(catalog_.visibleItems());
 }
 
 QVariantMap RpcClient::itemProperties(const QString &id) const {
@@ -1068,17 +1103,44 @@ void RpcClient::resumePendingWorkshop() {
   subscribeWorkshop(id);
 }
 
-void RpcClient::fetchDownloadSize(const QString &id) {
-  if (downloadExpectedBytes_ > 0) return;
-  QUrl url(QStringLiteral(
-      "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/"));
+QNetworkReply *RpcClient::requestFileDetails(const QStringList &ids) {
   QUrlQuery body;
-  body.addQueryItem(QStringLiteral("itemcount"), QStringLiteral("1"));
-  body.addQueryItem(QStringLiteral("publishedfileids[0]"), id);
-  QNetworkRequest request(url);
+  body.addQueryItem(QStringLiteral("itemcount"), QString::number(ids.size()));
+  for (int i = 0; i < ids.size(); ++i)
+    body.addQueryItem(QStringLiteral("publishedfileids[%1]").arg(i), ids.at(i));
+  QNetworkRequest request(QUrl(QStringLiteral(
+      "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/")));
   request.setHeader(QNetworkRequest::ContentTypeHeader,
                     QStringLiteral("application/x-www-form-urlencoded;charset=UTF-8"));
-  auto *reply = http_.post(request, body.query(QUrl::FullyEncoded).toUtf8());
+  request.setHeader(QNetworkRequest::UserAgentHeader, browserUserAgent());
+  return http_.post(request, body.query(QUrl::FullyEncoded).toUtf8());
+}
+
+void RpcClient::fetchCatalogTags() {
+  if (tagsReply_) return;
+  const QStringList ids = catalog_.idsMissingTags().mid(0, 100);
+  if (ids.isEmpty()) return;
+  auto *reply = requestFileDetails(ids);
+  tagsReply_ = reply;
+  connect(reply, &QNetworkReply::finished, this, [this, reply, ids] {
+    tagsReply_.clear();
+    reply->deleteLater();
+    if (reply->error() != QNetworkReply::NoError) return;  // retried on the next catalog load
+    const auto details = QJsonDocument::fromJson(reply->readAll())
+                             .object()
+                             .value(QStringLiteral("response"))
+                             .toObject()
+                             .value(QStringLiteral("publishedfiledetails"))
+                             .toArray();
+    if (details.isEmpty()) return;
+    catalog_.addWorkshopTags(ids, details);
+    fetchCatalogTags();
+  });
+}
+
+void RpcClient::fetchDownloadSize(const QString &id) {
+  if (downloadExpectedBytes_ > 0) return;
+  auto *reply = requestFileDetails({id});
   connect(reply, &QNetworkReply::finished, this, [this, reply, id] {
     reply->deleteLater();
     if (!workshopInstallBusy_ || downloadId_ != id) return;
@@ -1945,7 +2007,9 @@ void RpcClient::handleObject(const QJsonObject &object) {
   const auto method = object.value("method").toString();
   if (method == "catalog.changed") {
     send("catalog.list", {}, [this](const QJsonValue &result, const QString &) {
-      if (result.isArray()) catalog_.setItems(result.toArray());
+      if (!result.isArray()) return;
+      catalog_.setItems(result.toArray());
+      fetchCatalogTags();
     });
   } else if (method.startsWith(QLatin1String("wallpaper."))) {
     send("status.get", {}, [this](const QJsonValue &result, const QString &) {
@@ -1972,6 +2036,7 @@ void RpcClient::bootstrap() {
     }
     const auto items = result.toArray();
     catalog_.setItems(items);
+    fetchCatalogTags();
     QString preferred;
     for (const auto &value : items) {
       const auto id = value.toObject().value("id").toString();

@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QUrlQuery>
 #include <cstdio>
 #include <cstdlib>
@@ -80,6 +81,81 @@ static void testTagGroups(RpcClient &client) {
   REQUIRE(client.workshopSortOptions().size() == 5);
 }
 
+static QStringList idsOf(const QVariantList &rows) {
+  QStringList out;
+  for (const auto &row : rows) out << row.toMap().value("id").toString();
+  return out;
+}
+
+static void testCatalog(const QString &dir) {
+  const auto item = [&dir](const QString &id, const QString &title, const QString &type,
+                           const QStringList &tags) {
+    const QString root = dir + "/lib/" + QString(id).replace(':', '_');
+    QDir().mkpath(root);
+    QThread::msleep(30);  // distinct "added" times, in creation order
+    return QJsonObject{{"id", id},
+                       {"title", title},
+                       {"type", type},
+                       {"root", root},
+                       {"tags", QJsonArray::fromStringList(tags)}};
+  };
+  const QJsonArray items{item("steam:1", "Zebra", "video", {"Animal"}),
+                         item("steam:2", "starlight Anis", "web", {}),
+                         item("custom:x", "apple", "scene", {"Anime"})};
+  const QString cache = dir + "/cache/tags.json";
+
+  CatalogModel model;
+  model.loadTagCache(cache);
+  model.setItems(items);
+  // Default order is the daemon's: no title is boosted any more.
+  REQUIRE(idsOf(model.visibleItems()) == QStringList({"steam:1", "steam:2", "custom:x"}));
+  model.setFavorites({"custom:x"});
+  model.setItems(items);
+  REQUIRE(idsOf(model.visibleItems()).first() == "custom:x");
+  model.setFavorites({});
+  REQUIRE(model.idsMissingTags() == QStringList({"1", "2"}));
+
+  const auto detail = [](const QString &id, const QStringList &tags) {
+    QJsonArray array;
+    for (const auto &tag : tags) array.append(QJsonObject{{"tag", tag}});
+    return QJsonObject{{"publishedfileid", id}, {"result", 1}, {"tags", array}};
+  };
+  model.addWorkshopTags({"1", "2"}, QJsonArray{detail("1", {"Animal", "3840 x 2160"})});
+  REQUIRE(model.idsMissingTags().isEmpty());  // a removed item is not asked again
+
+  CatalogModel offline;  // second run: everything comes from the cache
+  offline.loadTagCache(cache);
+  offline.setItems(items);
+  REQUIRE(offline.idsMissingTags().isEmpty());
+  const auto first = offline.visibleItems().first().toMap();
+  REQUIRE(first.value("tags").toStringList() == QStringList({"Animal", "3840 x 2160"}));
+  REQUIRE(first.value("resolution").toString() == "3840 x 2160");
+  REQUIRE(first.value("addedAt").toLongLong() > 0);
+
+  offline.setFilter("anime");  // free text matches tags
+  REQUIRE(idsOf(offline.visibleItems()) == QStringList{"custom:x"});
+  offline.setFilter({});
+  offline.setTypeFilter("web");
+  REQUIRE(idsOf(offline.visibleItems()) == QStringList{"steam:2"});
+  offline.setTypeFilter({});
+  offline.setTagFilter({"animal"});
+  REQUIRE(idsOf(offline.visibleItems()) == QStringList{"steam:1"});
+  offline.setTagFilter({"animal", "Anime"});  // every tag must be present
+  REQUIRE(offline.visibleItems().isEmpty());
+  offline.setTagFilter({});
+  offline.setResolutionFilter("3840 x 2160");
+  REQUIRE(idsOf(offline.visibleItems()) == QStringList{"steam:1"});
+  REQUIRE(offline.rowCount() == 1 && offline.allItems().size() == 3);
+  offline.setResolutionFilter({});
+
+  offline.setSortMode("name");
+  REQUIRE(idsOf(offline.visibleItems()) == QStringList({"custom:x", "steam:2", "steam:1"}));
+  offline.setSortMode("type");
+  REQUIRE(idsOf(offline.visibleItems()) == QStringList({"custom:x", "steam:1", "steam:2"}));
+  offline.setSortMode("recent");
+  REQUIRE(idsOf(offline.visibleItems()) == QStringList({"custom:x", "steam:2", "steam:1"}));
+}
+
 int main(int argc, char **argv) {
   QTemporaryDir home;
   REQUIRE(home.isValid());
@@ -96,6 +172,7 @@ int main(int argc, char **argv) {
 
   testBrowseUrl();
   testBrowseParse();
+  testCatalog(home.path());
   RpcClient client;
   testTagGroups(client);
   std::puts("ui_backend: ok");

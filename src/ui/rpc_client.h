@@ -38,6 +38,11 @@ class RpcClient : public QObject {
   Q_PROPERTY(QString statusLine READ statusLine NOTIFY statusLineChanged)
   Q_PROPERTY(QString toast READ toast NOTIFY toastChanged)
   Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY filterChanged)
+  Q_PROPERTY(QString typeFilter READ typeFilter WRITE setTypeFilter NOTIFY filterChanged)
+  Q_PROPERTY(QStringList tagFilter READ tagFilter WRITE setTagFilter NOTIFY filterChanged)
+  Q_PROPERTY(QString resolutionFilter READ resolutionFilter WRITE setResolutionFilter NOTIFY
+                 filterChanged)
+  Q_PROPERTY(QString sortMode READ sortMode WRITE setSortMode NOTIFY filterChanged)
   Q_PROPERTY(QString selectedId READ selectedId WRITE setSelectedId NOTIFY selectedIdChanged)
   Q_PROPERTY(QString selectedOutput READ selectedOutput WRITE setSelectedOutput NOTIFY
                  selectedOutputChanged)
@@ -78,6 +83,10 @@ class RpcClient : public QObject {
   QString statusLine() const { return statusLine_; }
   QString toast() const { return toast_; }
   QString filter() const { return filter_; }
+  QString typeFilter() const { return typeFilter_; }
+  QStringList tagFilter() const { return tagFilter_; }
+  QString resolutionFilter() const { return resolutionFilter_; }
+  QString sortMode() const { return sortMode_; }
   QString selectedId() const { return selectedId_; }
   QString selectedOutput() const { return selectedOutput_; }
   QVariantList monitors() const { return monitors_; }
@@ -109,6 +118,10 @@ class RpcClient : public QObject {
   bool steamUseClient() const { return steamUseClient_; }
 
   void setFilter(const QString &filter);
+  void setTypeFilter(const QString &type);
+  void setTagFilter(const QStringList &tags);
+  void setResolutionFilter(const QString &resolution);
+  void setSortMode(const QString &mode);
   void setSelectedId(const QString &id);
   void setSelectedOutput(const QString &output);
   void setVolumePercent(int percent);
@@ -119,6 +132,7 @@ class RpcClient : public QObject {
   Q_INVOKABLE void refreshCatalog();
   Q_INVOKABLE void dismissToast();
   Q_INVOKABLE QVariantList catalogItems() const;
+  Q_INVOKABLE QVariantList visibleCatalogItems() const;
   Q_INVOKABLE QVariantMap itemProperties(const QString &id) const;
   Q_INVOKABLE void applyWallpaper(const QString &id, const QString &output);
   Q_INVOKABLE void stopWallpaper(const QString &output);
@@ -198,6 +212,8 @@ class RpcClient : public QObject {
   void startSteamClientWait(const QString &id, const QString &steamcmdError);
   void resumePendingWorkshop();
   void fetchDownloadSize(const QString &id);
+  void fetchCatalogTags();
+  QNetworkReply *requestFileDetails(const QStringList &ids);
   qint64 expectedDownloadBytes(const QString &id) const;
   void wipeSteamSecrets();
 
@@ -215,6 +231,10 @@ class RpcClient : public QObject {
   QString statusLine_ = QStringLiteral("Buscando anis-paperd…");
   QString toast_;
   QString filter_;
+  QString typeFilter_;
+  QStringList tagFilter_;
+  QString resolutionFilter_;
+  QString sortMode_;
   QString selectedId_;
   QString selectedOutput_;
   QVariantList monitors_;
@@ -234,6 +254,7 @@ class RpcClient : public QObject {
   int workshopPageCount_ = 1;
   int workshopSearchGen_ = 0;
   QPointer<QNetworkReply> workshopBrowseReply_;
+  QPointer<QNetworkReply> tagsReply_;
   bool workshopInstallBusy_ = false;
   QSet<QString> workshopRatings_{QStringLiteral("everyone"), QStringLiteral("questionable")};
   bool downloadActive_ = false;
