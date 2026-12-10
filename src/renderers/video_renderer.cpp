@@ -265,6 +265,8 @@ bool VideoRenderer::start(QString *error) {
 
   running_ = true;
   paused_ = false;
+  rendered_ = false;
+  pausePending_ = false;
   failed_ = false;
   frameCount_ = 0;
   fpsEpochMs_ = QDateTime::currentMSecsSinceEpoch();
@@ -309,6 +311,10 @@ void VideoRenderer::pause() {
   if (!running_ || paused_) {
     return;
   }
+  if (!rendered_) {
+    pausePending_ = true;
+    return;
+  }
   paused_ = true;
   paceTimer_.stop();
   // mpv freezes on its pause property; the frame timer stays armed so the
@@ -317,6 +323,7 @@ void VideoRenderer::pause() {
 }
 
 void VideoRenderer::resume() {
+  pausePending_ = false;
   if (!running_ || !paused_) {
     return;
   }
@@ -678,6 +685,8 @@ void VideoRenderer::renderFrame() {
     frameCount_ = 0;
   }
   if (wantCpu) emit frameReady(frame_);
+  rendered_ = true;
+  if (pausePending_) pause();
 }
 
 bool VideoRenderer::flipFrameInPlace() {

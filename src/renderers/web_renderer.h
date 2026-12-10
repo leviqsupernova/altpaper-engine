@@ -69,6 +69,8 @@ class WebRenderer final : public Renderer {
   QImage frame_;
   bool running_ = false;
   bool paused_ = false;
+  // A pause asked for before the first picture waits for it.
+  bool pausePending_ = false;
   bool loaded_ = false;
   bool fallback_ = true;
   bool grabWorks_ = false;

@@ -661,19 +661,30 @@ void readbackNow (WallpaperApplication& app, int width, int height, uint64_t seq
 
 void stdinCommandLoop (ApplicationContext* context) {
     char buffer [4096];
-    ::std::string pending;
+    ::std::string input;
+    int heldVolume = -1;  // the volume to restore on resume, while paused
     while (context->state.general.keepRunning) {
-        pending.clear ();
-        const ssize_t count = ::read (STDIN_FILENO, buffer, sizeof (buffer));
-        if (count <= 0) {
-            ::std::this_thread::sleep_for (::std::chrono::milliseconds (50));
+        // One command per line: a pause and a resume may arrive together.
+        const size_t newline = input.find ('\n');
+        if (newline == ::std::string::npos) {
+            const ssize_t count = ::read (STDIN_FILENO, buffer, sizeof (buffer));
+            if (count <= 0) {
+                ::std::this_thread::sleep_for (::std::chrono::milliseconds (50));
+                continue;
+            }
+            input.append (buffer, static_cast<size_t> (count));
             continue;
         }
-        pending.append (buffer, static_cast<size_t> (count));
+        const ::std::string pending = input.substr (0, newline);
+        input.erase (0, newline + 1);
         if (pending.find ("\"pause\"") != ::std::string::npos) {
             g_paused = true;
+            if (heldVolume < 0) heldVolume = context->state.audio.volume;
+            context->state.audio.volume = 0;
         } else if (pending.find ("\"resume\"") != ::std::string::npos) {
             g_paused = false;
+            if (heldVolume >= 0) context->state.audio.volume = heldVolume;
+            heldVolume = -1;
         } else if (pending.find ("\"stop\"") != ::std::string::npos) {
             context->state.general.keepRunning = false;
         } else if (pending.find ("\"configure\"") != ::std::string::npos) {
@@ -701,7 +712,9 @@ void stdinCommandLoop (ApplicationContext* context) {
                     : ::std::clamp (static_cast<int> (::std::lround (volumeValue)), 0, 128);
                 context->settings.audio.volume = volume;
                 context->settings.audio.enabled = volume > 0;
-                context->state.audio.volume = volume;
+                // Held back while paused, applied on resume.
+                if (heldVolume >= 0) heldVolume = volume;
+                else context->state.audio.volume = volume;
                 context->state.audio.enabled = volume > 0;
             }
         }
@@ -903,7 +916,8 @@ int main (int argc, char* argv []) {
                     readbackNow (application, width, height, ++submitSeq);
                 }
             }
-            if (g_paused) {
+            // A paused scene still needs its first picture.
+            if (g_paused && submitSeq >= 3) {
                 return;
             }
             const int targetFps = ::std::clamp (g_targetFps.load (), 1, 60);
@@ -995,6 +1009,7 @@ int main (int argc, char* argv []) {
             }
         });
 
+        app.setExternalPause ([&] { return g_paused.load () && submitSeq >= 3; });
         app.show ();
         g_readback.shutdown ();
         g_transport.destroy ();

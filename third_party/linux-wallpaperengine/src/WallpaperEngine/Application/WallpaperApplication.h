@@ -72,6 +72,8 @@ public:
      * AnisPaper: callback invoked after every rendered frame (offscreen capture hook)
      */
     void setFrameCallback (std::function<void (WallpaperApplication&)> callback);
+    // AnisPaper: while it returns true no frame is drawn; the frame callback still runs.
+    void setExternalPause (std::function<bool ()> paused);
     /**
      * Renders a frame
      */
@@ -193,5 +195,6 @@ private:
     GLuint m_destinationFramebuffer = 0;
     /** AnisPaper: offscreen frame capture hook */
     std::function<void (WallpaperApplication&)> m_frameCallback = nullptr;
+    std::function<bool ()> m_externalPause {};
 };
 } // namespace WallpaperEngine::Application
