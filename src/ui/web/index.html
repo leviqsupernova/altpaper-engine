@@ -120,6 +120,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .cardbar{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(247,244,240,.14);z-index:4;display:none}
 .cardbar i{display:block;height:100%;width:0;background:var(--cyan)}
 .card.loading .cardbar{display:block}
+#wsGrid{grid-template-columns:repeat(var(--cols,auto-fill),minmax(164px,1fr))}
 .empty{grid-column:1/-1;padding:56px 16px;text-align:center;max-width:46ch;margin:0 auto}
 .empty b{display:block;font-weight:650;font-size:16px}
 .empty p{margin:8px 0 16px;color:var(--soft);line-height:1.5}
@@ -264,8 +265,6 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 
 /* cards glide to their new place when a filter or the sort order changes */
 :root{view-transition-name:none}
-::view-transition-group(*){animation-duration:.26s;animation-timing-function:cubic-bezier(.22,.61,.36,1)}
-::view-transition-old(*),::view-transition-new(*){animation-duration:.18s}
 /* controls waiting for the daemon stay visible and say why on hover */
 .knob:disabled,input:disabled,select:disabled,.anchor button:disabled{opacity:.35;cursor:default}
 [data-why]:disabled{pointer-events:auto;cursor:default}
@@ -392,7 +391,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
       <div class="grp" id="optPlayback"><h3>Playback</h3>
         <div class="row"><div class="rowtop"><span class="lb">Volume</span><span class="val" id="volVal"></span></div>
           <div style="display:flex;gap:10px;align-items:center"><input type="range" id="volR" min="0" max="100" value="0" aria-label="Volume"><button class="ibtn sm" id="muteB" aria-label="Mute" aria-pressed="false" style="margin-top:8px"></button></div></div>
-        <div class="row"><div class="rowtop"><span class="lb">Speed</span><span class="val">1.0×</span></div><input type="range" min="1" max="40" value="10" aria-label="Speed" disabled><div class="ds">This version of AnisPaper cannot change playback speed.</div></div>
+        <div class="row" id="speedRow"><div class="rowtop"><span class="lb">Speed</span><span class="val" id="speedVal"></span></div><input type="range" id="speedR" min="1" max="40" value="10" aria-label="Speed"><div class="ds" id="speedDs"></div></div>
       </div>
       <div id="optRows"></div>
       <p class="note" id="optNone" hidden style="padding:28px 0"></p>

@@ -277,6 +277,7 @@ bool IsolatedRenderer::start(QString *error) {
                        QStringLiteral("--fps"), QString::number(spec_.fps),
                        QStringLiteral("--volume"),
                        QString::number(qBound(0, qRound(spec_.volume * 128.0), 128)),
+                       QStringLiteral("--speed"), QString::number(spec_.speed, 'f', 3),
                        // Draw the whole picture; the views place it.
                        QStringLiteral("--picture"),
                        QStringLiteral("%1x%2").arg(spec_.cover.width()).arg(spec_.cover.height()),

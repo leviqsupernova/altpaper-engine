@@ -149,7 +149,12 @@ def main():
         original = items["steam:100"]["properties"]
         expected = {key: {k: v for k, v in value.items() if k != "anispaperGrant"}
                     for key, value in SCHEMA.items()}
+        # Every moving wallpaper has a speed, declared by its author or not.
+        expected["speed"] = {"type": "slider", "text": "Speed", "min": 0.1, "max": 4,
+                             "step": 0.1, "value": 1, "builtin": True}
         require(original == expected, f"properties not passed through: {original}")
+        require(items["steam:400"]["properties"]["speed"]["value"] == 2,
+                "a declared speed is kept as the author wrote it")
 
         item = items["steam:200"]
         require(item["type"] == "web", f"preset type: {item['type']}")
@@ -299,6 +304,10 @@ def main():
         reply = rpc.call("wallpaper.apply", {"id": "steam:300", "output": "TEST-1"})
         require("999" in reply.get("error", {}).get("message", ""),
                 f"apply of an orphan preset must name the missing item: {reply}")
+        # The built-in speed is set like any other option.
+        reply = set_values({"speed": 2.5})
+        require("result" in reply and shown()["speed"]["value"] == 2.5, f"speed: {reply}")
+        require("error" in set_values({"speed": "fast"}), "speed takes a number")
         print("preset_catalog: presets and properties resolved")
         return 0
     finally:

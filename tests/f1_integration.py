@@ -99,7 +99,7 @@ try:
  # Startup scan, deterministic duplicate and parser/type/traversal contract.
  items=wait_catalog(r,lambda a:len(a)==5); by={x["id"]:x for x in items}
  assert set(by)=={"steam:10","steam:11","steam:14","steam:18","steam:22"} and "steam:99" not in by and "steam:19" not in by and by["steam:10"]["title"]=="Upper"
- assert by["steam:10"]["type"]=="video" and by["steam:10"]["properties"]=={} and by["steam:11"]["type"]=="unknown" and by["steam:14"]["type"]=="scene"
+ assert by["steam:10"]["type"]=="video" and list(by["steam:10"]["properties"])==["speed"] and by["steam:10"]["properties"]["speed"]["builtin"] is True and by["steam:11"]["type"]=="unknown" and by["steam:14"]["type"]=="scene"
  assert len(json.dumps(items)) > 1024*1024, "catalog response was not >1MiB"
  # addFolder must not mutate memory/catalog when atomic persistence fails.
  failed_custom=root+"/failed-custom";os.makedirs(failed_custom)

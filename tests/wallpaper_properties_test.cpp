@@ -104,5 +104,15 @@ int main() {
     std::fprintf(stderr, "wallpaper_properties_test: clearing or null override is wrong\n");
     return 1;
   }
+  // The daemon's own speed control is the renderer's business, not the wallpaper's.
+  const QJsonObject builtin{
+      {QStringLiteral("speed"), QJsonObject{{QStringLiteral("type"), QStringLiteral("slider")},
+                                            {QStringLiteral("value"), 2},
+                                            {WallpaperProperties::kBuiltinKey, true}}}};
+  if (!WallpaperProperties::applyUserPropertiesPayload(builtin).isEmpty() ||
+      !WallpaperProperties::setPropertyAssignments(builtin).isEmpty()) {
+    std::fprintf(stderr, "wallpaper_properties_test: a built-in property reached the wallpaper\n");
+    return 1;
+  }
   return 0;
 }

@@ -65,6 +65,7 @@ class WebRenderer final : public Renderer {
   void injectScripts();
   void injectScript(const QString &name, const QString &source);
   void applyMediaVolume(bool play = true);
+  void applyMediaSpeed();
   // Captures only while a page listens and the wallpaper is not paused.
   void updateAudio();
   void sendAudio();

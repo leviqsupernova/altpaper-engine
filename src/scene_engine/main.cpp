@@ -19,6 +19,8 @@
 
 #include <GL/glew.h>
 
+extern float g_TimeScale;  // the scene clock's speed, in WallpaperApplication.cpp
+
 #include "../common/picture_size.h"
 #include "dmabuf_export.h"
 
@@ -795,6 +797,8 @@ int main (int argc, char* argv []) {
             fps = ::std::stoi (argv [++i]);
         } else if (arg == "--volume" && i + 1 < argc) {
             volume = ::std::stoi (argv [++i]);
+        } else if (arg == "--speed" && i + 1 < argc) {
+            g_TimeScale = ::std::clamp (::std::stof (argv [++i]), 0.1f, 4.0f);
         } else if (arg == "--scaling" && i + 1 < argc) {
             scaling = argv [++i];
         } else if (arg == "--set-property" && i + 1 < argc) {

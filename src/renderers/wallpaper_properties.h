@@ -42,6 +42,10 @@ inline const QString kGrantKey = QStringLiteral("anispaperGrant");
 // The form of an override that setProperties or a preset checked as a path.
 // Only this form is granted: a wallpaper update can turn a property that took
 // any string into a file one.
+// Marks a property the daemon added (speed): the renderer applies it itself, so
+// it is not handed to the wallpaper's own page or scene.
+inline const QString kBuiltinKey = QStringLiteral("builtin");
+
 inline QJsonObject pickedPath(const QString &path) { return {{kGrantKey, path}}; }
 
 inline bool isFileProperty(const QJsonObject &property) {
@@ -129,7 +133,8 @@ inline QJsonObject applyUserPropertiesPayload(const QJsonObject &schema) {
   for (auto it = schema.begin(); it != schema.end(); ++it) {
     if (!it.value().isObject()) continue;
     QJsonObject property = it.value().toObject();
-    if (!isUserFacing(property) && !property.contains(QStringLiteral("value"))) {
+    if (property.value(kBuiltinKey).toBool() ||
+        (!isUserFacing(property) && !property.contains(QStringLiteral("value")))) {
       continue;
     }
     if (property.value(kGrantKey).toBool()) {
@@ -192,7 +197,8 @@ inline QStringList setPropertyAssignments(const QJsonObject &schema) {
   for (auto it = schema.begin(); it != schema.end(); ++it) {
     if (!it.value().isObject()) continue;
     const QJsonObject property = it.value().toObject();
-    if (!isUserFacing(property) || !property.contains(QStringLiteral("value"))) {
+    if (property.value(kBuiltinKey).toBool() || !isUserFacing(property) ||
+        !property.contains(QStringLiteral("value"))) {
       continue;
     }
     const QJsonValue value = property.value(QStringLiteral("value"));

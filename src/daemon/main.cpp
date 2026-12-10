@@ -566,6 +566,15 @@ QJsonObject projectItem(const QString &root, const QString &projectPath, const Q
       if (key != "volume" && key != "speed" && key != "loop") properties.remove(key);
     }
   }
+  // Every moving wallpaper has a speed; a control the project declares itself
+  // wins, a bare number becomes the built-in control's value.
+  if (const QJsonValue declared = properties.value("speed");
+      (type == "video" || type == "scene" || type == "web") && !declared.isObject()) {
+    properties.insert("speed", QJsonObject{{"type", "slider"}, {"text", "Speed"}, {"min", 0.1},
+                                           {"max", 4}, {"step", 0.1},
+                                           {"value", declared.isDouble() ? declared.toDouble() : 1.0},
+                                           {WallpaperProperties::kBuiltinKey, true}});
+  }
   QJsonObject item{{"id",id},{"title",p.value("title").toString(QFileInfo(root).fileName())},{"type",type},{"file",sf},{"preview",sp},{"tags",tags},{"properties",properties},{"source",source},{"root",root}};
   const QString dependency = p.value("dependency").toVariant().toString();
   if (p.value("type").toString().isEmpty() && p.value("preset").isObject() && !dependency.isEmpty()) {

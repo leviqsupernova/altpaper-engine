@@ -38,6 +38,7 @@
 #define FULLSCREEN_CHECK_WAIT_TIME 250
 
 float g_Time;
+float g_TimeScale = 1.0f;  // AnisPaper: playback speed of the scene clock
 float g_TimeLast;
 float g_Daytime;
 
@@ -907,7 +908,7 @@ void WallpaperApplication::render () {
 	// keep track of the previous frame's time
 	g_TimeLast = g_Time;
 	// calculate the current time value
-	g_Time = m_videoDriver->getRenderTime ();
+	g_Time = m_videoDriver->getRenderTime () * g_TimeScale;
 	// update audio recorder
 	m_audioDriver->update ();
 	// update the media source

@@ -97,7 +97,10 @@ class FakeDaemon : public QLocalServer {
         {"word", QJsonObject{{"type", "textinput"}, {"text", "<img src=x onerror=\"window.pwned=2\">Word"},
                              {"value", ""}, {"order", 3}}},
         {"size", QJsonObject{{"type", "slider"}, {"text", "Size"}, {"value", 1}, {"min", 0}, {"max", 10},
-                             {"order", 4}}}};
+                             {"order", 4}}},
+        // As the daemon adds it to every moving wallpaper.
+        {"speed", QJsonObject{{"type", "slider"}, {"text", "Speed"}, {"value", 1}, {"min", 0.1}, {"max", 4},
+                              {"step", 0.1}, {"builtin", true}}}};
     return {QJsonObject{{"id", "steam:1"}, {"title", evil}, {"type", "scene"}, {"root", root},
                         {"tags", QJsonArray{"<i>tag</i>"}}, {"properties", properties}},
             QJsonObject{{"id", "steam:2"}, {"title", "Calm water"}, {"type", "video"},
@@ -372,11 +375,23 @@ int main(int argc, char **argv) {
   REQUIRE(waitFor([&] { return daemon.paramsOf("wallpaper.setProperties").size() == 3; }));
   REQUIRE(daemon.paramsOf("wallpaper.setProperties").last().value("values").toObject() ==
           QJsonObject({{"size", 7}}));
+  // Speed is a Playback control, not one of the author's rows; it writes on release.
+  PAGE("!document.querySelector('#speedRow').hidden && !document.querySelector('#speedR').disabled");
+  PAGE("document.querySelector('#speedVal').textContent.startsWith('1.0')");
+  js(QStringLiteral("{ const r = document.querySelector('#speedR'); r.value = 25;"
+                    "r.dispatchEvent(new Event('input')); r.dispatchEvent(new Event('change')); }"));
+  PAGE("document.querySelector('#speedVal').textContent.startsWith('2.5')");
+  REQUIRE(waitFor([&] { return daemon.paramsOf("wallpaper.setProperties").size() == 4; }));
+  REQUIRE(daemon.paramsOf("wallpaper.setProperties").last().value("values").toObject() ==
+          QJsonObject({{"speed", 2.5}}));
   PAGE("window.pwned === undefined");
 
   // An expired code can be replaced by a new one.
   click("#nav [data-open=\"workshop\"]");
   PAGE("!!document.querySelector('#wsGrid .get')");
+  // The Workshop grid takes the column count that lets a 30-item page fill it.
+  PAGE("(g => getComputedStyle(g).gridTemplateColumns.split(' ').length === Number(g.style.getPropertyValue('--cols')))"
+       "(document.querySelector('#wsGrid'))");
   click("#wsGrid .get");
   PAGE("document.querySelector('#login').dataset.state === 'waiting' && !!document.querySelector('#qrSvg path')");
   write(expire, "x");

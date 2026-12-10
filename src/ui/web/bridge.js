@@ -383,7 +383,8 @@
   }
 
   // Cards glide to their new place; an instant change where the API is missing.
-  // Only cards on screen take part, so a large library stays smooth.
+  // Only cards wholly inside the grid take part: a gliding card is drawn above
+  // the page, unclipped, so a half-hidden one would cover the dock and the bars.
   const glideNames = new Map();
   function nameCards() {
     const view = $("#libGrid").getBoundingClientRect();
@@ -391,7 +392,7 @@
       const box = c.getBoundingClientRect();
       const id = c.dataset.id;
       if (!glideNames.has(id)) glideNames.set(id, "c" + glideNames.size);
-      c.style.viewTransitionName = box.bottom > view.top && box.top < view.bottom ? glideNames.get(id) : "";
+      c.style.viewTransitionName = box.top >= view.top - 1 && box.bottom <= view.bottom + 1 ? glideNames.get(id) : "";
     });
   }
   function glide(change) {
@@ -622,6 +623,18 @@
     card.classList.toggle("loading", busy);
   }
 
+  // Steam serves 30 items a page and no more: the cards are sized so that one
+  // page fills the sheet, instead of leaving half of it empty on a large screen.
+  const WS_PAGE = 30, CARD_MIN = 164, GAP = 10;
+  function fitWorkshop() {
+    const grid = $("#wsGrid"), w = grid.clientWidth - 32, h = grid.clientHeight - 36;
+    if (w <= 0 || h <= 0) return;
+    const most = Math.max(1, Math.floor((w + GAP) / (CARD_MIN + GAP)));
+    let cols = 1;
+    while (cols < most && Math.ceil(WS_PAGE / cols) * ((w + GAP) / cols) - GAP > h) cols++;
+    grid.style.setProperty("--cols", cols);
+  }
+
   let wsQueued = false, wsItems = [];
   function renderWorkshop() {
     if (wsQueued) return;
@@ -636,6 +649,7 @@
       $("#wsPrev").disabled = busy || page <= 1;
       $("#wsNext").disabled = busy || page >= pages;
       const grid = $("#wsGrid");
+      fitWorkshop();
       grid.textContent = "";
       if (busy) grid.append(empty("Searching the Workshop", "Asking Steam for page " + page + "."));
       else if (/^Sin resultados/.test(error))
@@ -985,6 +999,13 @@
       Object.entries(properties || {}).forEach(([key, p]) => {
         merged[key] = written[id] && key in written[id] ? { ...p, value: written[id][key] } : p;
       });
+      // Speed has its own row under Playback, whoever declared it.
+      const speed = merged.speed;
+      O.speed = null;
+      if (String(speed?.type).toLowerCase() === "slider") {
+        delete merged.speed;
+        O.speed = { key: "speed", value: Number(speed.value) || 1 };
+      }
       O.id = id;
       O.values = Object.fromEntries(Object.entries(merged).map(([key, p]) => [key, p?.value]));
       O.sections = L.sections(merged, defaults);
@@ -1073,9 +1094,21 @@
     }
   }
 
+  const SPEED_HELP = { video: "The video and its sound play faster or slower.",
+                       scene: "How fast the scene moves. Its sound keeps its own pace.",
+                       web: "Videos and CSS animations in the page. Pages animated by script keep their own pace." };
+  function paintSpeed() {
+    $("#speedRow").hidden = !O.speed;
+    if (!O.speed) return;
+    $("#speedR").value = Math.round(O.speed.value * 10);
+    $("#speedVal").textContent = Number(O.speed.value).toFixed(1) + "×";
+    $("#speedDs").textContent = SPEED_HELP[S.byId.get(O.id)?.type] || "";
+  }
+
   function paintOptions(first) {
     const q = $("#optQ").value.trim().toLowerCase();
     let total = 0, changed = 0, any = false;
+    paintSpeed();
     O.rows.forEach(({ row, box }) => {
       if (row.type === "note") return;
       total++;
@@ -1234,7 +1267,7 @@
     if (loginOpen()) closeLogin();
     else open("home");
   });
-  addEventListener("resize", () => { moveInk(); if (S.page === "screens") drawScreens(); });
+  addEventListener("resize", () => { moveInk(); if (S.page === "screens") drawScreens(); fitWorkshop(); });
 
   const offline = $("#offline");
   let offlineTimer;
@@ -1382,6 +1415,8 @@
       paintVolume();
     };
     $("#volR").oninput = volume;
+    $("#speedR").oninput = (e) => { $("#speedVal").textContent = (e.target.value / 10).toFixed(1) + "×"; };
+    $("#speedR").onchange = (e) => { if (O.speed) { writeOption(O.speed, e.target.value / 10); paintOptions(); } };
     $("#dockVolR").oninput = volume;
     $("#muteB").onclick = () => patch("muted", !S.settings.muted);
     $("#dockMute").onclick = () => patch("muted", !S.settings.muted);

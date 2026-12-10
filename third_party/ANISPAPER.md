@@ -156,6 +156,8 @@ More of it (`tests/scene_audio_attack.py`):
 - `src/scene_engine/main.cpp`: a changed frame rate reaches the engine's settings
   on the render thread, and a changed volume no longer rewrites them: muting while
   a scene loaded left its sounds unloaded for good.
+- `WallpaperApplication.cpp`: `g_TimeScale` multiplies the scene clock (`g_Time`).
+  `src/scene_engine/main.cpp` sets it from `--speed` (0.1 to 4). Sound is not scaled.
 
 Known gaps (not fixed):
 

@@ -686,6 +686,7 @@ bool WebRenderer::start(QString *error) {
       return;
     }
     applyMediaVolume();
+    applyMediaSpeed();
     if (view_ && view_->page() && !propertiesScript_.isEmpty()) {
       view_->page()->runJavaScript(propertiesScript_);
     }
@@ -1334,6 +1335,11 @@ bool WebRenderer::setProperties(const RendererSpec &next, const QStringList &cha
     return false;
   }
   spec_.properties = next.properties;
+  if (changed.contains(QStringLiteral("speed"))) {
+    spec_.speed = qBound(0.1, spec_.properties.value(QStringLiteral("speed")).toObject()
+                                  .value(QStringLiteral("value")).toDouble(1.0), 4.0);
+    applyMediaSpeed();
+  }
   interceptor_->setGranted(WallpaperProperties::grantedPaths(spec_.properties));
   // For a reload.
   propertiesScript_ = WallpaperProperties::applyUserPropertiesScript(spec_.properties);
@@ -1342,9 +1348,9 @@ bool WebRenderer::setProperties(const RendererSpec &next, const QStringList &cha
   if (staleRepaints() && !settlingChange()) changeClock_.start();
   QJsonObject delta;
   for (const QString &name : changed) delta.insert(name, spec_.properties.value(name));
-  const QByteArray json =
-      QJsonDocument(WallpaperProperties::applyUserPropertiesPayload(delta))
-          .toJson(QJsonDocument::Compact);
+  const QJsonObject payload = WallpaperProperties::applyUserPropertiesPayload(delta);
+  if (payload.isEmpty()) return true;  // only the built-in speed changed: not the page's business
+  const QByteArray json = QJsonDocument(payload).toJson(QJsonDocument::Compact);
   QPointer<WebRenderer> self(this);
   view_->page()->runJavaScript(
       QStringLiteral("(function(){const l=window.wallpaperPropertyListener;"
@@ -1422,6 +1428,19 @@ void WebRenderer::sendAudio() {
 
 bool WebRenderer::settlingChange() const {
   return changeClock_.isValid() && changeClock_.elapsed() < kSettleChangeMs;
+}
+
+// shortcut: reaches media elements and CSS/Web Animations that exist now, not
+// script-driven canvases or media a page adds later; hook the page clock if
+// that is ever wanted.
+void WebRenderer::applyMediaSpeed() {
+  if (!view_ || !view_->page()) return;
+  view_->page()->runJavaScript(
+      QStringLiteral("document.querySelectorAll('audio,video').forEach(e=>{"
+                     "e.defaultPlaybackRate=e.playbackRate=%1});"
+                     "(document.getAnimations?document.getAnimations():[])"
+                     ".forEach(a=>{a.playbackRate=%1})")
+          .arg(QString::number(spec_.speed, 'f', 3)));
 }
 
 void WebRenderer::applyMediaVolume(bool play) {
