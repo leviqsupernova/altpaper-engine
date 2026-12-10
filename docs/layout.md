@@ -74,7 +74,8 @@ bounding box in `span`, shrunk to 3840x2160 in the same shape) and
 
 `tests/layout_test.cpp`, `tests/layout_rpc_test.py` and
 `tests/layout_attack_test.py` (bad input, floods, odd state files) run in ctest.
-`tests/layout_e2e.py` checks the pixels (run by hand). In a disposable daemon,
+`tests/layout_e2e.py` checks the pixels and `tests/layout_stress.py` mode
+switches, crashes, unplugged screens and restarts (both run by hand, GPU). In a disposable daemon,
 `ANISPAPER_TEST_OUTPUTS="A:2560x1440+0+0,B:1920x1080+2560+0"` replaces the
 screens and skips Plasma activation; `ANISPAPER_TEST_OUTPUTS=@/path` reads
 that list from a file on every probe, so a test can unplug and plug screens.
