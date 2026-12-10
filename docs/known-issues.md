@@ -142,6 +142,12 @@ than the one the desktop shows. The placement is the same. Cause not looked into
 A very short looping sound could in theory play only once, if its reader reaches
 the end before it is told to loop. Seen in the code, never observed.
 
+Under ThreadSanitizer (`scene_audio_attack.py` with the engine built with
+`-fsanitize=thread`) every data race reported in the scene engine pairs our code
+with the graphics driver, which is not instrumented. It also reports unjoined
+sound threads when a stop arrives during loading: the engine leaves with `_exit`
+there on purpose.
+
 ---
 
 ## Dev notes (chronological, Spanish/English mixed)

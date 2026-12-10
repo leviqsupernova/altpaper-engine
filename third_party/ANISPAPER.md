@@ -112,6 +112,15 @@ upstream still does the same):
 
 What scripts can and cannot do: `docs/known-issues.md`.
 
+Stopping a scene with video textures (`video-textures` in
+`tests/scene_failures_smoke.py`): nothing draws once the loop ends, and mpv's
+video thread waits 200 ms for each queued frame. Each player was torn down in
+turn, so four videos took 0.8 s, over the daemon's kill guard.
+
+- `WallpaperApplication.cpp`: `cleanup()` pauses every player first, so the
+  waits run out together.
+- `VideoPlayback/MPV/GLPlayer.cpp`: `stop()` drops the queued frame.
+
 Sound at shutdown (`tests/scene_audio_stop_test.py`):
 
 - `WallpaperApplication.cpp`: no `SDL_Quit()` before the scenes are freed. SDL is
@@ -127,6 +136,26 @@ Sound at shutdown (`tests/scene_audio_stop_test.py`):
   mono sound overflowed the heap.
 - `Render/Objects/CSound.cpp`: a file that fails to load is skipped, so the
   sound's other files are still removed at shutdown.
+
+More of it (`tests/scene_audio_attack.py`):
+
+- `AudioStream.cpp`: `resampleAudio` returns what it copied. It returned the whole
+  frame's size, and the callback then read past its 288000-byte buffer: an 8 kHz
+  FLAC with 16384-sample frames crashed (also 8 kHz on a 5.1 device). The rest of
+  such a frame is dropped.
+- `AudioStream.cpp`: packets still queued when a stream is freed are freed, and so
+  are the queue's mutex and condition. A packet the queue could not take freed the
+  reader's own packet instead of the clone.
+- `src/scene_engine/main.cpp`: a stop, SIGTERM or the end of stdin before the first
+  frame leaves at once (`_exit(0)`): loading never looks at `keepRunning`, and a
+  large scene loads for longer than the daemon waits. The end of stdin also stops
+  a running engine: an engine whose daemon was killed played on for good.
+- `ApplicationState.h`, `AudioStream.h`: the stop flag, volume, sound on/off, the
+  packet queue's counters and the repeat flag are atomic. Several threads use
+  them (ThreadSanitizer).
+- `src/scene_engine/main.cpp`: a changed frame rate reaches the engine's settings
+  on the render thread, and a changed volume no longer rewrites them: muting while
+  a scene loaded left its sounds unloaded for good.
 
 Known gaps (not fixed):
 

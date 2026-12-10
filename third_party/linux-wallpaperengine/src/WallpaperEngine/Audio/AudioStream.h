@@ -163,7 +163,7 @@ private:
     /** If this stream was properly initialized or not; stop() ends the reader thread */
     std::atomic<bool> m_initialized = false;
     /** Repeat enabled? */
-    bool m_repeat = false;
+    std::atomic<bool> m_repeat = false;  // set after the reader thread has started
     /** The codec context that contains the original audio format information */
     AVCodecContext* m_context = nullptr;
     /** The format context that controls how data is read off the file */
@@ -193,9 +193,10 @@ private:
 #else
 	AVFifo* packetList = nullptr;
 #endif
-	int nb_packets = 0;
-	size_t size = 0;
-	int64_t duration = 0;
+	// AnisPaper: atomic, the reader polls these without the mutex
+	std::atomic<int> nb_packets { 0 };
+	std::atomic<size_t> size { 0 };
+	std::atomic<int64_t> duration { 0 };
 	SDL_mutex* mutex = nullptr;
 	SDL_cond* wait = nullptr;
     }* m_queue {};

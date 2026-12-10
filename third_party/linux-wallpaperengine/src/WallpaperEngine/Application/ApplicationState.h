@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include "ApplicationContext.h"
 
 namespace WallpaperEngine::Application {
@@ -8,13 +10,15 @@ namespace WallpaperEngine::Application {
  */
 class ApplicationState {
 public:
+    // AnisPaper: atomic, the stdin thread and the signal handler write these while
+    // the render, audio and reader threads read them
     struct {
-	bool keepRunning;
+	std::atomic<bool> keepRunning;
     } general {};
 
     struct {
-	bool enabled;
-	int volume;
+	std::atomic<bool> enabled;
+	std::atomic<int> volume;
     } audio {};
 
     struct {
