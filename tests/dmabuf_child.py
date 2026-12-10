@@ -159,6 +159,15 @@ def check(binary, kind, source, size, animated=True, expect=()):
         require(any(e.get("event") == "frame" for e in child.events(1.0)),
                 f"{kind}: no CPU frame for a new reader")
         expect_pixels("CPU frame")
+        # A pause leaves the held picture in shared memory for a fallback.
+        signal(sock, NEED_CPU, 0, generation)
+        drain(0.5)
+        list(child.events(0.2))
+        child.process.stdin.write(b'{"command":"pause"}\n')
+        child.process.stdin.flush()
+        require(any(e.get("event") == "frame" for e in child.events(1.5)),
+                f"{kind}: no CPU frame on pause")
+        expect_pixels("paused frame")
         sock.close()
     finally:
         child.close()
@@ -178,6 +187,13 @@ def main():
                         str(video)], check=True)
         check(sys.argv[1], "video", video, (320, 240))
         print("dmabuf_child: video ok")
+        # Too wide for the transport, then too low: both limits must hold.
+        strip = pathlib.Path(directory) / "strip.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        "testsrc2=size=4000x60:rate=30:duration=2", "-pix_fmt", "yuv420p",
+                        str(strip)], check=True)
+        check(sys.argv[1], "video", strip, (3840, 64))
+        print("dmabuf_child: wide video ok")
         if not os.environ.get("DISPLAY"):
             print("dmabuf_child: web skipped, no X display")
             return 0

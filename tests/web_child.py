@@ -40,6 +40,11 @@ PAGES = {
                        "if(++n>5&&p[2]===0)document.body.style.background='#fff';"
                        "g.clearColor(0,0,0.02,1);g.clear(g.COLOR_BUFFER_BIT);"
                        "requestAnimationFrame(f)})();</script>",
+    # Stays black unless page dialogs return at once: nobody can answer one on
+    # a wallpaper, and a modal one stops the page for good.
+    "dialogs": "<!doctype html><body style='background:#000;margin:0'><script>"
+               "setTimeout(function(){alert('a');if(!confirm('c')&&prompt('p')===null)"
+               "document.body.style.background='#fff'},300)</script>",
     # Stays black unless both directory protocols deliver loadable files.
     "directory": "<!doctype html><body style='background:#000;margin:0'><script>"
                  "var seen=0;function load(p){var i=new Image();i.onload=function(){"

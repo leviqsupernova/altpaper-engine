@@ -4,6 +4,7 @@
 #include "WallpaperEngine/Application/ApplicationState.h"
 #include "WallpaperEngine/Assets/AssetLoadException.h"
 #include "WallpaperEngine/Audio/Drivers/Detectors/PulseAudioPlayingDetector.h"
+#include "WallpaperEngine/VideoPlayback/MPV/GLPlayer.h"
 #include "WallpaperEngine/FileSystem/Container.h"
 #include "WallpaperEngine/Logging/Log.h"
 #include "WallpaperEngine/Render/Drivers/VideoFactories.h"
@@ -870,12 +871,19 @@ void WallpaperApplication::render () {
     auto anispaperPacerEnd = anispaperFrameStart;
     auto anispaperDeadline = anispaperFrameStart;
 
+    // AnisPaper: the host may hold the picture; nothing is drawn meanwhile.
+    const bool anispaperHeld = this->m_externalPause && this->m_externalPause ();
+
     if (this->m_isPaused) {
-	usleep (FULLSCREEN_CHECK_WAIT_TIME);
-	if (this->m_fullScreenDetector->anythingFullscreen () && this->m_context.state.general.keepRunning) {
+	// The host still serves snapshots and new viewers while it holds us.
+	if (anispaperHeld && this->m_frameCallback) this->m_frameCallback (*this);
+	usleep (anispaperHeld ? 50 * 1000 : FULLSCREEN_CHECK_WAIT_TIME);
+	if ((anispaperHeld || this->m_fullScreenDetector->anythingFullscreen ())
+	    && this->m_context.state.general.keepRunning) {
 	    return;
 	}
 	m_renderContext->setPause (false);
+	WallpaperEngine::VideoPlayback::MPV::GLPlayer::holdAll (false);
 
 	// account for paused duration in playlist timers
 	const auto pausedNow = std::chrono::steady_clock::now ();
@@ -942,11 +950,13 @@ void WallpaperApplication::render () {
 	}
 #endif /* DEMOMODE */
 	// check for fullscreen windows and wait until there's none fullscreen
-	if (this->m_fullScreenDetector->anythingFullscreen () && this->m_context.state.general.keepRunning) {
+	if ((anispaperHeld || this->m_fullScreenDetector->anythingFullscreen ())
+	    && this->m_context.state.general.keepRunning) {
 	    this->m_isPaused = true;
 	    this->m_pauseStart = std::chrono::steady_clock::now ();
 
 	    m_renderContext->setPause (true);
+	    WallpaperEngine::VideoPlayback::MPV::GLPlayer::holdAll (true);
 	    return;
 	}
     }
@@ -1062,6 +1072,10 @@ const std::map<std::string, ProjectUniquePtr>& WallpaperApplication::getBackgrou
 ApplicationContext& WallpaperApplication::getContext () const { return this->m_context; }
 
 WallpaperEngine::Render::RenderContext& WallpaperApplication::getRenderContext () const { return *this->m_renderContext; }
+
+void WallpaperApplication::setExternalPause (std::function<bool ()> paused) {
+    this->m_externalPause = std::move (paused);
+}
 
 void WallpaperApplication::setFrameCallback (std::function<void (WallpaperApplication&)> callback) {
     this->m_frameCallback = std::move (callback);

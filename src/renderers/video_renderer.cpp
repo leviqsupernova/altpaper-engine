@@ -265,6 +265,8 @@ bool VideoRenderer::start(QString *error) {
 
   running_ = true;
   paused_ = false;
+  rendered_ = false;
+  pausePending_ = false;
   failed_ = false;
   frameCount_ = 0;
   fpsEpochMs_ = QDateTime::currentMSecsSinceEpoch();
@@ -309,14 +311,21 @@ void VideoRenderer::pause() {
   if (!running_ || paused_) {
     return;
   }
+  if (!rendered_) {
+    pausePending_ = true;
+    return;
+  }
   paused_ = true;
   paceTimer_.stop();
   // mpv freezes on its pause property; the frame timer stays armed so the
   // watchdog still observes renderer liveness while nothing is decoded.
   mpv_set_property_string(mpv_, "pause", "yes");
+  // Leave the held picture in shared memory too, for a reader that falls back.
+  if (publisher_.active()) snapshotFrame();
 }
 
 void VideoRenderer::resume() {
+  pausePending_ = false;
   if (!running_ || !paused_) {
     return;
   }
@@ -678,6 +687,8 @@ void VideoRenderer::renderFrame() {
     frameCount_ = 0;
   }
   if (wantCpu) emit frameReady(frame_);
+  rendered_ = true;
+  if (pausePending_) pause();
 }
 
 bool VideoRenderer::flipFrameInPlace() {
@@ -778,6 +789,8 @@ void VideoRenderer::adoptVideoSize() {
     if (size.width() < 64 || size.height() < 64) {
       size.scale(64, 64, Qt::KeepAspectRatioByExpanding);
     }
+    // A strip thinner than 1:60 cannot keep its aspect within both limits.
+    size = size.boundedTo(QSize(3840, 2160));
     spec_.width = size.width();
     spec_.height = size.height();
     return;

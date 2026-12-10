@@ -23,21 +23,20 @@ function log(message) {
     console.info("anispaper-fullscreen: " + message);
 }
 
-// Maximized counts as "covering the screen" only when the user opted in; a
-// maximized window still shows panels and is a normal working state, unlike
-// fullscreen video or games.
-const includeMaximized = readConfig("IncludeMaximized", false);
-
 let lastReported = "\u0000";  // sentinel: no report sent yet
 const tracked = new Map();
 
-function windowCovers(window) {
-    if (!window || !window.normalWindow) return false;
-    // Skip anything not actually presented on its output.
-    if (window.minimized || window.skipTaskbar) return false;
-    if (window.fullScreen) return true;
+// "fullscreen", "maximized" or "": how `window` covers its output.  Fullscreen
+// and maximised are reported apart; the daemon's settings decide which pause.
+function coverKind(window) {
+    if (!window || !window.normalWindow) return "";
+    // Skip anything not actually presented on its output, or see-through.
+    if (window.minimized || window.skipTaskbar || window.opacity < 1) return "";
+    if (!window.onAllDesktops
+            && window.desktops.indexOf(workspace.currentDesktop) < 0) return "";
+    if (window.fullScreen) return "fullscreen";
     // maximizeMode 3 == horizontally + vertically maximized.
-    return includeMaximized && window.maximizeMode === 3;
+    return window.maximizeMode === 3 ? "maximized" : "";
 }
 
 // The output a window sits on.  KWin's Window.output is an Output object whose
@@ -50,10 +49,10 @@ function outputNameOf(window) {
     return output.name;
 }
 
-function coveredOutputs() {
+function coveredOutputs(kind) {
     const names = [];
     for (const window of workspace.windowList()) {
-        if (!windowCovers(window)) continue;
+        if (coverKind(window) !== kind) continue;
         const name = outputNameOf(window);
         if (name.length > 0 && names.indexOf(name) < 0) names.push(name);
     }
@@ -62,18 +61,21 @@ function coveredOutputs() {
 }
 
 function report() {
-    const names = coveredOutputs();
-    // Compare as a joined string: the daemon only cares about the set, and this
+    const fullscreen = coveredOutputs("fullscreen");
+    const maximized = coveredOutputs("maximized");
+    // Compare as a joined string: the daemon only cares about the sets, and this
     // keeps a repeated identical state from crossing D-Bus on every signal.
-    const key = names.join(",");
+    const key = fullscreen.join(",") + ";" + maximized.join(",");
     if (key === lastReported) return;
     lastReported = key;
-    log("covered=[" + key + "]");
+    log("fullscreen;maximized=[" + key + "]");
     // A failed call must never break the compositor script, so errors are
     // swallowed deliberately.
     try {
         callDBus("org.anispaper.Daemon", "/Gaming", "org.anispaper.Gaming",
-                 "setCoveredOutputs", names);
+                 "setCoveredOutputs", fullscreen);
+        callDBus("org.anispaper.Daemon", "/Gaming", "org.anispaper.Gaming",
+                 "setMaximizedOutputs", maximized);
     } catch (error) {
         log("dbus call failed: " + error);
     }
@@ -90,6 +92,8 @@ function track(window) {
     if (window.maximizedChanged) window.maximizedChanged.connect(report);
     if (window.minimizedChanged) window.minimizedChanged.connect(report);
     if (window.outputChanged) window.outputChanged.connect(report);
+    if (window.desktopsChanged) window.desktopsChanged.connect(report);
+    if (window.opacityChanged) window.opacityChanged.connect(report);
     if (window.closed) {
         window.closed.connect(() => {
             tracked.delete(window);
@@ -108,7 +112,16 @@ function main() {
     // A monitor being added or removed renames/renumbers outputs, so the
     // previous report can name an output that no longer exists.
     if (workspace.screensChanged) workspace.screensChanged.connect(report);
-    log("loaded (includeMaximized=" + includeMaximized + ")");
+    if (workspace.currentDesktopChanged) workspace.currentDesktopChanged.connect(report);
+    // A restarted daemon starts with nothing covered and the script cannot see
+    // it restart, so a focus change sends the state again even if unchanged.
+    if (workspace.windowActivated) {
+        workspace.windowActivated.connect(() => {
+            lastReported = "\u0000";
+            report();
+        });
+    }
+    log("loaded");
     report();
 }
 

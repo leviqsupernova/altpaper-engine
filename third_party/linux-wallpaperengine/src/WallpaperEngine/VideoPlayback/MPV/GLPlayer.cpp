@@ -5,7 +5,21 @@
 #include <mpv/render_gl.h>
 #include <mpv/stream_cb.h>
 
+#include <set>
+
 using namespace WallpaperEngine::VideoPlayback::MPV;
+
+namespace {
+std::set<GLPlayer*> anispaperPlayers;
+}
+
+void GLPlayer::holdAll (const bool held) {
+    for (auto* player : anispaperPlayers) {
+	if (player->m_handle) {
+	    mpv_set_property_string (player->m_handle, "pause", held || player->m_paused ? "yes" : "no");
+	}
+    }
+}
 
 void* get_proc_address (void* ctx, const char* name) {
     return static_cast<GLPlayer*> (ctx)->getContext ().getDriver ().getProcAddress (name);
@@ -20,6 +34,7 @@ GLPlayer::GLPlayer (
 
     this->prepareGL ();
     this->setSource (file);
+    anispaperPlayers.insert (this);
 }
 
 GLPlayer::GLPlayer (
@@ -31,9 +46,11 @@ GLPlayer::GLPlayer (
 
     this->prepareGL ();
     this->setSource (std::move (stream));
+    anispaperPlayers.insert (this);
 }
 
 GLPlayer::~GLPlayer () {
+    anispaperPlayers.erase (this);
     // clean up any kept resources
     this->stop ();
 

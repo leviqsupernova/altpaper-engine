@@ -91,6 +91,9 @@ class VideoRenderer final : public Renderer {
   QByteArray flipScratch_;
   bool running_ = false;
   bool paused_ = false;
+  // A pause asked for before the first picture waits for it.
+  bool rendered_ = false;
+  bool pausePending_ = false;
   bool failed_ = false;
   std::atomic_bool framePending_{true};
   int frameCount_ = 0;
