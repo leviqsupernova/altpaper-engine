@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <string>
 
 extern "C" {
@@ -48,11 +49,9 @@ public:
     /**
      * Gets the next packet in the queue
      *
-     * WARNING: BLOCKS UNTIL SOME DATA IS READ FROM IT
-     *
-     * @return
+     * @return false when none is queued
      */
-    void dequeuePacket ();
+    bool dequeuePacket ();
 
     /**
      * @return The audio context in use for this audio stream
@@ -161,8 +160,8 @@ private:
     SwrContext* m_swrctx = nullptr;
     /** The audio context this stream will be played under */
     AudioContext& m_audioContext;
-    /** If this stream was properly initialized or not */
-    bool m_initialized = false;
+    /** If this stream was properly initialized or not; stop() ends the reader thread */
+    std::atomic<bool> m_initialized = false;
     /** Repeat enabled? */
     bool m_repeat = false;
     /** The codec context that contains the original audio format information */
@@ -180,6 +179,8 @@ private:
 
     /** The packet used while decoding this stream */
     AVPacket* m_decodePacket = nullptr;
+    /** What is left of it to decode (was a static, shared by every stream) */
+    int m_packetSize = 0;
     /** The AV frame used while decoding this stream */
     AVFrame* m_decodeFrame = nullptr;
 
@@ -197,7 +198,6 @@ private:
 	int64_t duration = 0;
 	SDL_mutex* mutex = nullptr;
 	SDL_cond* wait = nullptr;
-	SDL_cond* cond = nullptr;
     }* m_queue {};
 
     SDL_Thread* m_audioThread = nullptr;

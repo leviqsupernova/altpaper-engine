@@ -376,6 +376,10 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/scene_daemon_attack.py
         $<TARGET_FILE:anis-paperd> $<TARGET_FILE:anis-paper-scene-engine>)
     set_tests_properties(scene_daemon_attack PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+    add_test(NAME scene_audio_stop COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/scene_audio_stop_test.py
+        $<TARGET_FILE:anis-paperd> $<TARGET_FILE:anis-paper-scene-engine>)
+    set_tests_properties(scene_audio_stop PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
   endif()
   add_executable(anispaper-isolated-renderer-cleanup-test
       tests/isolated_renderer_cleanup_test.cpp

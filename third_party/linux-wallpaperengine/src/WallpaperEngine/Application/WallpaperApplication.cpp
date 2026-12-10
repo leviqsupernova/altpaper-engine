@@ -1045,7 +1045,9 @@ void WallpaperApplication::cleanup () {
     close_encoder ();
 #endif /* DEMOMODE */
 
-    SDL_Quit ();
+    // AnisPaper: no SDL_Quit() here. It runs before the scenes are freed, and after
+    // it SDL_WaitThread() returns at once (SDL3 underneath): audio reader threads
+    // outlived their streams and crashed. ~SDLAudioDriver closes audio later.
 }
 
 void WallpaperApplication::show () {

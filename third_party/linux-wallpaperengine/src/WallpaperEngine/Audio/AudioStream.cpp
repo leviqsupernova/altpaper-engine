@@ -35,7 +35,8 @@ int audio_read_thread (void* arg) {
 	if (ret == AVERROR_EOF) {
 	    // seek to the beginning of the file again
 	    avformat_seek_file (stream->getFormatContext (), stream->getAudioStream (), 0, 0, 0, ~AVSEEK_FLAG_FRAME);
-	    avcodec_flush_buffers (stream->getContext ());
+	    // AnisPaper: no avcodec_flush_buffers() here, the audio callback may be
+	    // decoding with this context
 
 	    // ensure the thread is not killed if audio has to be looped
 	    if (stream->isRepeat ()) {
@@ -150,11 +151,6 @@ AudioStream::~AudioStream () {
 
     this->m_audioThread = nullptr;
 
-    if (this->m_queue != nullptr) {
-	// wait for the audio buffers to be done
-	SDL_CondWait (this->m_queue->wait, this->m_queue->mutex);
-    }
-
     if (this->m_swrctx != nullptr && swr_is_initialized (this->m_swrctx) == true) {
 	swr_close (this->m_swrctx);
     }
@@ -268,24 +264,7 @@ void AudioStream::initialize () {
     );
 #else
     AVChannelLayout out_channel_layout;
-    int64_t out_channel_mask;
-
-    // set output audio channels based on the input audio channels
-    switch (this->m_audioContext.getChannels ()) {
-	case 1:
-	    out_channel_mask = AV_CH_LAYOUT_MONO;
-	    break;
-	case 2:
-	    out_channel_mask = AV_CH_LAYOUT_STEREO;
-	    break;
-	default:
-	    out_channel_mask = AV_CH_LAYOUT_SURROUND;
-	    break;
-    }
-
-    if (av_channel_layout_from_mask (&out_channel_layout, out_channel_mask) != 0) {
-	sLog.exception ("Cannot get channel layout from mask");
-    }
+    av_channel_layout_default (&out_channel_layout, this->m_audioContext.getChannels ());
 
     swr_alloc_set_opts2 (
 	&this->m_swrctx, &out_channel_layout, this->m_audioContext.getFormat (), this->m_audioContext.getSampleRate (),
@@ -304,7 +283,6 @@ void AudioStream::initialize () {
 
     // setup the queue information
     this->m_queue->mutex = SDL_CreateMutex ();
-    this->m_queue->cond = SDL_CreateCond ();
     this->m_queue->wait = SDL_CreateCond ();
 
     this->m_decodeFrame = av_frame_alloc ();
@@ -362,44 +340,40 @@ bool AudioStream::doQueue (AVPacket* pkt) {
     this->m_queue->size += entry.packet->size + sizeof (entry);
     this->m_queue->duration += entry.packet->duration;
 
-    SDL_CondSignal (this->m_queue->cond);
-
     return true;
 }
 
-void AudioStream::dequeuePacket () {
+// AnisPaper: never waits. It runs in the audio callback, and nothing woke a waiter
+// once the reader thread had ended (end of a sound, or stop): closing the device
+// then hung on the callback.
+bool AudioStream::dequeuePacket () {
     MyAVPacketList entry {};
 
     SDL_LockMutex (this->m_queue->mutex);
 
-    while (this->m_audioContext.getApplicationContext ().state.general.keepRunning) {
 #if FF_API_FIFO_OLD_API
-	int ret = -1;
+    int ret = -1;
 
-	if (av_fifo_size (this->m_queue->packetList) >= static_cast<int> (sizeof (entry))) {
-	    ret = av_fifo_generic_read (this->m_queue->packetList, &entry, sizeof (entry), nullptr);
-	}
+    if (av_fifo_size (this->m_queue->packetList) >= static_cast<int> (sizeof (entry))) {
+	ret = av_fifo_generic_read (this->m_queue->packetList, &entry, sizeof (entry), nullptr);
+    }
 #else
-	const int ret = av_fifo_read (this->m_queue->packetList, &entry, 1);
+    const int ret = av_fifo_read (this->m_queue->packetList, &entry, 1);
 #endif
 
-	// enough data available, read it
-	if (ret >= 0) {
-	    this->m_queue->nb_packets--;
-	    this->m_queue->size -= entry.packet->size + sizeof (entry);
-	    this->m_queue->duration -= entry.packet->duration;
+    if (ret >= 0) {
+	this->m_queue->nb_packets--;
+	this->m_queue->size -= entry.packet->size + sizeof (entry);
+	this->m_queue->duration -= entry.packet->duration;
 
-	    // move the reference and free the old one
-	    av_packet_move_ref (this->m_decodePacket, entry.packet);
-	    av_packet_free (&entry.packet);
-	    break;
-	}
-
-	// make the thread wait if nothing was available
-	SDL_CondWait (this->m_queue->cond, this->m_queue->mutex);
+	// move the reference and free the old one
+	av_packet_move_ref (this->m_decodePacket, entry.packet);
+	av_packet_free (&entry.packet);
     }
 
     SDL_UnlockMutex (this->m_queue->mutex);
+
+    return ret >= 0;
 }
 
 AVCodecContext* AudioStream::getContext () const { return this->m_context; }
@@ -489,7 +463,9 @@ int AudioStream::resampleAudio (uint8_t* out_buf, const int out_size) {
 
     out_nb_channels = av_get_channel_layout_nb_channels (out_channel_layout);
 #else
-    out_nb_channels = this->getContext ()->ch_layout.nb_channels;
+    // AnisPaper: swr_convert writes the device's channels, not the file's: a mono
+    // file overflowed the buffer
+    out_nb_channels = this->m_audioContext.getChannels ();
 #endif
     ret = av_samples_alloc_array_and_samples (
 	&resampled_data, &out_linesize, out_nb_channels, out_nb_samples, this->m_audioContext.getFormat (), 0
@@ -567,11 +543,9 @@ int AudioStream::resampleAudio (uint8_t* out_buf, const int out_size) {
 }
 
 int AudioStream::decodeFrame (uint8_t* audioBuffer, const int bufferSize) {
-    static int audio_pkt_size = 0;
-
-    // block until there's any data in the buffers
+    // 0 when nothing is queued
     while (this->m_audioContext.getApplicationContext ().state.general.keepRunning) {
-	while (audio_pkt_size > 0 && this->m_audioContext.getApplicationContext ().state.general.keepRunning) {
+	while (this->m_packetSize > 0 && this->m_audioContext.getApplicationContext ().state.general.keepRunning) {
 	    int got_frame = 0;
 	    int ret = avcodec_receive_frame (this->getContext (), this->m_decodeFrame);
 
@@ -585,16 +559,18 @@ int AudioStream::decodeFrame (uint8_t* audioBuffer, const int bufferSize) {
 		ret = avcodec_send_packet (this->getContext (), this->m_decodePacket);
 	    }
 	    if (ret < 0 && ret != AVERROR (EAGAIN)) {
+		// AnisPaper: drop it, or every later call retries the same bad packet
+		this->m_packetSize = 0;
 		return -1;
 	    }
 
 	    if (this->m_decodePacket->size < 0) {
 		// if error, skip frame
-		audio_pkt_size = 0;
+		this->m_packetSize = 0;
 		break;
 	    }
 
-	    audio_pkt_size -= this->m_decodePacket->size;
+	    this->m_packetSize -= this->m_decodePacket->size;
 	    int data_size = 0;
 
 	    if (got_frame) {
@@ -613,9 +589,11 @@ int AudioStream::decodeFrame (uint8_t* audioBuffer, const int bufferSize) {
 	    av_packet_unref (this->m_decodePacket);
 	}
 
-	this->dequeuePacket ();
+	if (!this->dequeuePacket ()) {
+	    break;
+	}
 
-	audio_pkt_size = this->m_decodePacket->size;
+	this->m_packetSize = this->m_decodePacket->size;
     }
 
     return 0;
