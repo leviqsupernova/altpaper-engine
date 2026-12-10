@@ -68,9 +68,9 @@ AnisPaper Frame → KDE Plasma
 | Steam library discovery | Working |
 | Wallpaper Engine **Scene** | Working (experimental) |
 | **Video** (mpv, isolated) | Working |
-| **Web** on the desktop | Broken — catalog-only, see [known issues](docs/known-issues.md) |
+| **Web** on the desktop | Working, with limits — see [known issues](docs/known-issues.md) |
 | Packaged installer / AppImage | In progress |
-| Gaming Mode | Rough — see [open issues](https://github.com/NixaXI/AnisPaper/issues) |
+| Gaming Mode | Working — pauses every screen while a game runs |
 
 AnisPaper does **not** ship Steam Workshop content or Wallpaper Engine proprietary assets. You need your own Steam + Wallpaper Engine install for Scene Workshop items.
 
@@ -95,10 +95,10 @@ two monitors (DP + HDMI, 1080p).
 
 - **One wallpaper per output, shared across Activities.** If Activity A and B both
   use AnisPaper Frame on the same screen, they show the same stream. Per-Activity
-  wallpapers + pausing invisible ones is future work (see issue #4).
-- **Web wallpapers don't work on the desktop.** They stay in the catalog as
-  experimental; Scene and Video are the supported types.
-- **Gaming Mode is rough.** It pauses renderers to save GPU, but edge cases remain.
+  wallpapers are future work (see issue #4).
+- **Web wallpapers have limits.** A page that listens to sound goes offline, and
+  fit and position work only on pages of a fixed size.
+- **Gaming Mode pauses every screen,** not just the one with the game.
 - **Experimental overall.** Expect sharp edges; file bugs with distro, Plasma
   version, GPU/driver, outputs, wallpaper type/ID, and journal lines.
 
@@ -199,7 +199,7 @@ Bugs, patches, packaging help, and Plasma-edge cases are welcome. Read [CONTRIBU
 
 Prefer small, reviewable PRs you tested on real hardware (no blind dumps, no secrets). This project iterates with AI assistance under human review — every change is owned, reviewed, and hardware-tested.
 
-Help wanted especially around: more GPUs, Scene compatibility reports, packaging, and Gaming Mode edge cases.
+Help wanted especially around: more GPUs, Scene compatibility reports, packaging, and Gaming Mode detection.
 
 ---
 

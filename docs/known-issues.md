@@ -1,14 +1,18 @@
 # Known issues (user-facing)
 
-Updated for v0.2.0. This is the honest list — check here before filing a bug.
+Updated 2026-12-10. This is the honest list — check here before filing a bug.
 
-- **Web wallpapers don't work on the desktop.** They render in a browser
-  preview but not at desktop frame rate via the Frame plugin
-  (`QWidget::grab()` on hidden Wayland views lands at ~10–15 fps or paints
-  wrong; JS/Canvas readback loses CSS backgrounds and letterboxes). They stay
-  in the catalog as experimental. **Supported types: Scene and Video.**
-  A live-surface design (no screenshot readback) is the future fix, not
-  scheduled.
+- **Supported types: Scene, Video and Web.** Web wallpapers run on the desktop,
+  through shared GPU buffers where XWayland is available
+  ([zero-copy.md](zero-copy.md)). Without an X display they take the slower
+  shared-memory path, from a canvas readback that can miss parts of the page.
+  Application wallpapers are not supported.
+- **Web placement.** Fill, Fit, Stretch, Centre and position act only on pages of
+  a fixed size, and telling those apart needs XWayland
+  ([layout.md](layout.md)).
+- **Still web pages on older AMD GPUs** (radeonsi before GFX9): a page that
+  repaints itself without animation, such as a clock, can show the old picture
+  ([zero-copy.md](zero-copy.md)).
 - **Web audio limits.** A web wallpaper that listens gets the default output's
   sound (never a microphone) as 64 bands per channel from 43 Hz to 5.5 kHz, as
   scene wallpapers do; higher notes are not shown. Muting the wallpaper does
@@ -34,10 +38,15 @@ Updated for v0.2.0. This is the honest list — check here before filing a bug.
   rather than a local socket is cut off with the rest.
 - **One wallpaper per output, shared across Activities.** Two Activities using
   AnisPaper Frame on the same screen show the same stream. Per-Activity
-  wallpapers + pausing invisible outputs is tracked as issue #4.
-- **Gaming Mode is rough.** It pauses both renderers and keeps the last frame,
-  but fullscreen edge cases remain. See open issues.
-- **Video memory growth (open).** Long video sessions grow ~tens of MiB/h in
+  wallpapers are tracked as issue #4.
+- **Pause rules.** A screen pauses under a fullscreen window
+  (`pauseOnFullscreen`, on by default) or a maximised one (`pauseOnMaximized`,
+  off by default); both need Wayland and the `anispaper-fullscreen` KWin script
+  enabled (System Settings → Window Management → KWin Scripts). A screen that is
+  off and a locked session always pause.
+- **Gaming Mode pauses every screen.** In `auto` it looks for Steam, Proton and
+  blacklisted processes, so it cannot tell which screen the game is on.
+- **Video memory growth (open, not rechecked).** Long video sessions grow ~tens of MiB/h in
   the isolated child (points at libmpv/OpenGL retention, not the SHM bridge).
   No periodic-restart workaround: it would flicker. Details in the dev notes
   below (P1).
