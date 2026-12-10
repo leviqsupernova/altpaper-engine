@@ -30,6 +30,10 @@ SCHEMA = {
     "animate": {"type": "combo", "value": True,
                 "options": [{"label": "Yes", "value": True}, {"label": "No", "value": False},
                             {"label": "Hide", "value": 2}]},
+    # A combo an author left without options, and one listing a value twice.
+    "free": {"type": "combo", "value": "a"},
+    "dup": {"type": "combo", "value": "x",
+            "options": [{"value": "x"}, {"value": "x"}, {"value": 1}, {"value": "1"}]},
     "image": {"type": "file", "value": ""},
     "missing": {"type": "file", "value": "keep"},
     "escape": {"type": "file", "value": "keep"},
@@ -105,7 +109,9 @@ def main():
             "preset": {"size": 9, "on": True, "image": "files/a.jpg",
                        "missing": "files/none.jpg", "escape": "../100/index.html",
                        "texture": "files/a.jpg", "unset": None,
-                       "alignment": 0, "pic": "files", "dir2": 5},
+                       "alignment": 0, "pic": "files", "dir2": 5,
+                       # Combos: an option spelled as a number, and two that are none.
+                       "mode": 2, "animate": "nope", "dup": True},
         }, ("files/a.jpg", "preview.png"))
         project(content, "300", {"title": "Orphan", "dependency": "999",
                                  "preset": {"size": 1}})
@@ -166,6 +172,11 @@ def main():
             require(properties[key]["value"] == "keep", f"{key} must keep the default")
         require(properties["unset"]["value"] == "parent", "null means unset")
         require("alignment" not in properties, "unknown preset keys are dropped")
+        # A preset's combo value is held to the options as setProperties is.
+        for key, want in (("mode", "2"), ("animate", True), ("dup", "x")):
+            got = properties[key]["value"]
+            require(got == want and type(got) is type(want),
+                    f"preset {key} must be the option {want!r}, got {got!r}")
         # A folder is not a file, and a number is not a path: neither is granted.
         for key in ("pic", "dir2"):
             require(properties[key]["value"] == "" and "anispaperGrant" not in properties[key],
@@ -245,6 +256,27 @@ def main():
             reply = set_values({key: bad})
             require(reply.get("error", {}).get("code") == -32602,
                     f"{key}={bad!r} matches no option: {reply}")
+
+        # Spellings of an option, and values of the wrong shape.
+        for key, good, seen in (("animate", 2.0, 2), ("mode", 1, "1"), ("mode", 1.0, "1"),
+                                ("dup", 1, 1), ("dup", "1", "1"), ("dup", "x", "x"),
+                                ("free", "any text", "any text"), ("free", 7, 7)):
+            require("result" in set_values({key: good}), f"{key}={good!r} must be accepted")
+            value = shown()[key]["value"]
+            require(value == seen and type(value) is type(seen),
+                    f"{key}={good!r} must be stored as {seen!r}, got {value!r}")
+        for key, bad in (("animate", 1), ("animate", "1"), ("animate", "True"), ("animate", 0),
+                         ("mode", "1.0"), ("mode", " 1"), ("dup", True), ("free", True),
+                         ("mode", ["1"]), ("mode", {"value": "1"}), ("free", []),
+                         ("free", {}), ("mode", "1" * 5000), ("free", "1" * 5000),
+                         ("mode", "1" * 4000)):
+            before = shown()[key]["value"]
+            reply = set_values({key: bad})
+            require(reply.get("error", {}).get("code") == -32602,
+                    f"{key}={str(bad)[:40]!r} must be refused: {reply}")
+            require(shown()[key]["value"] == before, f"{key} changed by a refused value")
+        require("result" in set_values({"mode": None}) and shown()["mode"]["value"] == "2",
+                "null must reset a combo to the preset's option")
 
         # A failed save must not leave the daemon disagreeing with the disk.
         folder = config + "/anispaper"
