@@ -35,21 +35,22 @@ The old path (`/anispaper-scene-<pid>` → `/anispaper-<output>`) runs whenever:
 
 With only zero-copy views connected there is no per-frame readback, and the
 public bridge is **stale**. `preview.frame` and `sddm.snapshot` ask the child for
-one synchronous readback (daemon waits at most 250 ms). Anything else that reads
-the bridge live must ask the daemon instead.
+one synchronous readback (daemon waits at most 250 ms), then keep CPU frames on
+for 2 s, so a client that polls previews blocks the daemon once rather than on
+every call. Anything else that reads the bridge live must ask the daemon instead.
 
 ## Plugin item
 
 ```qml
 DmabufFrame {
-    output: "DP-1"                      // which producer to show
-    sourceRect: Qt.rect(0, 0, 0, 0)     // buffer pixels; empty = whole frame
-    fillMode: "cover"                   // cover | fit | stretch
+    output: "DP-1"     // which producer to show ("*": the shared one)
+    // fills its item with the whole picture; position and size the item
     // read-only: active, frameWidth, frameHeight
 }
 ```
 
-Any number of views may use the same `output` (for span and clone).
+Any number of views may use the same `output`. `AnisPaperView` wraps this item,
+the fallback `Image` and the placement; see [layout.md](layout.md).
 
 After installing a new build, restart plasmashell (or log in again): the new
 `main.qml` needs the new plugin library.

@@ -108,6 +108,7 @@ class FrameBridgeManager final {
                                                      quint64 *lastSceneFrame);
   QImage snapshot(const QString &output) const;
   void stop(const QString &output);
+  QSize frameSize(const QString &output) const;
   QJsonObject statusFor(const QString &output) const;
 
  private:

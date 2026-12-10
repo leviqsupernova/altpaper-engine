@@ -195,12 +195,17 @@ configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/packaging/plasma/org.anispaper.frame/contents/ui/org/anispaper/frame/FrameBridgeSupport.qml
     ${ANISPAPER_FRAME_QML_BUILD_DIR}/FrameBridgeSupport.qml
     COPYONLY)
+configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/packaging/plasma/org.anispaper.frame/contents/ui/org/anispaper/frame/AnisPaperView.qml
+    ${ANISPAPER_FRAME_QML_BUILD_DIR}/AnisPaperView.qml
+    COPYONLY)
 add_library(anispaperframeprovider MODULE
     src/plasma/frame_image_provider.h
     src/plasma/frame_image_provider.cpp
     src/plasma/anispaper_frame_plugin.cpp
     src/plasma/dmabuf_frame_item.h
     src/plasma/dmabuf_frame_item.cpp
+    src/plasma/layout_watcher.h
 )
 target_compile_features(anispaperframeprovider PRIVATE cxx_std_20)
 target_link_libraries(anispaperframeprovider PRIVATE anispaper-bridge Qt6::Core Qt6::Gui Qt6::Quick Qt6::Qml PkgConfig::EGL)
@@ -238,6 +243,7 @@ install(FILES
 install(FILES
     packaging/plasma/org.anispaper.frame/contents/ui/org/anispaper/frame/qmldir
     packaging/plasma/org.anispaper.frame/contents/ui/org/anispaper/frame/FrameBridgeSupport.qml
+    packaging/plasma/org.anispaper.frame/contents/ui/org/anispaper/frame/AnisPaperView.qml
     DESTINATION share/plasma/wallpapers/org.anispaper.frame/contents/ui/org/anispaper/frame)
 # KWin script: reports fullscreen/maximized windows to the daemon over D-Bus so
 # occluded wallpapers can pause.  KWin exposes no window-state protocol to
@@ -322,6 +328,11 @@ if(BUILD_TESTING)
   target_link_libraries(anispaper-dmabuf-channel-test PRIVATE anispaper-bridge Qt6::Core Qt6::Gui)
   target_compile_options(anispaper-dmabuf-channel-test PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME dmabuf_channel COMMAND anispaper-dmabuf-channel-test)
+  add_executable(anispaper-layout-test tests/layout_test.cpp)
+  target_compile_features(anispaper-layout-test PRIVATE cxx_std_20)
+  target_link_libraries(anispaper-layout-test PRIVATE Qt6::Core)
+  target_compile_options(anispaper-layout-test PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME layout COMMAND anispaper-layout-test)
   add_executable(anispaper-isolated-renderer-cleanup-test
       tests/isolated_renderer_cleanup_test.cpp
       src/renderers/renderer.h
@@ -407,6 +418,7 @@ if(BUILD_TESTING)
     endif()
   add_test(NAME f1_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f1_integration.py $<TARGET_FILE:anis-paperd>)
   set_tests_properties(f1_integration PROPERTIES SKIP_RETURN_CODE 77)
+  add_test(NAME layout_rpc COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/layout_rpc_test.py $<TARGET_FILE:anis-paperd>)
   add_test(NAME f2_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f2_integration.py $<TARGET_FILE:anis-paperd>)
   set_tests_properties(f2_integration PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME f2_renderer_child COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f2_renderer_child.py $<TARGET_FILE:anis-paperd>)
@@ -438,6 +450,8 @@ if(BUILD_TESTING)
   add_test(NAME web_child COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_child.py $<TARGET_FILE:anis-paperd>)
   add_test(NAME preset_catalog COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/preset_catalog.py $<TARGET_FILE:anis-paperd>)
   set_tests_properties(web_child PROPERTIES SKIP_RETURN_CODE 77)
+  add_test(NAME zero_copy_preview COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/zero_copy_preview_test.py $<TARGET_FILE:anis-paperd>)
+  set_tests_properties(zero_copy_preview PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME audio_fps_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/audio_fps_contract.py)
   add_test(NAME web_sandbox_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_sandbox_contract.py)
   add_test(NAME ui_preview_cards_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_preview_cards_contract.py)

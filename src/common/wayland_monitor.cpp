@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <cerrno>
+#include <cstdio>
 #include <vector>
 #include <memory>
 #include <X11/Xlib.h>
@@ -236,7 +237,30 @@ QString graphicalSessionType() {
   return {};
 }
 
+// ANISPAPER_TEST_OUTPUTS="NAME:WxH+X+Y,..." replaces the real screens in a
+// disposable daemon.
+static QJsonArray testOutputs() {
+  QJsonArray result;
+  const QStringList entries = qEnvironmentVariable("ANISPAPER_TEST_OUTPUTS")
+                                  .split(QLatin1Char(','), Qt::SkipEmptyParts);
+  for (const QString &entry : entries) {
+    const qsizetype colon = entry.indexOf(QLatin1Char(':'));
+    int w = 0, h = 0, x = 0, y = 0;
+    if (colon <= 0 ||
+        std::sscanf(entry.mid(colon + 1).toLatin1().constData(), "%dx%d+%d+%d", &w, &h, &x, &y) != 4) {
+      continue;
+    }
+    result.append(QJsonObject{
+        {"name", entry.left(colon)},
+        {"geometry", QJsonObject{{"x", x}, {"y", y}, {"width", w}, {"height", h}}},
+        {"physicalSize", QJsonObject{{"width", w}, {"height", h}}},
+        {"bufferScale", 1}});
+  }
+  return result;
+}
+
 QJsonArray listSessionOutputs() {
+  if (!qEnvironmentVariableIsEmpty("ANISPAPER_TEST_OUTPUTS")) return testOutputs();
   const QString session = graphicalSessionType();
   if (session == QStringLiteral("x11")) return listX11Outputs();
   if (session == QStringLiteral("wayland")) {

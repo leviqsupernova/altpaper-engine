@@ -2,6 +2,7 @@
 
 #include "../bridge/dmabuf_relay.h"
 #include "../bridge/frame_bridge.h"
+#include "../common/layout.h"
 #include "renderer.h"
 
 #include <QHash>
@@ -30,8 +31,18 @@ class RendererManager final : public QObject {
 
   bool apply(const QJsonObject &item, const QString &output,
              const RendererOptions &options, QString *error, int *errorCode);
-  QJsonObject stop(const QString &output);
+  // Only the reason "stopped" forgets the saved assignment.
+  QJsonObject stop(const QString &output,
+                   const QString &reason = QStringLiteral("stopped"));
+  // What the screen `output` shows: its picture, placed.
   QImage lastFrame(const QString &output) const;
+  // Which renderer feeds each screen and where the picture goes on it.
+  void setViews(const QHash<QString, anispaper::ScreenView> &views);
+  // The running renderer was made for another size (centre toggled, screens
+  // changed) and has to be applied again.
+  bool needsRestart(const QString &output) const;
+  // Outputs with a renderer, sorted.
+  QStringList outputs() const;
   bool safeMode(const QString &output) const;
   QString wallpaperId(const QString &output) const;
   QJsonObject status() const;
@@ -101,6 +112,13 @@ class RendererManager final : public QObject {
   static bool steamGameRunning(const QStringList &blacklist,
                                QString *reason = nullptr);
   void refreshGamingState();
+  // The renderer that feeds `output`: itself, or the shared one.
+  QString sourceFor(const QString &output) const;
+  bool covered(const QString &output) const;
+  // Largest frame among the screens one renderer feeds; empty when unknown.
+  QSize frameFor(const QString &output, bool *centre) const;
+  // Render size and picture cover for that frame.
+  static void sizeSpec(RendererSpec &spec, const QSize &frame, bool centre);
   QHash<QString, Entry *> byOutput_;
   QHash<QString, QSet<QString>> outputsByWallpaperId_;
   FrameBridgeManager bridges_;
@@ -114,4 +132,5 @@ class RendererManager final : public QObject {
   // Outputs the KWin script reports as covered; empty when nothing covers a
   // wallpaper.
   QSet<QString> coveredOutputs_;
+  QHash<QString, anispaper::ScreenView> views_;
 };

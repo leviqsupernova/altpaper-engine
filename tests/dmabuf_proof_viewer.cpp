@@ -1,5 +1,5 @@
-// Isolated QQuickView around the real plugin item.
-// Usage: viewer <name> [seconds] [screenshot.png]
+// Isolated QQuickView around the real wallpaper view.
+// Usage: viewer <screen> [seconds] [screenshot.png]
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -22,26 +22,26 @@ int main(int argc, char **argv) {
   QTemporaryDir directory;
   QFile qml(directory.filePath(QStringLiteral("view.qml")));
   if (!qml.open(QIODevice::WriteOnly)) return 1;
-  // Same stack as the wallpaper's main.qml: zero-copy item over the SHM image.
+  // The wallpaper's own view; the layout file in XDG_RUNTIME_DIR places it.
   qml.write(
       "import QtQuick\nimport org.anispaper.frame 1.0\n"
-      "Rectangle { id: root; color: '#0A0D14'; property string output\n"
-      "  DmabufFrame { id: zeroCopy; objectName: 'frame'; anchors.fill: parent; z: 1; output: root.output }\n"
-      "  Image { anchors.fill: parent; visible: !zeroCopy.active; cache: false; retainWhileLoading: true\n"
-      "    source: 'image://anispaper/' + (root.output || 'unknown') + '?f=' + watcher.frameNo }\n"
-      "  FrameWatcher { id: watcher; output: root.output } }\n");
+      "AnisPaperView { }\n");
   qml.close();
 
   QQuickView view;
   view.engine()->addImportPath(QStringLiteral(ANISPAPER_FRAME_QML_IMPORT_PATH));
   view.setTitle(QStringLiteral("anispaper dmabuf proof"));
   view.setResizeMode(QQuickView::SizeRootObjectToView);
-  view.resize(1280, 720);
+  const QStringList size = qEnvironmentVariable("ANISPAPER_VIEWER_SIZE", "1280x720").split('x');
+  view.resize(size.value(0).toInt(), size.value(1).toInt());
   view.setSource(QUrl::fromLocalFile(qml.fileName()));
   if (view.status() != QQuickView::Ready) return 1;
-  QQuickItem *frame = view.rootObject()->findChild<QQuickItem *>(QStringLiteral("frame"));
-  if (!frame) return 1;
   view.rootObject()->setProperty("output", name);
+  QQuickItem *frame = nullptr;
+  for (QQuickItem *child : view.rootObject()->childItems()) {
+    if (child->inherits("DmabufFrameItem")) frame = child;
+  }
+  if (!frame) return 1;
 
   qulonglong swapped = 0;
   QElapsedTimer clock;

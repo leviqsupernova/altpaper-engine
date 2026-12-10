@@ -1,0 +1,96 @@
+#pragma once
+
+// One wallpaper on several screens, and where the picture sits.  The daemon
+// writes the result to $XDG_RUNTIME_DIR/anispaper-layout.json; every Plasma
+// view and every daemon snapshot places pictures with placeRect().
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QRectF>
+#include <QSize>
+#include <QString>
+
+#include <algorithm>
+
+namespace anispaper {
+
+// Key of the one renderer that feeds all screens in clone and span.
+inline const QString kSharedOutput = QStringLiteral("*");
+inline const QString kLayoutFileName = QStringLiteral("anispaper-layout.json");
+
+inline bool validFit(const QString &fit) {
+  return fit == QLatin1String("fill") || fit == QLatin1String("fit") ||
+         fit == QLatin1String("stretch") || fit == QLatin1String("centre");
+}
+
+inline bool validLayoutMode(const QString &mode) {
+  return mode == QLatin1String("separate") || mode == QLatin1String("clone") ||
+         mode == QLatin1String("span");
+}
+
+struct Placement {
+  QString fit = QStringLiteral("fill");
+  double ox = 0.0;  // -1 left edge, 0 centred, 1 right edge
+  double oy = 0.0;
+
+  bool operator==(const Placement &) const = default;
+
+  QJsonObject toJson() const { return {{"fit", fit}, {"ox", ox}, {"oy", oy}}; }
+
+  // Keeps `fallback` for anything missing or invalid.
+  static Placement fromJson(const QJsonObject &json, Placement fallback) {
+    const QString fit = json.value("fit").toString();
+    if (validFit(fit)) fallback.fit = fit;
+    fallback.ox = std::clamp(json.value("ox").toDouble(fallback.ox), -1.0, 1.0);
+    fallback.oy = std::clamp(json.value("oy").toDouble(fallback.oy), -1.0, 1.0);
+    return fallback;
+  }
+};
+
+// The picture's rectangle for a frame; it may reach outside the frame (crop)
+// or leave part of it empty.  `picture` is in the same units as `frame`: its
+// own size matters only for "centre", otherwise just its shape.
+inline QRectF placeRect(const QRectF &frame, const QSizeF &picture, const Placement &p) {
+  if (frame.isEmpty() || picture.isEmpty()) return frame;
+  QSizeF size = frame.size();
+  if (p.fit == QLatin1String("centre")) {
+    size = picture;
+  } else if (p.fit != QLatin1String("stretch")) {
+    size = picture.scaled(frame.size(), p.fit == QLatin1String("fit")
+                                            ? Qt::KeepAspectRatio
+                                            : Qt::KeepAspectRatioByExpanding);
+  }
+  return QRectF(QPointF(frame.x() + (frame.width() - size.width()) * (0.5 + p.ox / 2),
+                        frame.y() + (frame.height() - size.height()) * (0.5 + p.oy / 2)),
+                size);
+}
+
+// What one screen shows.  Physical pixels.
+struct ScreenView {
+  QString source;  // renderer output that feeds this screen
+  QSize screen;
+  QRectF frame;    // area the picture is placed in, relative to the screen
+  Placement placement;
+
+  bool operator==(const ScreenView &) const = default;
+
+  QJsonObject toJson() const {
+    QJsonObject json = placement.toJson();
+    json.insert("source", source);
+    json.insert("screen", QJsonArray{screen.width(), screen.height()});
+    json.insert("frame", QJsonArray{frame.x(), frame.y(), frame.width(), frame.height()});
+    return json;
+  }
+
+  static ScreenView fromJson(const QJsonObject &json) {
+    const QJsonArray s = json.value("screen").toArray();
+    const QJsonArray f = json.value("frame").toArray();
+    return {json.value("source").toString(),
+            QSize(s.at(0).toInt(), s.at(1).toInt()),
+            QRectF(f.at(0).toDouble(), f.at(1).toDouble(), f.at(2).toDouble(),
+                   f.at(3).toDouble()),
+            Placement::fromJson(json, {})};
+  }
+};
+
+}  // namespace anispaper

@@ -1,5 +1,6 @@
 #include "../common/wayland_monitor.h"
 #include "plasma_wallpaper_activator.h"
+#include "layout_state.h"
 #include "plasma_login_manager.h"
 #include "plasma_login_wallpaper.h"
 #include "../renderers/renderer_child.h"
@@ -256,6 +257,14 @@ class SettingsStore {
 };
 
 
+// ---- layout state (part of wallpapers.json) ----
+anispaper::LayoutState g_layout;
+
+QString fitForScaleMode(const QString &scaleMode) {
+  return scaleMode == QStringLiteral("cover") ? QStringLiteral("fill") : scaleMode;
+}
+// ---- end layout state ----
+
 QHash<QString, QString> loadWallpaperState(QHash<QString, QString> *identities) {
   QHash<QString, QString> state;
   QFile file(wallpaperStatePath());
@@ -275,11 +284,12 @@ QHash<QString, QString> loadWallpaperState(QHash<QString, QString> *identities) 
 
   const QJsonObject root = document.object();
   const int version = root.value("version").toInt(-1);
-  if ((version != 1 && version != 2) || !root.value("outputs").isObject()) {
+  if (version < 1 || version > 3 || !root.value("outputs").isObject()) {
     qWarning().noquote() << "wallpaper restore state has unsupported format; ignoring it";
     return {};
   }
 
+  g_layout.load(root);  // mode and placement, version 3
   const QJsonObject outputs = root.value("outputs").toObject();
   for (auto it = outputs.begin(); it != outputs.end(); ++it) {
     if (!it.value().isString()) continue;
@@ -315,7 +325,9 @@ bool saveWallpaperState(const QHash<QString, QString> &state,
   }
 
   QJsonObject root;
-  root.insert("version", 2);
+  root.insert("version", 3);
+  root.insert("mode", g_layout.mode);
+  root.insert("placement", g_layout.placementJson());
   root.insert("outputs", outputs);
   root.insert("identities", storedIdentities);
 
@@ -758,13 +770,16 @@ class Daemon : public QObject {
     settings_ = store_.load();
     renderers_->setGamingMode(settings_.gamingMode);
     renderers_->setGamingBlacklist(settings_.gamingBlacklist);
+    g_layout.defaultFit = fitForScaleMode(settings_.wallpaperScaleMode);
     savedWallpapers_ = loadWallpaperState(&savedWallpaperIdentities_);
+    startLayout();
     propertyOverrides_ = loadWallpaperProperties();
     registerGamingBus();
     refreshAsync();
   }
 
   ~Daemon() {
+    if (stateTimer_.isActive()) saveState();
     // Disconnect callbacks first: a shutdown abort must not run the normal
     // disconnected lambda after the Client record has been reclaimed.
     for (auto *client : clients_) {
@@ -945,6 +960,168 @@ class Daemon : public QObject {
     QTimer::singleShot(delayMs, this, [this] { restoreSavedWallpapers(); });
   }
 
+  // ---- layout: one wallpaper on several screens, placement ----
+  void startLayout() {
+    stateTimer_.setSingleShot(true);
+    stateTimer_.setInterval(300);  // dragging sends many layout.set calls
+    connect(&stateTimer_, &QTimer::timeout, this, [this] { saveState(); });
+    layoutTimer_.setInterval(3000);  // screens plugged, unplugged or moved
+    connect(&layoutTimer_, &QTimer::timeout, this, [this] { refreshLayout(); });
+    layoutTimer_.start();
+    QTimer::singleShot(0, this, [this] { refreshLayout(); });
+  }
+
+  void saveState() {
+    stateTimer_.stop();
+    QString error;
+    if (!saveWallpaperState(savedWallpapers_, savedWallpaperIdentities_, &error))
+      qWarning().noquote() << "could not save wallpaper restore state:" << error;
+  }
+
+  // Tells the renderers and the views where pictures go.  Never restarts
+  // anything: see restartForLayout().
+  void applyViews() {
+    renderers_->setViews(g_layout.views(outputs_));
+    if (!g_layout.publish(runtimeDir(), outputs_))
+      qWarning().noquote() << "could not publish the screen layout";
+  }
+
+  void refreshLayout(const QJsonArray &outputs = listSessionOutputs()) {
+    // An empty list is the session not being ready, not "no screens".
+    if (outputs.isEmpty() || outputs == outputs_) return;
+    outputs_ = outputs;
+    applyViews();
+    restartForLayout();
+  }
+
+  RendererOptions rendererOptions() const {
+    return {qBound(1, settings_.fpsCap, 60), settings_.defaultVolume,
+            settings_.wallpaperScaleMode};
+  }
+
+  // Only "centre" and changed screens need a new renderer.
+  void restartForLayout() {
+    for (const QString &output : renderers_->outputs()) {
+      if (!renderers_->needsRestart(output)) continue;
+      const QJsonObject item = catalogItem(renderers_->wallpaperId(output));
+      QString error;
+      int code = 0;
+      if (item.isEmpty() || !renderers_->apply(item, output, rendererOptions(), &error, &code))
+        qWarning().noquote() << "layout re-apply failed" << output << error;
+    }
+  }
+
+  // Points the Plasma wallpaper of every screen at AnisPaper.
+  bool activatePlasma(QString *error) const {
+    if (!qEnvironmentVariableIsEmpty("ANISPAPER_TEST_OUTPUTS")) return true;
+    for (const auto &value : outputs_) {
+      PlasmaDbusTransport transport;
+      PlasmaWallpaperActivator activator(&transport);
+      PlasmaActivationPlan plan;
+      if (!activator.preflight(value.toObject().value("name").toString(),
+                               settings_.wallpaperScaleMode, &plan, error) ||
+          !PlasmaWallpaperActivator::mappingsMatchOutputs(plan.mappingsBefore, outputs_, error) ||
+          !activator.commit(plan, error)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // wallpaper.apply in clone and span.
+  bool applyShared(const QJsonObject &item, QString *error, int *code) {
+    refreshLayout();
+    if (!renderers_->apply(item, anispaper::kSharedOutput, rendererOptions(), error, code))
+      return false;
+    QString plasmaError;
+    if (!activatePlasma(&plasmaError)) {
+      const QString id = item.value("id").toString();
+      renderers_->stop(anispaper::kSharedOutput, QStringLiteral("layout"));
+      savedWallpapers_.insert(anispaper::kSharedOutput, id);
+      saveState();
+      *code = -32003;
+      *error = QStringLiteral("Plasma activation failed: %1").arg(plasmaError);
+      return false;
+    }
+    return true;
+  }
+
+  // Separate <-> shared: one renderer per screen, or one for all of them.
+  void switchRenderers() {
+    const QStringList running = renderers_->outputs();
+    QHash<QString, QString> current;
+    for (const QString &output : running) current.insert(output, renderers_->wallpaperId(output));
+    for (const QString &output : running)
+      renderers_->stop(output, QStringLiteral("layout"));  // keeps what is saved
+    renderers_->setViews(g_layout.views(outputs_));
+
+    QString error;
+    int code = 0;
+    if (g_layout.shared()) {
+      QString id;
+      // Prefer what the user is looking at now, leftmost screen first.
+      int left = std::numeric_limits<int>::max();
+      for (const auto &value : outputs_) {
+        const QJsonObject output = value.toObject();
+        const QString name = output.value("name").toString();
+        const int x = anispaper::LayoutState::geometry(output).x();
+        if (current.contains(name) && x < left) {
+          id = current.value(name);
+          left = x;
+        }
+      }
+      if (id.isEmpty()) id = savedWallpapers_.value(anispaper::kSharedOutput);
+      if (id.isEmpty() && !savedWallpapers_.isEmpty()) id = savedWallpapers_.cbegin().value();
+      const QJsonObject item = catalogItem(id);
+      if (!item.isEmpty() && !applyShared(item, &error, &code))
+        qWarning().noquote() << "layout switch failed" << error;
+    } else {
+      for (const auto &value : outputs_) {
+        const QString name = value.toObject().value("name").toString();
+        QString id = savedWallpapers_.value(name);
+        if (id.isEmpty()) id = current.value(anispaper::kSharedOutput);
+        const QJsonObject item = catalogItem(id);
+        if (!item.isEmpty() &&
+            !renderers_->apply(item, name, rendererOptions(), &error, &code))
+          qWarning().noquote() << "layout switch failed" << name << error;
+      }
+    }
+    applyViews();
+  }
+
+  // The screens are the cached ones: probing them blocks, and a dragged slider
+  // calls this continuously.  layoutTimer_ follows screen changes.
+  bool setLayout(const QJsonObject &params, QString *error) {
+    if (outputs_.isEmpty()) refreshLayout();
+    const bool wasShared = g_layout.shared();
+    if (!g_layout.patch(params, error)) return false;
+    if (wasShared != g_layout.shared()) {
+      switchRenderers();
+    } else {
+      applyViews();
+      restartForLayout();
+    }
+    stateTimer_.start();
+    return true;
+  }
+
+  void stopAll() {
+    for (const QString &output : renderers_->outputs()) renderers_->stop(output);
+    savedWallpapers_.clear();
+    savedWallpaperIdentities_.clear();
+    saveState();
+  }
+
+  // The old global setting still works: it sets every screen's fit.
+  void setDefaultFit() {
+    g_layout.defaultFit = fitForScaleMode(settings_.wallpaperScaleMode);
+    for (auto &placement : g_layout.placement) placement.fit = g_layout.defaultFit;
+    applyViews();
+    restartForLayout();
+    stateTimer_.start();
+  }
+  // ---- end layout ----
+
   void restoreSavedWallpapers() {
     if (savedWallpapers_.isEmpty()) return;
 
@@ -959,6 +1136,18 @@ class Daemon : public QObject {
     for (auto it = assignments.cbegin(); it != assignments.cend(); ++it) {
       const QString savedOutput = it.key();
       const QString wallpaperId = it.value();
+
+      // The assignments of the other layout mode are kept, not restored.
+      const bool sharedEntry = savedOutput == anispaper::kSharedOutput;
+      if (sharedEntry != g_layout.shared()) continue;
+      if (sharedEntry) {
+        if (!renderers_->wallpaperId(savedOutput).isEmpty()) continue;
+        const QJsonObject item = catalogItem(wallpaperId);
+        QString sharedError;
+        int sharedCode = 0;
+        if (item.isEmpty() || !applyShared(item, &sharedError, &sharedCode)) ++pending;
+        continue;
+      }
 
       QString output = PlasmaWallpaperActivator::connectedOutputIdentity(savedOutput, outputs);
       if (output.isEmpty()) {
@@ -1489,9 +1678,29 @@ class Daemon : public QObject {
       renderers_->setGamingBlacklist(settings_.gamingBlacklist);
       renderers_->setPlaybackOptions(qBound(1, settings_.fpsCap, 60),
                                      settings_.defaultVolume);
+      if (patch.contains("wallpaper.scaleMode") || patch.contains("wallpaper")) setDefaultFit();
       reply(asJson(settings_));
       return;
     }
+    // ---- layout RPC ----
+    if (method == "layout.get") {
+      if (!requireObject()) return;
+      if (outputs_.isEmpty()) refreshLayout();
+      reply(g_layout.toJson(outputs_));
+      return;
+    }
+    if (method == "layout.set") {
+      QString layoutError;
+      if (!params.isObject()) {
+        fail(-32602, "invalid params");
+      } else if (!setLayout(params.toObject(), &layoutError)) {
+        fail(-32602, layoutError);
+      } else {
+        reply(g_layout.toJson(outputs_));
+      }
+      return;
+    }
+    // ---- end layout RPC ----
     if (method == "wallpaper.apply") {
       if (!params.isObject()) {
         fail(-32602, "invalid params");
@@ -1518,15 +1727,34 @@ class Daemon : public QObject {
                          .arg(item.value("dependency").toString()));
         return;
       }
+      // ---- layout: clone and span have one renderer for every screen ----
+      if (g_layout.shared()) {
+        QString sharedError;
+        int sharedCode = -32001;
+        if (!applyShared(item, &sharedError, &sharedCode)) {
+          fail(sharedCode, sharedError);
+          return;
+        }
+        reply(QJsonObject{{"id", idValue}, {"output", anispaper::kSharedOutput},
+                          {"safeMode", renderers_->safeMode(anispaper::kSharedOutput)}});
+        return;
+      }
+      if (output == anispaper::kSharedOutput) {
+        fail(-32602, "output * needs layout mode clone or span");
+        return;
+      }
+      // ---- end layout ----
       RendererOptions options{qBound(1, settings_.fpsCap, 60), settings_.defaultVolume,
                               settings_.wallpaperScaleMode};
       const QJsonArray sessionOutputs = listSessionOutputs();
+      refreshLayout(sessionOutputs);
       const QString connectedOutput = PlasmaWallpaperActivator::connectedOutputIdentity(
           output, sessionOutputs);
       PlasmaActivationPlan plasmaPlan;
       std::optional<PlasmaDbusTransport> plasmaTransport;
       std::optional<PlasmaWallpaperActivator> plasmaActivator;
-      if (!connectedOutput.isEmpty()) {
+      if (!connectedOutput.isEmpty() &&
+          qEnvironmentVariableIsEmpty("ANISPAPER_TEST_OUTPUTS")) {
         plasmaTransport.emplace();
         plasmaActivator.emplace(&*plasmaTransport);
         QString plasmaError;
@@ -1656,7 +1884,15 @@ class Daemon : public QObject {
         fail(-32602, "output is required");
         return;
       }
-      reply(renderers_->stop(params.toObject().value("output").toString()));
+      const QString stopOutput = params.toObject().value("output").toString();
+      // Clone and span have one picture: stopping any screen stops it.
+      if (stopOutput == anispaper::kSharedOutput || g_layout.shared()) {
+        const bool any = !renderers_->outputs().isEmpty();
+        stopAll();
+        reply(QJsonObject{{"output", stopOutput}, {"stopped", any}});
+        return;
+      }
+      reply(renderers_->stop(stopOutput));
       return;
     }
     if (method == "preview.frame") {
@@ -1980,6 +2216,9 @@ class Daemon : public QObject {
   Settings settings_;
   QHash<QString, QString> savedWallpapers_;
   QHash<QString, QString> savedWallpaperIdentities_;
+  QJsonArray outputs_;  // screens the layout was last computed for
+  QTimer stateTimer_;
+  QTimer layoutTimer_;
   QHash<QString, QJsonObject> propertyOverrides_;
   QJsonArray catalog_;
   QLocalServer server_;
