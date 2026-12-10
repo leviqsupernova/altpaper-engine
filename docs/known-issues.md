@@ -52,6 +52,10 @@ error; Stop it on the screen row or pick another.
 - 3725344451: the dot effect draws nothing without the mouse
   (`Default Circle Size` -1, `Map Influence` 0).
 
+Also `static`, not counted above: 2640587477 (preset of the web audio visualiser
+793573691) turns the idle animation off, and web pages only receive silence;
+its frames change when the page is fed a test signal.
+
 ### Also seen
 
 Placement was checked on two virtual screens. Video wallpapers obey Fill, Fit,
