@@ -16,6 +16,9 @@ public:
     ~CFBO () override;
 
     [[nodiscard]] const std::string& getName () const;
+    // AnisPaper: someone looked this buffer up by name, so it has to be drawn
+    void markSampled () { m_sampled = true; }
+    [[nodiscard]] bool isSampled () const { return m_sampled; }
     [[nodiscard]] const float& getScale () const;
     [[nodiscard]] TextureFormat getFormat () const override;
     [[nodiscard]] uint32_t getFlags () const override;
@@ -40,6 +43,7 @@ public:
     bool isReady () const override;
 
 private:
+    bool m_sampled = false;
     GLuint m_framebuffer = GL_NONE;
     GLuint m_depthbuffer = GL_NONE;
     GLuint m_texture = GL_NONE;

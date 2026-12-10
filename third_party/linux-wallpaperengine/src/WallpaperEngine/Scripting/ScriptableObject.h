@@ -1,4 +1,6 @@
 #pragma once
+
+#include <vector>
 #include "WallpaperEngine/Data/Model/Types.h"
 #include "WallpaperEngine/Render/CObject.h"
 
@@ -12,6 +14,7 @@ public:
     struct PropertyEntry {
 	std::string key;
 	DynamicValue& value;
+	std::vector<DynamicValue*> copies = {}; // the same property, kept again by a subclass
     };
 
     ScriptableObject (Wallpapers::CScene& scene, const Object& object);
@@ -20,6 +23,9 @@ public:
     DynamicValue& getProperty (const std::string& name);
 
     const std::map<std::string, PropertyEntry>& getProperties () const;
+
+    /** What a script's `thisLayer.visible = x` does. */
+    void setVisible (bool visible);
 
 protected:
     void registerProperty (const std::string& name, DynamicValue& value);

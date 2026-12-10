@@ -52,6 +52,8 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle) :
     this->registerProperty ("angles", *particle.angles->value);
     this->registerProperty ("visible", *particle.visible->value);
     this->registerProperty ("parallaxDepth", *particle.parallaxDepth->value);
+    // AnisPaper: read at each spawn, so a script can recolour the particles
+    this->registerProperty ("colorn", *particle.instanceOverride.colorn->value);
 
     this->detectTexture ();
     // Initialize random number generator with time-based seed
