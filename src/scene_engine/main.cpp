@@ -864,6 +864,8 @@ int main (int argc, char* argv []) {
         ::std::vector<unsigned char> fallbackPixels;  // JPEG fallback only
         ::std::vector<unsigned char> fallbackRgb;     // JPEG fallback only
 
+        // A paused scene still needs its first picture.
+        const auto held = [&] { return g_paused.load () && submitSeq >= 3; };
         app.setFrameCallback ([&] (WallpaperApplication& application) {
             g_profiler.begin (StageProfiler::Clock::now ());
             constexpr int kWarmupFrames = 10;
@@ -916,8 +918,7 @@ int main (int argc, char* argv []) {
                     readbackNow (application, width, height, ++submitSeq);
                 }
             }
-            // A paused scene still needs its first picture.
-            if (g_paused && submitSeq >= 3) {
+            if (held ()) {
                 return;
             }
             const int targetFps = ::std::clamp (g_targetFps.load (), 1, 60);
@@ -1009,7 +1010,7 @@ int main (int argc, char* argv []) {
             }
         });
 
-        app.setExternalPause ([&] { return g_paused.load () && submitSeq >= 3; });
+        app.setExternalPause (held);
         app.show ();
         g_readback.shutdown ();
         g_transport.destroy ();

@@ -531,7 +531,7 @@ void RendererManager::refreshGamingState() {
                         << (reason.isEmpty() ? QStringLiteral("resumed") : reason);
     }
     entry->pauseReason = reason;
-    if (reason.isEmpty() != wasPaused) continue;
+    if (wasPaused == !reason.isEmpty()) continue;
     if (!reason.isEmpty()) {
       entry->renderer->pause();
     } else if (entry->renderer->isRunning()) {
