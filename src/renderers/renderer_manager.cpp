@@ -1,5 +1,6 @@
 #include "renderer_manager.h"
 
+#include "../common/picture_size.h"
 #include "../common/wayland_monitor.h"
 #include "isolated_renderer.h"
 #include "scene_renderer.h"
@@ -9,6 +10,7 @@
 #include <QFileInfo>
 #include <QDir>
 #include <QDebug>
+#include <QPainter>
 #include <QTimer>
 
 #include <algorithm>
@@ -256,38 +258,127 @@ if (Entry *existing = byOutput_.value(normalizedOutput, nullptr)) {
   return true;
 }
 
-QJsonObject RendererManager::stop(const QString &output) {
+QJsonObject RendererManager::stop(const QString &output, const QString &reason) {
   const QString normalizedOutput = output.trimmed();
   const bool existed = byOutput_.contains(normalizedOutput);
   if (existed) {
-    removeEntry(normalizedOutput, QStringLiteral("stopped"), true);
+    removeEntry(normalizedOutput, reason, true);
   }
   return {{QStringLiteral("output"), normalizedOutput},
           {QStringLiteral("stopped"), existed}};
 }
 
+QString RendererManager::sourceFor(const QString &output) const {
+  const auto view = views_.constFind(output);
+  if (view != views_.cend()) return view->source;
+  return byOutput_.contains(output) || !byOutput_.contains(anispaper::kSharedOutput)
+             ? output
+             : anispaper::kSharedOutput;
+}
+
 QImage RendererManager::lastFrame(const QString &output) const {
-  const Entry *entry = byOutput_.value(output, nullptr);
+  const QString source = sourceFor(output);
+  const Entry *entry = byOutput_.value(source, nullptr);
   if (!entry) return {};
-  if (entry->renderer) {
-    const QImage frame = entry->renderer->lastFrame();
-    if (!frame.isNull()) return frame;
-  }
+  QImage picture;
+  if (entry->renderer) picture = entry->renderer->lastFrame();
   // A child can die between watchdog attempts.  handleFailure() has already
   // published a static image to the existing bridge.  The same bridge
   // fallback is also used while Gaming Mode pauses a child before its first
   // frame, so previews remain usable instead of returning -32001.
-  return bridges_.snapshot(output);
+  if (picture.isNull()) picture = bridges_.snapshot(source);
+
+  const auto view = views_.constFind(output);
+  if (picture.isNull() || view == views_.cend()) return picture;
+  const QRectF target =
+      anispaper::placeRect(view->frame, QSizeF(picture.size()), view->placement);
+  if (target == QRectF(QPointF(0, 0), QSizeF(view->screen)) && picture.size() == view->screen) {
+    return picture;
+  }
+  QImage screen(view->screen, QImage::Format_RGBA8888);
+  screen.fill(Qt::black);
+  QPainter painter(&screen);
+  painter.setRenderHint(QPainter::SmoothPixmapTransform);
+  painter.drawImage(target, picture);
+  return screen;
 }
 
-bool RendererManager::safeMode(const QString &output) const {
+void RendererManager::setViews(const QHash<QString, anispaper::ScreenView> &views) {
+  // Placement alone cannot change what is covered, and checking for a game
+  // reads all of /proc: too slow for every step of a dragged slider.
+  bool moved = views.size() != views_.size();
+  for (auto it = views.cbegin(); !moved && it != views.cend(); ++it) {
+    moved = !views_.contains(it.key()) || views_.value(it.key()).source != it->source;
+  }
+  views_ = views;
+  if (moved) refreshGamingState();
+}
+
+// A whole picture has to cover every screen.  A web page takes the frame's
+// shape, so it gets one real screen's frame (the largest) rather than a mix of
+// widths and heights.  Video ignores the frame: it publishes its own size.
+QSize RendererManager::frameFor(const QString &output, bool wholePicture, bool *centre) const {
+  QSize largest;
+  *centre = false;
+  for (auto it = views_.cbegin(); it != views_.cend(); ++it) {
+    if (it->source != output) continue;
+    const QSize frame = it->frame.size().toSize();
+    if (wholePicture) {
+      largest = largest.expandedTo(frame);
+    } else if (qint64(frame.width()) * frame.height() >
+               qint64(largest.width()) * largest.height()) {
+      largest = frame;
+    }
+    *centre = *centre || it->placement.fit == QLatin1String("centre");
+  }
+  return largest;
+}
+
+void RendererManager::sizeSpec(RendererSpec &spec, const QSize &frame, bool centre) {
+  // A span can be wider than one buffer may be (and the video/web child stops
+  // at 3840x2160): shrink, keeping the shape.
+  QSize size = frame;
+  if (spec.wholePicture) {
+    const anispaper::PictureSize fitted =
+        anispaper::pictureSize(frame.width(), frame.height(), 0, 0);
+    size = QSize(fitted.width, fitted.height);
+  } else if (frame.width() > 3840 || frame.height() > 2160) {
+    size = frame.scaled(3840, 2160, Qt::KeepAspectRatio);
+  }
+  spec.width = qMax(64, size.width());
+  spec.height = qMax(64, size.height());
+  spec.cover = centre ? QSize() : frame;
+}
+
+bool RendererManager::needsRestart(const QString &output) const {
   const Entry *entry = byOutput_.value(output, nullptr);
-  return entry && entry->safeMode;
+  if (!entry || entry->safeMode ||
+      (!entry->spec.wholePicture && output != anispaper::kSharedOutput)) {
+    return false;
+  }
+  bool centre = false;
+  const QSize frame = frameFor(output, entry->spec.wholePicture, &centre);
+  if (frame.isEmpty()) return false;  // no screens known: nothing to follow
+  RendererSpec wanted = entry->spec;
+  sizeSpec(wanted, frame, centre);
+  return wanted.width != entry->spec.width || wanted.height != entry->spec.height ||
+         (wanted.wholePicture && wanted.cover != entry->spec.cover);
+}
+
+QStringList RendererManager::outputs() const {
+  QStringList names = byOutput_.keys();
+  std::sort(names.begin(), names.end());
+  return names;
 }
 
 QString RendererManager::wallpaperId(const QString &output) const {
-  const Entry *entry = byOutput_.value(output, nullptr);
+  const Entry *entry = byOutput_.value(sourceFor(output), nullptr);
   return entry ? entry->spec.id : QString();
+}
+
+bool RendererManager::safeMode(const QString &output) const {
+  const Entry *entry = byOutput_.value(sourceFor(output), nullptr);
+  return entry && entry->safeMode;
 }
 
 QJsonObject RendererManager::status() const {
@@ -341,7 +432,7 @@ void RendererManager::setPlaybackOptions(int fps, double volume) {
     if (!entry || !entry->renderer) continue;
     entry->spec.fps = boundedFps;
     entry->spec.volume = boundedVolume;
-    entry->renderer->applyPlayback(boundedFps, boundedVolume);
+    entry->renderer->applyPlayback(boundedFps, muted_ ? 0.0 : boundedVolume);
   }
 }
 
@@ -439,45 +530,126 @@ void RendererManager::setCoveredOutputs(const QStringList &outputs) {
   refreshGamingState();
 }
 
-void RendererManager::refreshGamingState() {
-  QString reason;
-  // A running game pauses every output: Steam process detection cannot say
-  // which screen the game is on, and a game is a whole-session state.
-  bool pauseAll = false;
-  if (gamingMode_ == QStringLiteral("on")) {
-    pauseAll = true;
-    reason = QStringLiteral("settings gamingMode=on");
-  } else if (gamingMode_ == QStringLiteral("auto")) {
-    pauseAll = steamGameRunning(gamingBlacklist_, &reason);
-  } else {
-    reason = QStringLiteral("settings gamingMode=off");
+namespace {
+
+// KWin turns an output off by disabling its CRTC, which the connector's DPMS
+// attribute reflects.
+bool screenOff(const QString &output) {
+  const QString root = qEnvironmentVariable("ANISPAPER_DRM_DIR",
+                                            QStringLiteral("/sys/class/drm"));
+  for (const QString &connector :
+       QDir(root).entryList({QStringLiteral("card*-") + output}, QDir::Dirs)) {
+    // A second GPU has a connector of the same name, unplugged and "Off".
+    QFile plugged(root + QLatin1Char('/') + connector + QStringLiteral("/status"));
+    if (plugged.open(QIODevice::ReadOnly) && plugged.readAll().trimmed() != "connected") continue;
+    QFile dpms(root + QLatin1Char('/') + connector + QStringLiteral("/dpms"));
+    if (dpms.open(QIODevice::ReadOnly) && dpms.readAll().trimmed() == "Off") return true;
   }
-  // Occlusion is per-output: a fullscreen window on one screen must not freeze
-  // the wallpaper the user is still looking at on the other.  Reported by the
-  // KWin script (packaging/kwin), since KWin exposes no window-state protocol
-  // to ordinary Wayland clients.
-  const bool honourCovered = gamingMode_ != QStringLiteral("off");
-  const bool anyCovered = honourCovered && !coveredOutputs_.isEmpty();
-  const bool active = pauseAll || anyCovered;
-  if (active != gamingActive_) {
-    gamingActive_ = active;
-    QString detail = reason;
-    if (!pauseAll && anyCovered) {
-      QStringList names(coveredOutputs_.cbegin(), coveredOutputs_.cend());
-      std::sort(names.begin(), names.end());
-      detail = QStringLiteral("windows cover %1").arg(names.join(QLatin1Char(',')));
+  return false;
+}
+
+}  // namespace
+
+bool RendererManager::gameRunning(QString *reason) const {
+  if (gamingMode_ == QStringLiteral("on")) {
+    if (reason) *reason = QStringLiteral("settings gamingMode=on");
+    return true;
+  }
+  if (gamingMode_ == QStringLiteral("auto")) {
+    return steamGameRunning(gamingBlacklist_, reason);
+  }
+  if (reason) *reason = QStringLiteral("settings gamingMode=off");
+  return false;
+}
+
+// Covering windows are per screen, as reported by the KWin script
+// (packaging/kwin): KWin exposes no window-state protocol to clients.
+QString RendererManager::screenHiddenReason(const QString &screen) const {
+  if (screenOff(screen)) return QStringLiteral("screen-off");
+  if (pauseOnFullscreen_ && coveredOutputs_.contains(screen)) {
+    return QStringLiteral("fullscreen");
+  }
+  if (pauseOnMaximized_ && maximizedOutputs_.contains(screen)) {
+    return QStringLiteral("maximized");
+  }
+  return {};
+}
+
+// The shared renderer is hidden only when every screen it feeds is.
+QString RendererManager::hiddenReason(const QString &output) const {
+  if (output != anispaper::kSharedOutput) return screenHiddenReason(output);
+  QString reason;
+  for (auto it = views_.cbegin(); it != views_.cend(); ++it) {
+    if (it->source != output) continue;
+    const QString screen = screenHiddenReason(it.key());
+    if (screen.isEmpty()) return {};
+    // A covering window says more than a dark screen; fullscreen most.
+    if (reason.isEmpty() || reason == QStringLiteral("screen-off") ||
+        screen == QStringLiteral("fullscreen")) {
+      reason = screen;
     }
+  }
+  return reason;
+}
+
+QString RendererManager::pauseReasonFor(const QString &output, bool game) const {
+  const QString hidden = hiddenReason(output);
+  if (hidden == QStringLiteral("screen-off")) return hidden;
+  if (locked_) return QStringLiteral("locked");
+  if (userPaused_) return QStringLiteral("user");
+  // A running game pauses every output: Steam process detection cannot say
+  // which screen the game is on.
+  if (game) return QStringLiteral("game");
+  return hidden;
+}
+
+void RendererManager::setPauseRules(bool userPaused, bool onFullscreen,
+                                    bool onMaximized) {
+  userPaused_ = userPaused;
+  pauseOnFullscreen_ = onFullscreen;
+  pauseOnMaximized_ = onMaximized;
+  refreshGamingState();
+}
+
+void RendererManager::setSessionLocked(bool locked) {
+  locked_ = locked;
+  refreshGamingState();
+}
+
+void RendererManager::setMaximizedOutputs(const QStringList &outputs) {
+  maximizedOutputs_ = QSet<QString>(outputs.cbegin(), outputs.cend());
+  refreshGamingState();
+}
+
+void RendererManager::setMuted(bool muted) {
+  if (muted == muted_) return;
+  muted_ = muted;
+  for (Entry *entry : std::as_const(byOutput_)) {
+    if (!entry || !entry->renderer) continue;
+    entry->renderer->applyPlayback(entry->spec.fps, muted_ ? 0.0 : entry->spec.volume);
+  }
+}
+
+void RendererManager::refreshGamingState() {
+  QString detail;
+  const bool game = gameRunning(&detail);
+  if (game != gamingActive_) {
+    gamingActive_ = game;
     qInfo().noquote() << "ANISPAPER_GAMING_MODE"
                       << (gamingActive_ ? "activated" : "deactivated")
                       << "mode=" << gamingMode_ << detail;
   }
   for (Entry *entry : std::as_const(byOutput_)) {
     if (!entry || !entry->renderer) continue;
-    const bool shouldPause =
-        pauseAll || (honourCovered && coveredOutputs_.contains(entry->output));
-    if (shouldPause == entry->occluded) continue;
-    entry->occluded = shouldPause;
-    if (shouldPause) {
+    const QString reason = pauseReasonFor(entry->output, game);
+    const bool wasPaused = !entry->pauseReason.isEmpty();
+    if (reason != entry->pauseReason) {
+      qInfo().noquote() << "ANISPAPER_PAUSE" << entry->output
+                        << (reason.isEmpty() ? QStringLiteral("resumed") : reason);
+    }
+    entry->pauseReason = reason;
+    if (wasPaused == !reason.isEmpty()) continue;
+    if (!reason.isEmpty()) {
       entry->renderer->pause();
     } else if (entry->renderer->isRunning()) {
       entry->renderer->resume();
@@ -522,20 +694,23 @@ RendererSpec RendererManager::makeSpec(const QJsonObject &item,
                          ? mode
                          : QStringLiteral("cover");
   }
-  QSize physical = physicalSessionOutputSize(output);
-  if (physical.isEmpty()) {
-    // Lets a disposable daemon render a made-up output at a real size.
-    const QStringList size = qEnvironmentVariable("ANISPAPER_TEST_OUTPUT_SIZE")
-                                 .split(QLatin1Char('x'));
-    if (size.size() == 2) physical = QSize(size[0].toInt(), size[1].toInt());
+  spec.wholePicture = spec.type == QStringLiteral("scene");
+  bool centre = false;
+  QSize frame = frameFor(output, spec.wholePicture, &centre);
+  if (frame.isEmpty()) {
+    // A screen the layout does not know yet.
+    frame = physicalSessionOutputSize(output);
+    if (frame.isEmpty()) {
+      // Lets a disposable daemon render a made-up output at a real size.
+      const QStringList size = qEnvironmentVariable("ANISPAPER_TEST_OUTPUT_SIZE")
+                                   .split(QLatin1Char('x'));
+      if (size.size() == 2) frame = QSize(size[0].toInt(), size[1].toInt());
+    }
   }
-  if (physical.width() >= 64 && physical.width() <= 3840 &&
-      physical.height() >= 64 && physical.height() <= 2160) {
-    spec.width = physical.width();
-    spec.height = physical.height();
+  if (frame.width() >= 64 && frame.height() >= 64) {
+    sizeSpec(spec, frame, centre);
     qInfo().noquote() << "anispaper renderer spec" << output
-                      << spec.width << "x" << spec.height
-                      << "(wl_output CURRENT)";
+                      << spec.width << "x" << spec.height;
   } else {
     // Unknown/test outputs keep the 640x360 RendererSpec default.  A live
     // connector must never land here -- IsolatedRenderer re-queries and the
@@ -553,20 +728,30 @@ void RendererManager::createRenderer(Entry *entry, bool staticFallback) {
   }
   destroyRenderer(entry);
   Renderer *renderer = nullptr;
+  RendererSpec spec = entry->spec;
+  if (muted_) spec.volume = 0.0;
   if (staticFallback) {
-    renderer = new StaticImageRenderer(entry->spec, this);
+    renderer = new StaticImageRenderer(spec, this);
   } else if (entry->sceneNativeUnsupported) {
-    renderer = new SceneRenderer(entry->spec, this);
+    renderer = new SceneRenderer(spec, this);
   } else {
-    renderer = new IsolatedRenderer(entry->spec, this);
+    renderer = new IsolatedRenderer(spec, this);
   }
   entry->renderer = renderer;
   entry->rendererReady = false;
-  entry->occluded = false;
+  entry->pauseReason.clear();
   if (auto *isolated = qobject_cast<IsolatedRenderer *>(renderer)) {
     isolated->setSceneTransportCallbacks(
         [this, entry](const SceneTransportView &source, quint64 *lastSceneFrame) {
           if (!isCurrent(entry)) return SceneTransportPublishResult::Ineligible;
+          // The scene child chooses the picture size; the bridge follows it.
+          const QSize picture(static_cast<int>(source.width),
+                              static_cast<int>(source.height));
+          if (entry->spec.wholePicture && bridges_.frameSize(entry->output) != picture) {
+            QString bridgeError;
+            bridges_.ensure(entry->output, bridges_.snapshot(entry->output), picture,
+                            entry->spec.scaleMode, &bridgeError);
+          }
           const SceneTransportPublishResult result =
               bridges_.publishSceneTransport(entry->output, source, lastSceneFrame);
           if (result == SceneTransportPublishResult::Published) endZeroCopy(entry->output);
@@ -602,8 +787,8 @@ void RendererManager::createRenderer(Entry *entry, bool staticFallback) {
             const int bridgeW = bridge.value(QStringLiteral("width")).toInt();
             const int bridgeH = bridge.value(QStringLiteral("height")).toInt();
             if ((frame.width() != bridgeW || frame.height() != bridgeH) &&
-                frame.width() >= 64 && frame.width() <= 3840 &&
-                frame.height() >= 64 && frame.height() <= 2160) {
+                frame.width() >= 64 && frame.width() <= anispaper::kMaxPictureSide &&
+                frame.height() >= 64 && frame.height() <= anispaper::kMaxPictureSide) {
               QString bridgeError;
               qInfo().noquote() << "anispaper bridge resize" << entry->output
                                 << bridgeW << "x" << bridgeH << "->"
@@ -636,22 +821,16 @@ void RendererManager::createRenderer(Entry *entry, bool staticFallback) {
   if (entry->lastError == QStringLiteral("waiting for the graphical session DISPLAY")) {
     entry->lastError.clear();
   }
-  // Pause a freshly created renderer only when ITS output is the occluded one:
-  // gamingActive_ is now a session-wide summary, and a game or fullscreen
+  // Pause a freshly created renderer only when ITS output is: a fullscreen
   // window on the other screen must not freeze this one.
-  const bool pauseThisOutput =
-      gamingMode_ == QStringLiteral("on") ||
-      (gamingMode_ != QStringLiteral("off") &&
-       (coveredOutputs_.contains(entry->output) || steamGameRunning(gamingBlacklist_)));
-  if (pauseThisOutput && !staticFallback) {
-    renderer->pause();
-    entry->occluded = true;
+  if (!staticFallback) {
+    entry->pauseReason = pauseReasonFor(entry->output, gameRunning());
+    if (!entry->pauseReason.isEmpty()) renderer->pause();
   }
-  // A renderer may be intentionally paused before it emits ready when a game
-  // is already running (notably the native scene child).  Do not turn that
-  // deliberate pause into a watchdog crash; arm the startup deadline when
-  // Gaming Mode resumes the renderer instead.
-  if (!staticFallback && !entry->rendererReady && !entry->occluded) {
+  // A renderer may be intentionally paused before it emits ready (notably the
+  // native scene child).  Do not turn that deliberate pause into a watchdog
+  // crash; arm the startup deadline when it resumes instead.
+  if (!staticFallback && !entry->rendererReady && entry->pauseReason.isEmpty()) {
     entry->startupTimer->start(startupWindowMs(entry->spec, entry->sceneNativeUnsupported));
   }
 }
@@ -816,7 +995,13 @@ QJsonObject RendererManager::statusFor(const Entry *entry) const {
                 (entry->renderer && entry->renderer->isFallback()) ||
                     (!entry->renderer && bridgeFrame));
   result.insert(QStringLiteral("lastBackoffSeconds"), entry->lastBackoffSeconds);
-  result.insert(QStringLiteral("gamingPaused"), entry->occluded);
+  result.insert(QStringLiteral("gamingPaused"), !entry->pauseReason.isEmpty());
+  result.insert(QStringLiteral("paused"), !entry->pauseReason.isEmpty());
+  result.insert(QStringLiteral("pauseReason"),
+                entry->pauseReason.isEmpty() ? QJsonValue() : QJsonValue(entry->pauseReason));
+  result.insert(QStringLiteral("framePath"),
+                entry->renderer && entry->renderer->zeroCopy() ? QStringLiteral("dmabuf")
+                                                               : QStringLiteral("shm"));
   result.insert(QStringLiteral("bridge"), bridges_.statusFor(entry->output));
   return result;
 }

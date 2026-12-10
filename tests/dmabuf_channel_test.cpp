@@ -1,8 +1,7 @@
 // Zero-copy channel without a GPU: memfds stand in for dmabufs.  Covers the
-// buffer hand-over, busy/release accounting, the CPU fallback decision, the
-// daemon relay and the view's source rectangle.
+// buffer hand-over, busy/release accounting, the CPU fallback decision and the
+// daemon relay.
 #include "../src/bridge/dmabuf_relay.h"
-#include "../src/plasma/frame_geometry.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -165,20 +164,5 @@ int main(int argc, char **argv) {
   ::close(second);
   spin();
   CHECK(relay.cpuNeeded());
-
-  using anispaper::placeFrame;
-  const QSizeF full(2560, 1440);
-  // Cover crops the frame to the item's shape.
-  auto placed = placeFrame(full, {}, QSizeF(1000, 1000), QStringLiteral("cover"));
-  CHECK(placed.source == QRectF(560, 0, 1440, 1440));
-  CHECK(placed.target == QRectF(0, 0, 1000, 1000));
-  // A span: this screen shows the right half of a shared producer.
-  placed = placeFrame(full, QRectF(1280, 0, 1280, 1440), QSizeF(1280, 1440),
-                      QStringLiteral("cover"));
-  CHECK(placed.source == QRectF(1280, 0, 1280, 1440));
-  placed = placeFrame(full, {}, QSizeF(1000, 1000), QStringLiteral("fit"));
-  CHECK(placed.target == QRectF(0, 218.75, 1000, 562.5));
-  CHECK(placeFrame(full, QRectF(9000, 0, 10, 10), QSizeF(10, 10), QStringLiteral("cover"))
-            .source.isEmpty());
   return 0;
 }

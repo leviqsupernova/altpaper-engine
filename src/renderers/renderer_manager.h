@@ -2,6 +2,7 @@
 
 #include "../bridge/dmabuf_relay.h"
 #include "../bridge/frame_bridge.h"
+#include "../common/layout.h"
 #include "renderer.h"
 
 #include <QHash>
@@ -30,8 +31,18 @@ class RendererManager final : public QObject {
 
   bool apply(const QJsonObject &item, const QString &output,
              const RendererOptions &options, QString *error, int *errorCode);
-  QJsonObject stop(const QString &output);
+  // Only the reason "stopped" forgets the saved assignment.
+  QJsonObject stop(const QString &output,
+                   const QString &reason = QStringLiteral("stopped"));
+  // What the screen `output` shows: its picture, placed.
   QImage lastFrame(const QString &output) const;
+  // Which renderer feeds each screen and where the picture goes on it.
+  void setViews(const QHash<QString, anispaper::ScreenView> &views);
+  // The running renderer was made for another size (centre toggled, screens
+  // changed) and has to be applied again.
+  bool needsRestart(const QString &output) const;
+  // Outputs with a renderer, sorted.
+  QStringList outputs() const;
   bool safeMode(const QString &output) const;
   QString wallpaperId(const QString &output) const;
   QJsonObject status() const;
@@ -41,6 +52,13 @@ class RendererManager final : public QObject {
   // are normalized (trimmed, lowercased, 2..128 chars, max 64) here so a
   // one-char typo can never match the whole process table.
   void setGamingBlacklist(const QStringList &patterns);
+  // Pause rules (settings.paused, pauseOnFullscreen, pauseOnMaximized).  Screen
+  // off and session lock always pause.
+  void setPauseRules(bool userPaused, bool onFullscreen, bool onMaximized);
+  void setSessionLocked(bool locked);
+  void setMaximizedOutputs(const QStringList &outputs);
+  // Silences renderers without losing their volume.
+  void setMuted(bool muted);
   void setPlaybackOptions(int fps, double volume);
   // Fed by the KWin script over D-Bus (see packaging/kwin): the set of outputs
   // whose wallpaper is currently covered by a fullscreen (or maximized, when
@@ -68,9 +86,9 @@ class RendererManager final : public QObject {
     bool sceneNativeUnsupported = false;
     bool rendererReady = false;
     bool handlingFailure = false;
-    // Tracks whether this output's renderer is currently paused by gaming mode
-    // or occlusion, so refreshGamingState only issues real transitions.
-    bool occluded = false;
+    // Why this output's renderer is paused, empty while it runs, so that
+    // refreshGamingState only issues real transitions.
+    QString pauseReason;
     quint64 serial = 0;
     QString lastError;
   };
@@ -100,7 +118,20 @@ class RendererManager final : public QObject {
   static int scaledDelayMs(int seconds);
   static bool steamGameRunning(const QStringList &blacklist,
                                QString *reason = nullptr);
+  bool gameRunning(QString *reason = nullptr) const;
+  QString pauseReasonFor(const QString &output, bool game) const;
+  // Applies every pause rule to every renderer.
   void refreshGamingState();
+  // The renderer that feeds `output`: itself, or the shared one.
+  QString sourceFor(const QString &output) const;
+  // Why nothing of the renderer `output` can be seen (screen off, covering
+  // windows); empty while any screen it feeds shows it.
+  QString hiddenReason(const QString &output) const;
+  QString screenHiddenReason(const QString &screen) const;
+  // Largest frame among the screens one renderer feeds; empty when unknown.
+  QSize frameFor(const QString &output, bool wholePicture, bool *centre) const;
+  // Render size and picture cover for that frame.
+  static void sizeSpec(RendererSpec &spec, const QSize &frame, bool centre);
   QHash<QString, Entry *> byOutput_;
   QHash<QString, QSet<QString>> outputsByWallpaperId_;
   FrameBridgeManager bridges_;
@@ -114,4 +145,11 @@ class RendererManager final : public QObject {
   // Outputs the KWin script reports as covered; empty when nothing covers a
   // wallpaper.
   QSet<QString> coveredOutputs_;
+  QHash<QString, anispaper::ScreenView> views_;
+  QSet<QString> maximizedOutputs_;
+  bool userPaused_ = false;
+  bool pauseOnFullscreen_ = true;
+  bool pauseOnMaximized_ = false;
+  bool locked_ = false;
+  bool muted_ = false;
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../bridge/dmabuf_channel.h"
+#include "view_frames.h"
 
 #include <QQuickItem>
 #include <QSocketNotifier>
@@ -15,9 +16,6 @@
 class DmabufFrameItem : public QQuickItem {
   Q_OBJECT
   Q_PROPERTY(QString output READ output WRITE setOutput NOTIFY outputChanged)
-  // Part of the frame to show, in buffer pixels; empty means all of it.
-  Q_PROPERTY(QRectF sourceRect READ sourceRect WRITE setSourceRect NOTIFY sourceRectChanged)
-  Q_PROPERTY(QString fillMode READ fillMode WRITE setFillMode NOTIFY fillModeChanged)
   Q_PROPERTY(bool active READ active NOTIFY activeChanged)
   Q_PROPERTY(int frameWidth READ frameWidth NOTIFY frameSizeChanged)
   Q_PROPERTY(int frameHeight READ frameHeight NOTIFY frameSizeChanged)
@@ -28,18 +26,12 @@ class DmabufFrameItem : public QQuickItem {
 
   QString output() const { return output_; }
   void setOutput(const QString &output);
-  QRectF sourceRect() const { return sourceRect_; }
-  void setSourceRect(const QRectF &rect);
-  QString fillMode() const { return fillMode_; }
-  void setFillMode(const QString &mode);
   bool active() const { return active_; }
   int frameWidth() const { return width_; }
   int frameHeight() const { return height_; }
 
  signals:
   void outputChanged();
-  void sourceRectChanged();
-  void fillModeChanged();
   void activeChanged();
   void frameSizeChanged();
 
@@ -49,11 +41,7 @@ class DmabufFrameItem : public QQuickItem {
 
  private:
   using Ring = std::vector<anispaper::dmabuf::Buffer>;
-  struct Frame {
-    bool valid = false;
-    uint32_t generation = 0;
-    uint32_t index = 0;
-  };
+  using Frame = ViewFrames::Frame;
 
   void connectToProducer();
   void disconnectFromProducer();
@@ -64,11 +52,10 @@ class DmabufFrameItem : public QQuickItem {
   void drop();
 
   QString output_;
-  QString fillMode_ = QStringLiteral("cover");
-  QRectF sourceRect_;
   int socket_ = -1;
   std::unique_ptr<QSocketNotifier> notifier_;
   QTimer retry_;
+  QTimer idle_;  // runs while a frame waits to be drawn
 
   // Written on the GUI thread; updatePaintNode reads them while the GUI
   // thread is blocked, so no lock is needed.
@@ -76,8 +63,7 @@ class DmabufFrameItem : public QQuickItem {
   // The set being shown; kept so a rebuilt scene graph can import it again.
   std::shared_ptr<Ring> ring_;
   Ring partial_;
-  Frame pending_;
-  Frame shown_;
+  ViewFrames frames_;
   int width_ = 0;
   int height_ = 0;
   bool active_ = false;

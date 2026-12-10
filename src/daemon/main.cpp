@@ -1,5 +1,6 @@
 #include "../common/wayland_monitor.h"
 #include "plasma_wallpaper_activator.h"
+#include "layout_state.h"
 #include "plasma_login_manager.h"
 #include "plasma_login_wallpaper.h"
 #include "../renderers/renderer_child.h"
@@ -10,8 +11,12 @@
 #include <QCoreApplication>
 #include <QBuffer>
 #include <QCryptographicHash>
+#include <array>
 #include <QDBusConnection>
 #include <QDBusError>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -171,6 +176,10 @@ struct Settings {
   // Capped at 64 entries of 128 chars; patterns shorter than 2 chars are
   // dropped because they would match nearly every process.
   QStringList gamingBlacklist;
+  bool paused=false;
+  bool pauseOnFullscreen=true;
+  bool pauseOnMaximized=false;
+  bool muted=false;
   bool corrupt=false;
 };
 bool validGamingMode(const QString &value) {
@@ -191,6 +200,12 @@ bool parseGamingBlacklist(const QJsonValue &value, QStringList *out) {
   if (out) *out = patterns;
   return true;
 }
+std::array<std::pair<QString, bool *>, 4> pauseSettings(Settings &s) {
+  return {{{QStringLiteral("paused"), &s.paused},
+           {QStringLiteral("pauseOnFullscreen"), &s.pauseOnFullscreen},
+           {QStringLiteral("pauseOnMaximized"), &s.pauseOnMaximized},
+           {QStringLiteral("muted"), &s.muted}}};
+}
 QJsonObject asJson(const Settings&s) {
   QJsonArray roots;
   for(const auto&x:s.customFolders) roots.append(x);
@@ -205,6 +220,10 @@ QJsonObject asJson(const Settings&s) {
           {"retryQuota",s.retryQuota},
           {"gamingMode",s.gamingMode},
           {"gamingBlacklist",blacklist},
+          {"paused",s.paused},
+          {"pauseOnFullscreen",s.pauseOnFullscreen},
+          {"pauseOnMaximized",s.pauseOnMaximized},
+          {"muted",s.muted},
           {"wallpaper", QJsonObject{{"scaleMode", s.wallpaperScaleMode}}}};
 }
 
@@ -214,7 +233,7 @@ class SettingsStore {
     Settings s; QFile f(settingsPath()); if(!f.exists()) return s;
     if(!f.open(QIODevice::ReadOnly) || f.size()>5*1024*1024) return bad("settings unreadable or oversized");
     QJsonParseError e; auto d=QJsonDocument::fromJson(f.readAll(),&e); if(e.error!=QJsonParseError::NoError || !d.isObject()) return bad("settings corrupt: "+e.errorString());
-    auto o=d.object(); const QSet<QString> known{"customFolders","favorites","fpsCap","defaultVolume","retryQuota","gamingMode","gamingBlacklist","wallpaper"}; for(auto it=o.begin();it!=o.end();++it) if(!known.contains(it.key())) return bad("settings has unknown fields");
+    auto o=d.object(); const QSet<QString> known{"customFolders","favorites","fpsCap","defaultVolume","retryQuota","gamingMode","gamingBlacklist","paused","pauseOnFullscreen","pauseOnMaximized","muted","wallpaper"}; for(auto it=o.begin();it!=o.end();++it) if(!known.contains(it.key())) return bad("settings has unknown fields");
     if(!o.value("customFolders").isArray() || !integerJson(o.value("fpsCap"),1,240) || !o.value("defaultVolume").isDouble() || o.value("defaultVolume").toDouble()<0 || o.value("defaultVolume").toDouble()>1 || !integerJson(o.value("retryQuota"),0,10)) return bad("settings values invalid");
     if (o.contains("favorites") && !o.value("favorites").isArray()) return bad("settings favorites invalid");
     if (o.contains("gamingMode") &&
@@ -225,6 +244,11 @@ class SettingsStore {
       if (!parseGamingBlacklist(o.value("gamingBlacklist"), &patterns))
         return bad("settings gamingBlacklist invalid");
       s.gamingBlacklist = patterns;
+    }
+    for (const auto &[key, field] : pauseSettings(s)) {
+      if (!o.contains(key)) continue;
+      if (!o.value(key).isBool()) return bad("settings pause values invalid");
+      *field = o.value(key).toBool();
     }
     if (o.contains("wallpaper")) {
       const auto wallpaper=o.value("wallpaper");
@@ -257,6 +281,14 @@ class SettingsStore {
 };
 
 
+// ---- layout state (part of wallpapers.json) ----
+anispaper::LayoutState g_layout;
+
+QString fitForScaleMode(const QString &scaleMode) {
+  return scaleMode == QStringLiteral("cover") ? QStringLiteral("fill") : scaleMode;
+}
+// ---- end layout state ----
+
 QHash<QString, QString> loadWallpaperState(QHash<QString, QString> *identities) {
   QHash<QString, QString> state;
   QFile file(wallpaperStatePath());
@@ -276,11 +308,12 @@ QHash<QString, QString> loadWallpaperState(QHash<QString, QString> *identities) 
 
   const QJsonObject root = document.object();
   const int version = root.value("version").toInt(-1);
-  if ((version != 1 && version != 2) || !root.value("outputs").isObject()) {
+  if (version < 1 || version > 3 || !root.value("outputs").isObject()) {
     qWarning().noquote() << "wallpaper restore state has unsupported format; ignoring it";
     return {};
   }
 
+  g_layout.load(root);  // mode and placement, version 3
   const QJsonObject outputs = root.value("outputs").toObject();
   for (auto it = outputs.begin(); it != outputs.end(); ++it) {
     if (!it.value().isString()) continue;
@@ -316,7 +349,9 @@ bool saveWallpaperState(const QHash<QString, QString> &state,
   }
 
   QJsonObject root;
-  root.insert("version", 2);
+  root.insert("version", 3);
+  root.insert("mode", g_layout.mode);
+  root.insert("placement", g_layout.placementJson());
   root.insert("outputs", outputs);
   root.insert("identities", storedIdentities);
 
@@ -714,8 +749,29 @@ class GamingDbusAdaptor : public QObject {
     renderers_->setCoveredOutputs(outputs);
   }
 
+  // Outputs with a maximised window; settings.pauseOnMaximized decides.
+  void setMaximizedOutputs(const QStringList &outputs) {
+    if (!renderers_) return;
+    renderers_->setMaximizedOutputs(
+        graphicalSessionType() == QStringLiteral("x11") ? QStringList() : outputs);
+  }
+
  private:
   RendererManager *renderers_ = nullptr;
+};
+
+class SessionLockWatcher : public QObject {
+  Q_OBJECT
+
+ public:
+  explicit SessionLockWatcher(RendererManager *renderers, QObject *parent = nullptr)
+      : QObject(parent), renderers_(renderers) {}
+
+ public slots:
+  void setLocked(bool locked) { renderers_->setSessionLocked(locked); }
+
+ private:
+  RendererManager *renderers_;
 };
 
 class Daemon;
@@ -764,13 +820,18 @@ class Daemon : public QObject {
     settings_ = store_.load();
     renderers_->setGamingMode(settings_.gamingMode);
     renderers_->setGamingBlacklist(settings_.gamingBlacklist);
+    g_layout.defaultFit = fitForScaleMode(settings_.wallpaperScaleMode);
+    applyPauseSettings();
     savedWallpapers_ = loadWallpaperState(&savedWallpaperIdentities_);
+    startLayout();
     propertyOverrides_ = loadWallpaperProperties();
     registerGamingBus();
+    watchSessionLock();
     refreshAsync();
   }
 
   ~Daemon() {
+    if (stateTimer_.isActive()) saveState();
     // Disconnect callbacks first: a shutdown abort must not run the normal
     // disconnected lambda after the Client record has been reclaimed.
     for (auto *client : clients_) {
@@ -857,6 +918,32 @@ class Daemon : public QObject {
   // missing or busy session bus is logged and ignored rather than fatal.  When
   // registration fails the fullscreen watcher simply never reports, and Gaming
   // Mode falls back to Steam process detection alone.
+  void applyPauseSettings() {
+    renderers_->setPauseRules(settings_.paused, settings_.pauseOnFullscreen,
+                              settings_.pauseOnMaximized);
+    renderers_->setMuted(settings_.muted);
+  }
+
+  // The lock screen announces itself on the session bus.
+  void watchSessionLock() {
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    const QString service = QStringLiteral("org.freedesktop.ScreenSaver");
+    const QString path = QStringLiteral("/ScreenSaver");
+    lockWatcher_ = new SessionLockWatcher(renderers_, this);
+    bus.connect(service, path, service, QStringLiteral("ActiveChanged"),
+                lockWatcher_, SLOT(setLocked(bool)));
+    // The daemon may start while the session is already locked.
+    auto *query = new QDBusPendingCallWatcher(
+        bus.asyncCall(QDBusMessage::createMethodCall(service, path, service,
+                                                     QStringLiteral("GetActive"))),
+        this);
+    connect(query, &QDBusPendingCallWatcher::finished, this, [this, query] {
+      const QDBusPendingReply<bool> reply = *query;
+      if (reply.isValid()) renderers_->setSessionLocked(reply.value());
+      query->deleteLater();
+    });
+  }
+
   void registerGamingBus() {
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) {
@@ -951,6 +1038,191 @@ class Daemon : public QObject {
     QTimer::singleShot(delayMs, this, [this] { restoreSavedWallpapers(); });
   }
 
+  // ---- layout: one wallpaper on several screens, placement ----
+  void startLayout() {
+    stateTimer_.setSingleShot(true);
+    stateTimer_.setInterval(300);  // dragging sends many layout.set calls
+    connect(&stateTimer_, &QTimer::timeout, this, [this] { saveState(); });
+    layoutTimer_.setInterval(3000);  // screens plugged, unplugged or moved
+    connect(&layoutTimer_, &QTimer::timeout, this, [this] { refreshLayout(); });
+    layoutTimer_.start();
+    QTimer::singleShot(0, this, [this] { refreshLayout(); });
+  }
+
+  void saveState() {
+    stateTimer_.stop();
+    QString error;
+    if (!saveWallpaperState(savedWallpapers_, savedWallpaperIdentities_, &error))
+      qWarning().noquote() << "could not save wallpaper restore state:" << error;
+  }
+
+  // Tells the renderers and the views where pictures go.  Never restarts
+  // anything: see restartForLayout().
+  void applyViews() {
+    renderers_->setViews(g_layout.views(outputs_));
+    if (!g_layout.publish(runtimeDir(), outputs_))
+      qWarning().noquote() << "could not publish the screen layout";
+  }
+
+  void refreshLayout(const QJsonArray &outputs = listSessionOutputs()) {
+    // An empty list is the session not being ready, not "no screens".
+    if (outputs.isEmpty() || outputs == outputs_) return;
+    QStringList known;
+    for (const auto &value : std::as_const(outputs_)) known << value.toObject().value("name").toString();
+    outputs_ = outputs;
+    applyViews();
+    restartForLayout();
+    // A screen plugged in under clone or span still has Plasma's own wallpaper.
+    const bool added = std::any_of(outputs_.begin(), outputs_.end(), [&known](const QJsonValue &value) {
+      return !known.contains(value.toObject().value("name").toString());
+    });
+    QString error;
+    if (added && g_layout.shared() &&
+        renderers_->outputs().contains(anispaper::kSharedOutput) && !activatePlasma(&error))
+      qWarning().noquote() << "Plasma activation failed for a new screen:" << error;
+  }
+
+  RendererOptions rendererOptions() const {
+    return {qBound(1, settings_.fpsCap, 60), settings_.defaultVolume,
+            settings_.wallpaperScaleMode};
+  }
+
+  // Only "centre" and changed screens need a new renderer.
+  void restartForLayout() {
+    for (const QString &output : renderers_->outputs()) {
+      if (!renderers_->needsRestart(output)) continue;
+      const QJsonObject item = catalogItem(renderers_->wallpaperId(output));
+      QString error;
+      int code = 0;
+      if (item.isEmpty() || !renderers_->apply(item, output, rendererOptions(), &error, &code))
+        qWarning().noquote() << "layout re-apply failed" << output << error;
+    }
+  }
+
+  // Points the Plasma wallpaper of every screen at AnisPaper.
+  bool activatePlasma(QString *error) const {
+    if (!qEnvironmentVariableIsEmpty("ANISPAPER_TEST_OUTPUTS")) return true;
+    for (const auto &value : outputs_) {
+      PlasmaDbusTransport transport;
+      PlasmaWallpaperActivator activator(&transport);
+      PlasmaActivationPlan plan;
+      if (!activator.preflight(value.toObject().value("name").toString(),
+                               settings_.wallpaperScaleMode, &plan, error) ||
+          !PlasmaWallpaperActivator::mappingsMatchOutputs(plan.mappingsBefore, outputs_, error) ||
+          !activator.commit(plan, error)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // wallpaper.apply in clone and span.
+  bool applyShared(const QJsonObject &item, QString *error, int *code) {
+    refreshLayout();
+    if (!renderers_->apply(item, anispaper::kSharedOutput, rendererOptions(), error, code))
+      return false;
+    QString plasmaError;
+    if (!activatePlasma(&plasmaError)) {
+      const QString id = item.value("id").toString();
+      renderers_->stop(anispaper::kSharedOutput, QStringLiteral("layout"));
+      savedWallpapers_.insert(anispaper::kSharedOutput, id);
+      saveState();
+      *code = -32003;
+      *error = QStringLiteral("Plasma activation failed: %1").arg(plasmaError);
+      return false;
+    }
+    return true;
+  }
+
+  // Separate <-> shared: one renderer per screen, or one for all of them.
+  // False when the shared wallpaper could not be started.
+  bool switchRenderers(QString *error) {
+    const QStringList running = renderers_->outputs();
+    QHash<QString, QString> current;
+    for (const QString &output : running) current.insert(output, renderers_->wallpaperId(output));
+    for (const QString &output : running)
+      renderers_->stop(output, QStringLiteral("layout"));  // keeps what is saved
+    renderers_->setViews(g_layout.views(outputs_));
+
+    int code = 0;
+    bool ok = true;
+    if (g_layout.shared()) {
+      QString id;
+      // Prefer what the user is looking at now, leftmost screen first.
+      int left = std::numeric_limits<int>::max();
+      for (const auto &value : outputs_) {
+        const QJsonObject output = value.toObject();
+        const QString name = output.value("name").toString();
+        const int x = anispaper::LayoutState::geometry(output).x();
+        if (current.contains(name) && x < left) {
+          id = current.value(name);
+          left = x;
+        }
+      }
+      if (id.isEmpty()) id = savedWallpapers_.value(anispaper::kSharedOutput);
+      if (id.isEmpty() && !savedWallpapers_.isEmpty()) id = savedWallpapers_.cbegin().value();
+      const QJsonObject item = catalogItem(id);
+      if (!item.isEmpty() && !applyShared(item, error, &code)) {
+        qWarning().noquote() << "layout switch failed" << *error;
+        ok = false;
+      }
+    } else {
+      for (const auto &value : outputs_) {
+        const QString name = value.toObject().value("name").toString();
+        QString id = savedWallpapers_.value(name);
+        if (id.isEmpty()) id = current.value(anispaper::kSharedOutput);
+        const QJsonObject item = catalogItem(id);
+        QString screenError;  // one screen failing does not undo the switch
+        if (!item.isEmpty() &&
+            !renderers_->apply(item, name, rendererOptions(), &screenError, &code))
+          qWarning().noquote() << "layout switch failed" << name << screenError;
+      }
+    }
+    applyViews();
+    return ok;
+  }
+
+  // The screens are the cached ones: probing them blocks, and a dragged slider
+  // calls this continuously.  layoutTimer_ follows screen changes.
+  bool setLayout(const QJsonObject &params, QString *error) {
+    if (outputs_.isEmpty()) refreshLayout();
+    const anispaper::LayoutState before = g_layout;
+    if (!g_layout.patch(params, error, outputs_)) return false;
+    if (before.shared() != g_layout.shared()) {
+      if (!switchRenderers(error)) {
+        // Back to the old mode rather than a blank desktop.
+        g_layout = before;
+        QString ignored;
+        switchRenderers(&ignored);
+        return false;
+      }
+    } else {
+      applyViews();
+      restartForLayout();
+    }
+    stateTimer_.start();
+    return true;
+  }
+
+  void stopAll() {
+    for (const QString &output : renderers_->outputs()) renderers_->stop(output);
+    // The other layout mode keeps what it had.
+    const auto active = [](auto it) { return (it.key() == anispaper::kSharedOutput) == g_layout.shared(); };
+    savedWallpapers_.removeIf(active);
+    savedWallpaperIdentities_.removeIf(active);
+    saveState();
+  }
+
+  // The old global setting still works: it sets every screen's fit.
+  void setDefaultFit() {
+    g_layout.defaultFit = fitForScaleMode(settings_.wallpaperScaleMode);
+    for (auto &placement : g_layout.placement) placement.fit = g_layout.defaultFit;
+    applyViews();
+    restartForLayout();
+    stateTimer_.start();
+  }
+  // ---- end layout ----
+
   void restoreSavedWallpapers() {
     if (savedWallpapers_.isEmpty()) return;
 
@@ -965,6 +1237,18 @@ class Daemon : public QObject {
     for (auto it = assignments.cbegin(); it != assignments.cend(); ++it) {
       const QString savedOutput = it.key();
       const QString wallpaperId = it.value();
+
+      // The assignments of the other layout mode are kept, not restored.
+      const bool sharedEntry = savedOutput == anispaper::kSharedOutput;
+      if (sharedEntry != g_layout.shared()) continue;
+      if (sharedEntry) {
+        if (!renderers_->wallpaperId(savedOutput).isEmpty()) continue;
+        const QJsonObject item = catalogItem(wallpaperId);
+        QString sharedError;
+        int sharedCode = 0;
+        if (item.isEmpty() || !applyShared(item, &sharedError, &sharedCode)) ++pending;
+        continue;
+      }
 
       QString output = PlasmaWallpaperActivator::connectedOutputIdentity(savedOutput, outputs);
       if (output.isEmpty()) {
@@ -1392,7 +1676,9 @@ class Daemon : public QObject {
         if (it.key() != "favorites" && it.key() != "fpsCap" && it.key() != "defaultVolume" &&
             it.key() != "retryQuota" && it.key() != "wallpaper.scaleMode" &&
             it.key() != "wallpaper" && it.key() != "gamingMode" &&
-            it.key() != "gamingBlacklist") {
+            it.key() != "gamingBlacklist" && it.key() != "paused" &&
+            it.key() != "pauseOnFullscreen" && it.key() != "pauseOnMaximized" &&
+            it.key() != "muted") {
           fail(-32602, "unknown or immutable setting");
           return;
         }
@@ -1402,6 +1688,14 @@ class Daemon : public QObject {
         return;
       }
       Settings next = settings_;
+      for (const auto &[key, field] : pauseSettings(next)) {
+        if (!patch.contains(key)) continue;
+        if (!patch.value(key).isBool()) {
+          fail(-32602, key + " must be a boolean");
+          return;
+        }
+        *field = patch.value(key).toBool();
+      }
       if (patch.contains("favorites")) {
         const auto values = patch.value("favorites");
         if (!values.isArray()) {
@@ -1493,11 +1787,32 @@ class Daemon : public QObject {
       settings_.corrupt = false;
       renderers_->setGamingMode(settings_.gamingMode);
       renderers_->setGamingBlacklist(settings_.gamingBlacklist);
+      applyPauseSettings();
       renderers_->setPlaybackOptions(qBound(1, settings_.fpsCap, 60),
                                      settings_.defaultVolume);
+      if (patch.contains("wallpaper.scaleMode") || patch.contains("wallpaper")) setDefaultFit();
       reply(asJson(settings_));
       return;
     }
+    // ---- layout RPC ----
+    if (method == "layout.get") {
+      if (!requireObject()) return;
+      if (outputs_.isEmpty()) refreshLayout();
+      reply(g_layout.toJson(outputs_));
+      return;
+    }
+    if (method == "layout.set") {
+      QString layoutError;
+      if (!params.isObject()) {
+        fail(-32602, "invalid params");
+      } else if (!setLayout(params.toObject(), &layoutError)) {
+        fail(-32602, layoutError);
+      } else {
+        reply(g_layout.toJson(outputs_));
+      }
+      return;
+    }
+    // ---- end layout RPC ----
     if (method == "wallpaper.apply") {
       if (!params.isObject()) {
         fail(-32602, "invalid params");
@@ -1524,15 +1839,34 @@ class Daemon : public QObject {
                          .arg(item.value("dependency").toString()));
         return;
       }
+      // ---- layout: clone and span have one renderer for every screen ----
+      if (g_layout.shared()) {
+        QString sharedError;
+        int sharedCode = -32001;
+        if (!applyShared(item, &sharedError, &sharedCode)) {
+          fail(sharedCode, sharedError);
+          return;
+        }
+        reply(QJsonObject{{"id", idValue}, {"output", anispaper::kSharedOutput},
+                          {"safeMode", renderers_->safeMode(anispaper::kSharedOutput)}});
+        return;
+      }
+      if (output == anispaper::kSharedOutput) {
+        fail(-32602, "output * needs layout mode clone or span");
+        return;
+      }
+      // ---- end layout ----
       RendererOptions options{qBound(1, settings_.fpsCap, 60), settings_.defaultVolume,
                               settings_.wallpaperScaleMode};
       const QJsonArray sessionOutputs = listSessionOutputs();
+      refreshLayout(sessionOutputs);
       const QString connectedOutput = PlasmaWallpaperActivator::connectedOutputIdentity(
           output, sessionOutputs);
       PlasmaActivationPlan plasmaPlan;
       std::optional<PlasmaDbusTransport> plasmaTransport;
       std::optional<PlasmaWallpaperActivator> plasmaActivator;
-      if (!connectedOutput.isEmpty()) {
+      if (!connectedOutput.isEmpty() &&
+          qEnvironmentVariableIsEmpty("ANISPAPER_TEST_OUTPUTS")) {
         plasmaTransport.emplace();
         plasmaActivator.emplace(&*plasmaTransport);
         QString plasmaError;
@@ -1679,7 +2013,15 @@ class Daemon : public QObject {
         fail(-32602, "output is required");
         return;
       }
-      reply(renderers_->stop(params.toObject().value("output").toString()));
+      const QString stopOutput = params.toObject().value("output").toString();
+      // Clone and span have one picture: stopping any screen stops it.
+      if (stopOutput == anispaper::kSharedOutput || g_layout.shared()) {
+        const bool any = !renderers_->outputs().isEmpty();
+        stopAll();
+        reply(QJsonObject{{"output", stopOutput}, {"stopped", any}});
+        return;
+      }
+      reply(renderers_->stop(stopOutput));
       return;
     }
     if (method == "preview.frame") {
@@ -2003,6 +2345,9 @@ class Daemon : public QObject {
   Settings settings_;
   QHash<QString, QString> savedWallpapers_;
   QHash<QString, QString> savedWallpaperIdentities_;
+  QJsonArray outputs_;  // screens the layout was last computed for
+  QTimer stateTimer_;
+  QTimer layoutTimer_;
   QHash<QString, QJsonObject> propertyOverrides_;
   QJsonArray catalog_;
   QLocalServer server_;
@@ -2011,6 +2356,7 @@ class Daemon : public QObject {
   QThreadPool pool_;
   RendererManager *renderers_ = nullptr;
   GamingDbusAdaptor *gamingAdaptor_ = nullptr;
+  SessionLockWatcher *lockWatcher_ = nullptr;
   QHash<QString, QProcess *> steamInstalls_;
   bool scanning_ = false;
   bool queuedRefresh_ = false;

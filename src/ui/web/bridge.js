@@ -1,364 +1,1428 @@
 "use strict";
-// Bridge: Sparkling Summer look (index.html) <-> anis-paperd, over WebChannel.
-// The look file owns all markup, styling and animation.  This file only feeds
-// it real catalog/monitor data and forwards user intent to the daemon, so the
-// look can be replaced wholesale without touching daemon plumbing.
+// The page: draws the approved layout from what the client (anis-paper-ui) says,
+// over WebChannel.  Titles, tags, labels and errors come from the daemon or from
+// Steam: they only ever go in through textContent.
 
 (function () {
-  const A = window.anis;
-  if (!A) return;
-  const state = A.state;
-
-  // Deterministic fallback gradient for entries without a usable preview.
-  function hueGrad(id) {
-    let h = 0;
-    const s = String(id || "");
-    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
-    return ["hsl(" + h + " 45% 14%)", "hsl(" + ((h + 50) % 360) + " 65% 48%)"];
-  }
-
-  function typeOf(raw) {
-    return raw.type === "scene" || raw.type === "video" || raw.type === "web"
-      ? raw.type
-      : "image";
-  }
-
-  // rpc_client already rewrites catalog previews to the anispaper: scheme; the
-  // width hint keeps the decoded bitmap near its displayed size.
-  function sized(url, w) {
-    if (!url || url.indexOf("anispaper:") !== 0) return url || null;
-    return url + (url.indexOf("?") >= 0 ? "&" : "?") + "w=" + w;
-  }
-
-  function toItem(raw) {
-    return {
-      id: raw.id,
-      title: raw.title || raw.id,
-      type: typeOf(raw),
-      g: hueGrad(raw.id),
-      pv: sized(raw.preview, 640),
-      sub: typeOf(raw),
-      favorite: !!raw.favorite,
-      tags: Array.isArray(raw.tags) ? raw.tags : [],
-      properties: {},
-    };
-  }
+  const L = window.Logic;
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => [...document.querySelectorAll(s)];
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  const icon = (id) => document.getElementById(id).content.cloneNode(true);
+  const calm = matchMedia("(prefers-reduced-motion:reduce)");
+  const replay = (e, cls) => { e.classList.remove(cls); void e.offsetWidth; e.classList.add(cls); };
+  // Steam's resolution tags, in the mockup's shorter words.
+  const res = (r) => r.replace(/ x /, " × ").replace("Standard Definition", "SD")
+    .replace("Dynamic resolution", "Any size").replace("Other resolution", "Other size");
+  // An older daemon calls presets "unknown".  One that resolves them names each
+  // preset's parent, and then "unknown" is something else.
+  const typeName = (t) => (!t || t === "unknown"
+    ? (S.items.some((i) => i.dependency) ? "Other" : "Preset") : L.capital(String(t)));
+  const DEFAULT_PLACE = { fit: "fill", ox: 0, oy: 0 };
 
   let client = null;
+  const S = {
+    items: [], byId: new Map(), shown: [], sel: "", picked: false,
+    lib: { q: "", type: "", res: "", tags: new Set(), sort: "recent" },
+    ws: { q: "", type: "", res: "", tags: new Set(), sort: "", period: 7,
+          rating: new Set(["Everyone", "Questionable"]), asked: false },
+    groups: [], sortOptions: [],
+    monitors: [], renderers: [], target: "",
+    settings: {}, layout: null,
+    applying: false, failed: new Map(), dl: null, pending: null, got: new Set(),
+    page: "home",
+  };
 
-  function ingestCatalog(items) {
-    A.catalog.length = 0;
-    for (const raw of items || []) A.catalog.push(toItem(raw));
-    if (typeof A.renderLibrary === "function") A.renderLibrary();
-    if (typeof A.renderWorkshop === "function") A.renderWorkshop();
-    if (typeof A.renderProps === "function") A.renderProps();
-    if (!A.catalog.length) return;
-    if (!A.catalog.some((x) => x.id === state.selected)) {
-      // Prefer the wallpaper that is actually live on the current output so
-      // the UI opens showing what you have instead of the first catalog row.
-      const liveId =
-        state.applied && state.applied[state.out]
-          ? state.applied[state.out]
-          : null;
-      const target =
-        liveId && A.catalog.some((x) => x.id === liveId)
-          ? liveId
-          : A.catalog[0].id;
-      A.select(target);
-    } else {
-      A.renderStrip();
-    }
+  /* ---------- client calls ---------- */
+  let token = 1;
+  const waiting = new Map();
+  const call = (method, params) => new Promise((resolve) => {
+    waiting.set(token, resolve);
+    client.daemonCall(token++, method, params || {});
+  });
+  const picking = new Map();
+  const choose = (directory) => new Promise((resolve) => {
+    picking.set(token, resolve);
+    client.choosePath(token++, directory);
+  });
+
+  function toast(title, text) {
+    const t = $("#toast");
+    t.children[0].textContent = title;
+    t.children[1].textContent = text || "";
+    t.classList.add("on");
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => t.classList.remove("on"), 2600);
   }
 
-  // The look ships two hard-coded output buttons.  Rebind them to the real
-  // wl_output names instead of inventing markup the design did not specify.
-  function ingestMonitors(list) {
-    const names = (list || []).map((m) => m.name).filter(Boolean);
-    if (!names.length) return;
-    const row = A.$("#outRow");
-    if (row) {
-      row.innerHTML = "";
-      names.forEach(function (name, i) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "out" + (name === state.out || (!names.includes(state.out) && i === 0) ? " on" : "");
-        btn.dataset.out = name;
-        const sub = document.createElement("span");
-        sub.className = "sub";
-        sub.textContent = (name === state.out || (!names.includes(state.out) && i === 0)) ? "MAIN" : "STANDBY";
-        btn.appendChild(document.createTextNode(name));
-        btn.appendChild(sub);
-        row.appendChild(btn);
-      });
-    }
-    if (!names.includes(state.out)) A.setOut(names[0]);
-    for (const name of names) {
-      if (!(name in state.applied)) state.applied[name] = null;
-    }
+  // The daemon's and the client's own messages, in the page's words.
+  function explain(error) {
+    const known = [
+      [/^renderer unavailable: static/, "Still images are catalog previews, not live wallpapers."],
+      [/^renderer unavailable/, "That wallpaper has no usable renderer: damaged project or unsupported type."],
+      [/^safe mode active/, "Safe mode is on. Stop the wallpaper and apply it again."],
+      [/venció/, "The Steam sign-in timed out."],
+      [/^Steam no bajó/, "Steam did not download it. Keep the Steam client open with the account that owns Wallpaper Engine."],
+      [/^No se pudo preparar/, "The download folder could not be created."],
+      [/^No se pudo descargar/, "The wallpaper could not be downloaded."],
+      [/^anis-paperd no está/, "The AnisPaper service is not connected."],
+    ];
+    const hit = known.find(([pattern]) => pattern.test(error));
+    return hit ? hit[1] : String(error);
   }
 
-  function shortOut(name) {
-    if (typeof A.shortOut === "function") return A.shortOut(name);
-    if (!name) return "";
-    if (String(name).indexOf("HDMI") === 0) return "HDMI";
-    return name;
+  function downloadStatus(label) {
+    const known = [[/QR/, "Waiting for your phone"], [/^Preparando/, "Preparing"], [/^Conectando/, "Connecting to Steam"],
+      [/^Abrí/, "Open the Steam app"], [/^Iniciá/, "Sign in to the Steam client"],
+      [/Manage Downloads/, "Queued in Steam, see Manage Downloads"], [/^Listo/, "Done"]];
+    return (known.find(([pattern]) => pattern.test(label)) || [0, "Downloading"])[1];
   }
 
-  // Live renderer rows carry the measured fps of EVERY output.  The dock
-  // label is those numbers (DP-2 60 · HDMI 60); the slider stays the cap.
-  function ingestRenderers(list) {
-    const rows = [];
-    const parts = [];
-    for (const row of list || []) {
-      const name = row.output;
-      if (!name) continue;
-      const item = A.catalog.find((x) => x.id === row.wallpaperId);
-      state.applied[name] = item ? item.id : null;
-      const fps = typeof row.fps === "number" ? row.fps : 0;
-      const paused = !!row.gamingPaused;
-      rows.push({
-        id: row.wallpaperId,
-        title: item ? item.title : row.wallpaperId,
-        output: name,
-        fps: fps,
-        paused: paused,
-        running: row.state === "running",
-      });
-      parts.push(shortOut(name) + " " + (paused ? "—" : Math.round(fps)));
+  /* ---------- screens and what is on them ---------- */
+  // x, y and size in screen pixels.
+  function outputs() {
+    if (S.layout) {
+      return S.layout.outputs.map((o) => ({ name: o.name, x: o.x, y: o.y, w: o.width, h: o.height }));
     }
-    if (typeof A.setMeasuredFps === "function") {
-      A.setMeasuredFps(parts.join("  ") || "—", rows);
-    }
-    A.renderStrip();
-    // Refresh ON badges on the catalog/workshop grids in place so the user
-    // sees which wallpaper is live on each output.
-    if (typeof A.markLive === "function") A.markLive();
+    return L.apart(S.monitors.map((m) => {
+      const g = m.geometry || {};
+      // shortcut: monitor.list mixes logical positions with physical sizes, so
+      // scaled setups are approximate until layout.get replaces this.
+      const k = m.bufferScale || 1;
+      return { name: m.name, x: (g.x || 0) * k, y: (g.y || 0) * k, w: g.width || 1920, h: g.height || 1080,
+               current: m.currentWallpaperId || "" };
+    }));
+  }
+  const mode = () => (S.layout && outputs().length > 1 ? S.layout.mode : "separate");
+  // Clone and span have one renderer, "*", for every screen.
+  const rowOf = (name) => S.renderers.find((r) => r.output === name || r.output === "*");
+  const wallpaperOf = (name) =>
+    rowOf(name)?.wallpaperId || S.monitors.find((m) => m.name === name)?.currentWallpaperId || "";
+  const shownOn = (id) => outputs().filter((o) => wallpaperOf(o.name) === id).map((o) => o.name);
+  // A wallpaper that did not start: its renderer gave up (safe mode), or the
+  // daemon refused the last Apply.  The error is shown as the daemon wrote it.
+  const crashedOn = (id) => outputs().map((o) => o.name)
+    .filter((n) => rowOf(n)?.safeMode && wallpaperOf(n) === id);
+  const failureOf = (id) => {
+    const [name] = crashedOn(id);
+    if (!name) return S.failed.get(id) || "";
+    return rowOf(name).error || "The renderer stopped after repeated crashes.";
+  };
+  const isPaused = (row) => !!(row && (row.paused || row.gamingPaused));
+  const PAUSE_WHY = { user: "you paused it", fullscreen: "a window is fullscreen",
+                      maximized: "a window is maximised", game: "a game is running",
+                      "screen-off": "the screen is off", locked: "the screen is locked" };
+  // "Always pause" is reported as "game" with no game running.
+  const pauseWhy = (row) => (row?.pauseReason === "game" && client.gamingMode === "on"
+    ? "set to always pause" : PAUSE_WHY[row?.pauseReason] || "");
+  const fpsText = (row) => (!row ? "off" : !isPaused(row) ? Math.round(row.fps || 0) + " fps"
+    : pauseWhy(row) ? "paused: " + pauseWhy(row) : "paused");
+  const chosenOutput = () => {
+    const names = outputs().map((o) => o.name);
+    return names.includes(S.target) ? S.target : names[0] || "";
+  };
+  const every = () => (outputs().length === 2 ? "both screens" : "all screens");
+  const targetText = () => {
+    if (mode() === "separate") return chosenOutput();
+    return mode() === "span" ? every() + ", spanned" : every();
+  };
+
+  async function refreshStatus() {
+    const { result, error } = await call("status.get");
+    if (error) return;
+    S.renderers = result.renderers || [];
+    paintPlayback();
   }
 
-  window.anisOnShine = function (out, id) {
-    if (client) client.applyWallpaper(id, out);
-  };
-  window.anisOnCurtain = function (out) {
-    if (client) client.stopWallpaper(out);
-  };
-  window.anisOnFps = function (fps) {
-    if (client) client.fpsCap = fps;
-  };
-  window.anisOnVol = function (vol) {
-    if (client) client.volumePercent = vol;
-  };
-  window.anisOnGaming = function (on) {
-    // The dock switch is on/off.  On means "pause when a game is running"
-    // (daemon auto).  Off must be a hard off — never auto-detect Steam.
-    if (client) client.setGamingMode(on ? "auto" : "off");
-  };
-  window.anisOnBlacklist = function (list) {
-    if (client) client.setGamingBlacklist(Array.isArray(list) ? list : []);
-  };
-  window.anisOnProp = function (id, values) {
-    if (client) client.setWallpaperProperties(id, values);
-  };
+  async function apply() {
+    const item = S.byId.get(S.sel);
+    const output = mode() === "separate" ? chosenOutput() : "*";
+    if (!item || item.missingDependency || S.applying) return;
+    if (!output) { toast("No screen found", "The service reports no connected screen."); return; }
+    const where = targetText();
+    S.applying = true;
+    renderDetail();
+    const { error, code } = await call("wallpaper.apply", { id: item.id, output });
+    S.applying = false;
+    // Only the daemon's refusals describe the wallpaper: a lost or silent
+    // service has no code, and -32002 repeats the safe mode on the status row.
+    if (!error) S.failed.delete(item.id);
+    else if (code && code !== -32002) S.failed.set(item.id, String(error));
+    if (error) {
+      renderDetail();
+      toast("Could not apply", explain(error));
+      return;
+    }
+    toast("Applied to " + where, item.title);
+    await refreshStatus();
+    replay($("#dState"), "pop");
+    const badge = $$("#libGrid .badge").find((b) => b.parentNode.dataset.id === item.id);
+    if (badge) replay(badge, "pop");
+  }
 
-  if (typeof qt === "undefined" || !qt.webChannelTransport) return;
+  // The only thing that stops a wallpaper: a Stop button.
+  async function stopOutput(name) {
+    const { error } = await call("wallpaper.stop", { output: name });
+    if (error) { toast("Could not stop", explain(error)); return; }
+    toast("Stopped", name + " shows its last frame");
+    await refreshStatus();
+  }
 
-  new QWebChannel(qt.webChannelTransport, function (channel) {
-    client = channel.objects.client;
-    window.rpc = client;
+  /* ---------- navigation ---------- */
+  const FULL = ["workshop", "screens"], SIDE = ["options", "settings"];
+  function moveInk() {
+    const on = $("#nav button.on"), ink = $("#ink");
+    if (on) { ink.style.left = on.offsetLeft + "px"; ink.style.width = on.offsetWidth + "px"; }
+  }
+  let sheetOpener = null;  // focus goes back to it when the sheets close
+  function open(name) {
+    name = name || "home";
+    if (S.page === "options" && name !== "options") flushOptions();
+    if (S.page === "home" && name !== "home") sheetOpener = document.activeElement;
+    S.page = name;
+    [...FULL, ...SIDE].forEach((n) => $("#" + n).classList.toggle("open", n === name));
+    $("#home").inert = FULL.includes(name);
+    const navName = name === "options" ? "home" : name;
+    $$("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.open === navName));
+    moveInk();
+    if (name === "home" && sheetOpener) {
+      if (sheetOpener.isConnected && sheetOpener !== document.body) sheetOpener.focus();
+      sheetOpener = null;
+    }
+    if (!client) return;
+    if (name === "workshop" && !S.ws.asked) search(1);
+    if (name === "screens") { loadScreens(); requestAnimationFrame(() => drawScreens()); }
+    if (name === "options") loadOptions();
+    if (name === "settings") loadSettings();
+  }
 
-    const pullCatalog = function () {
-      client.catalogItems(function (items) {
-        ingestCatalog(items);
-        ingestMonitors(client.monitors);
-        ingestRenderers(client.liveRenderers);
-      });
+  /* ---------- cards, filters ---------- */
+  const sized = (url, w) =>
+    url && url.startsWith("anispaper:") ? url + (url.includes("?") ? "&" : "?") + "w=" + w : url || "";
+  function picture(cls, url, w) {
+    const img = el("img", cls);
+    img.alt = "";
+    if (url) img.src = sized(url, w);
+    return img;
+  }
+  function cardBody(card, preview, title, line) {
+    const img = picture("", preview, 320);
+    img.loading = "lazy";
+    const info = el("span", "info");
+    info.append(el("span", "ttl", title), el("span", "typ num", line));
+    card.append(img, el("span", "scrim"), info);
+  }
+
+  function libraryCard(item) {
+    const c = el("button", "card" + (item.id === S.sel ? " on" : ""));
+    c.type = "button";
+    c.dataset.id = item.id;
+    const missing = !!item.missingDependency;
+    c.classList.toggle("missing", missing);
+    cardBody(c, item.preview, item.title || item.id, typeLine(item));
+    paintBadge(c);
+    c.onclick = () => select(item.id);
+    c.ondblclick = () => { select(item.id); apply(); };
+    return c;
+  }
+  const typeLine = (item) => (item.missingDependency
+    ? "Needs Workshop item " + item.dependency
+    : typeName(item.type) + (item.resolution ? " · " + res(item.resolution) : ""));
+  function paintBadge(card) {
+    const id = card.dataset.id, on = shownOn(id), item = S.byId.get(id), why = failureOf(id);
+    if (item) {
+      card.querySelector(".typ").textContent = why || typeLine(item);
+      card.title = why;
+    }
+    const text = why ? "Failed" : on.length === 0 ? "" : on.length > 1 ? "On all screens" : "On " + on[0];
+    let badge = card.querySelector(".badge");
+    if (!text) { badge?.remove(); return; }
+    if (!badge) { badge = el("span", "badge"); card.append(badge); }
+    badge.textContent = text;
+    badge.classList.toggle("bad", !!why);
+  }
+
+  // Rebuilds a rail without losing the scroll position or the focused filter.
+  function rail(host, build) {
+    const top = host.scrollTop;
+    const focused = host.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+    host.textContent = "";
+    const group = (title) => host.append(el("h3", null, title));
+    const row = (key, on, label, count, click) => {
+      const b = el("button", "fbtn" + (on ? " on" : ""), label);
+      if (count != null) b.append(el("i", "num", String(count)));
+      b.dataset.k = key;
+      b.setAttribute("aria-pressed", on);
+      b.onclick = click;
+      host.append(b);
     };
-    pullCatalog();
-
-    const prevSelect = A.select;
-    A.select = function (id) {
-      if (typeof prevSelect === "function") prevSelect(id);
-      fetchItemProps(id);
+    const chips = (key, values, isOn, click, cls) => {
+      const box = el("div", "tags");
+      values.forEach((v) => {
+        const b = el("button", "tag" + (cls || "") + (isOn(v) ? " on" : ""), key === "res" ? res(v) : v);
+        b.dataset.k = key + v;
+        b.setAttribute("aria-pressed", isOn(v));
+        b.onclick = () => click(v);
+        box.append(b);
+      });
+      host.append(box);
     };
-    // Grid and shortcuts call the bare `select()` binding captured before
-    // this override existed, which bypassed the properties fetch above and
-    // left every clicked card with `properties: {}` ("no extra controls").
-    // Rebind the global so all selection paths go through the wrapper.
-    try { window.select = A.select; } catch (e) {}
-    window.anisFetchProps = fetchItemProps;
+    build({ group, row, chips });
+    host.scrollTop = top;
+    if (focused) [...host.querySelectorAll("[data-k]")].find((e) => e.dataset.k === focused)?.focus();
+  }
 
-    function fetchItemProps(id) {
-      if (!client || !id || typeof client.itemProperties !== "function") return;
-      const it = A.catalog.find(function (x) { return x.id === id; });
-      if (!it || it._propsLoading) return;
-      it._propsLoading = true;
-      client.itemProperties(id, function (props) {
-        it._propsLoading = false;
-        const found = A.catalog.find(function (x) { return x.id === id; });
-        if (found) found.properties = props && typeof props === "object" ? props : {};
-        if (typeof A.renderProps === "function") A.renderProps();
-      });
-    }
-    client.catalogChanged.connect(pullCatalog);
-    client.monitorsChanged.connect(function () {
-      ingestMonitors(client.monitors);
-    });
-    client.liveRenderersChanged.connect(function () {
-      ingestRenderers(client.liveRenderers);
-    });
-    client.toastChanged.connect(function () {
-      const msg = client.toast;
-      if (msg) A.toast("DAEMON", msg);
-    });
-    client.gamingActiveChanged.connect(function () {
-      // Active is a live pause, not the user preference.  Writing it back
-      // through setGaming used to persist gamingMode=on after a Steam launch.
-      if (typeof A.paintGamingActive === "function") {
-        A.paintGamingActive(!!client.gamingActive);
+  const toggle = (set, value) => (set.has(value) ? set.delete(value) : set.add(value));
+
+  function libraryRail() {
+    const f = S.lib, facets = L.facets(S.items, S.groups);
+    rail($("#homeRail"), ({ group, row, chips }) => {
+      group("Type");
+      row("type", !f.type, "All", S.items.length, () => filterLibrary(() => { f.type = ""; }));
+      facets.types.forEach(([type, n]) =>
+        row("type" + type, f.type === type, typeName(type), n, () => filterLibrary(() => { f.type = type; })));
+      if (facets.resolutions.length) {
+        group("Resolution");
+        chips("res", facets.resolutions, (r) => f.res === r,
+              (r) => filterLibrary(() => { f.res = f.res === r ? "" : r; }), " num");
       }
-    });
-    client.selectedOutputChanged.connect(function () {
-      const out = client.selectedOutput;
-      if (out && out !== state.out) A.setOut(out);
-    });
-
-    if (typeof client.fpsCap === "number") A.setFps(client.fpsCap);
-    if (typeof client.volumePercent === "number") A.setVol(client.volumePercent);
-    if (typeof A.paintGamingPref === "function") {
-      A.paintGamingPref((client.gamingMode || "auto") !== "off");
-    }
-    if (typeof A.paintBlacklist === "function") {
-      A.paintBlacklist(client.gamingBlacklist || []);
-    }
-    if (typeof A.paintGamingActive === "function") {
-      A.paintGamingActive(!!client.gamingActive);
-    }
-    client.gamingModeChanged.connect(function () {
-      if (typeof A.paintGamingPref === "function") {
-        A.paintGamingPref((client.gamingMode || "auto") !== "off");
+      if (facets.tags.length) {
+        group("Tags");
+        chips("tag", facets.tags, (t) => f.tags.has(t), (t) => filterLibrary(() => toggle(f.tags, t)));
       }
+      group("Sort by");
+      [["recent", "Recently added"], ["name", "Name"], ["type", "Type"]].forEach(([value, label]) =>
+        row("sort" + value, f.sort === value, label, null, () => filterLibrary(() => { f.sort = value; })));
     });
-    if (client.gamingBlacklistChanged && client.gamingBlacklistChanged.connect) {
-      client.gamingBlacklistChanged.connect(function () {
-        if (typeof A.paintBlacklist === "function") {
-          A.paintBlacklist(client.gamingBlacklist || []);
-        }
-      });
+  }
+
+  function activeBar(host, f, change) {
+    host.textContent = "";
+    const add = (label, clear) => {
+      const p = el("button", "pill", label);
+      p.append(icon("icoX"));
+      p.setAttribute("aria-label", "Remove filter " + label);
+      p.onclick = () => change(clear);
+      host.append(p);
+    };
+    if (f.type) add(typeName(f.type), () => { f.type = ""; });
+    if (f.res) add(res(f.res), () => { f.res = ""; });
+    f.tags.forEach((t) => add(t, () => f.tags.delete(t)));
+    if (host.children.length > 1) {
+      const c = el("button", "linkbtn", "Clear all");
+      c.onclick = () => change(() => clearFacets(f));
+      host.append(c);
+    }
+  }
+  const clearFacets = (f) => { f.type = ""; f.res = ""; f.tags.clear(); };
+
+  // The client does the filtering and sorting; the answer comes with catalogChanged.
+  let glideNext = false;
+  function filterLibrary(change, animate = true) {
+    change();
+    glideNext = animate;
+    pushFilters();
+    libraryRail();
+    activeBar($("#libActive"), S.lib, filterLibrary);
+  }
+  function pushFilters() {
+    const f = S.lib;
+    client.filter = f.q;
+    client.typeFilter = f.type;
+    client.resolutionFilter = f.res;
+    client.tagFilter = [...f.tags];
+    client.sortMode = f.sort;
+  }
+
+  const empty = (title, text, actions) => {
+    const e = el("div", "empty");
+    e.append(el("b", null, title), el("p", null, text));
+    const row = el("div", "acts");
+    (actions || []).forEach(([label, click, cls]) => {
+      const b = el("button", "btn" + (cls || ""), label);
+      b.onclick = click;
+      row.append(b);
+    });
+    e.append(row);
+    return e;
+  };
+
+  function searchWorkshopLikeLibrary() {
+    const f = S.lib, ws = S.ws;
+    Object.assign(ws, { q: f.q, type: f.type === "preset" ? "" : f.type && typeName(f.type), res: f.res,
+                        tags: new Set(f.tags) });
+    $("#wsQ").value = f.q;
+    ws.asked = true;  // the search below, not open()'s first one
+    open("workshop");
+    search(1);
+  }
+
+  function renderGrid() {
+    const g = $("#libGrid");
+    const f = S.lib;
+    const filtered = f.q || f.type || f.res || f.tags.size;
+    $("#libCount").textContent = filtered ? S.shown.length + " of " + S.items.length
+                                          : S.items.length + " wallpapers";
+    g.textContent = "";
+    if (S.shown.length) S.shown.forEach((item) => g.append(libraryCard(item)));
+    else if (filtered)
+      g.append(empty("Nothing in your library matches",
+        "Loosen a filter, or look in the Workshop with the same search and filters.",
+        [["Clear filters", () => { f.q = ""; $("#libQ").value = ""; filterLibrary(() => clearFacets(f)); }],
+         ["Search the Workshop", searchWorkshopLikeLibrary, " gold"]]));
+    else
+      g.append(empty("Your library is empty",
+        "Get a wallpaper from the Workshop, or add a folder of your own in Settings.",
+        [["Add folder", addFolder], ["Open the Workshop", () => open("workshop"), " gold"]]));
+  }
+
+  // Cards glide to their new place; an instant change where the API is missing.
+  // Only cards on screen take part, so a large library stays smooth.
+  const glideNames = new Map();
+  function nameCards() {
+    const view = $("#libGrid").getBoundingClientRect();
+    $$("#libGrid .card").forEach((c) => {
+      const box = c.getBoundingClientRect();
+      const id = c.dataset.id;
+      if (!glideNames.has(id)) glideNames.set(id, "c" + glideNames.size);
+      c.style.viewTransitionName = box.bottom > view.top && box.top < view.bottom ? glideNames.get(id) : "";
+    });
+  }
+  function glide(change) {
+    if (!document.startViewTransition || calm.matches) { change(); return; }
+    nameCards();
+    const transition = document.startViewTransition(() => { change(); nameCards(); });
+    transition.finished.finally(() => $$("#libGrid .card").forEach((c) => { c.style.viewTransitionName = ""; }));
+  }
+
+  function pickSelection() {
+    if (S.picked && S.byId.has(S.sel)) return;
+    const live = outputs().map((o) => wallpaperOf(o.name)).find((id) => S.byId.has(id));
+    S.sel = live || S.shown[0]?.id || S.items[0]?.id || "";
+  }
+
+  let pullQueued = false;
+  function pull() {
+    if (pullQueued) return;
+    pullQueued = true;
+    setTimeout(() => {
+      pullQueued = false;  // a change from here on needs its own pull
+      client.catalogItems((items) => client.visibleCatalogItems((shown) => {
+        S.items = items;
+        S.byId = new Map(items.map((item) => [item.id, item]));
+        S.shown = shown;
+        pickSelection();
+        const render = () => { renderGrid(); renderDetail(); };
+        libraryRail();
+        activeBar($("#libActive"), S.lib, filterLibrary);
+        if (glideNext) glide(render);
+        else render();
+        glideNext = false;
+        paintAvatar();
+      }));
+    }, 0);
+  }
+
+  /* ---------- detail panel ---------- */
+  function select(id) {
+    S.picked = true;
+    if (S.sel === id) return;
+    S.sel = id;
+    $$("#libGrid .card").forEach((c) => c.classList.toggle("on", c.dataset.id === id));
+    renderDetail(true);
+    if (S.page === "options") { flushOptions(); loadOptions(); }
+  }
+
+  function renderDetail(swap) {
+    const item = S.byId.get(S.sel);
+    $(".detail").hidden = !item;
+    if (!item) return;
+    const img = $("#dShot");
+    if (img.dataset.id !== item.id) {
+      if (item.preview) img.src = sized(item.preview, 640);
+      else img.removeAttribute("src");
+      img.dataset.id = item.id;
+      if (swap) replay(img, "swap");
+    }
+    $("#dTitle").textContent = item.title || item.id;
+    $("#dMeta").textContent = [typeName(item.type), item.resolution && res(item.resolution),
+      item.id.startsWith("steam:") && "Workshop " + item.id.slice(6)].filter(Boolean).join(" · ");
+    const tags = $("#dTags");
+    tags.textContent = "";
+    L.facets([item], S.groups).tags.forEach((t) => {
+      const b = el("button", "tag" + (S.lib.tags.has(t) ? " on" : ""), t);
+      b.title = "Show only " + t;
+      b.onclick = () => { filterLibrary(() => toggle(S.lib.tags, t)); renderDetail(); };
+      tags.append(b);
+    });
+    paintPlayback();
+  }
+
+  // Everything that follows the once-a-second status poll.
+  let screenRows = "";
+  function paintPlayback() {
+    const item = S.byId.get(S.sel);
+    const outs = outputs();
+    if (item) {
+      const on = shownOn(item.id);
+      const st = $("#dState");
+      const paused = on.length > 0 && on.every((n) => isPaused(rowOf(n)));
+      const crashed = crashedOn(item.id), failure = failureOf(item.id);
+      // One reason for all screens is said once; different ones per screen are on the screen rows.
+      const reasons = paused ? [...new Set(on.map((n) => pauseWhy(rowOf(n))))] : [];
+      const text = crashed.length ? "Did not start on " + crashed.join(" and ")
+        : on.length ? (paused ? "Paused on " : "Playing on ") + on.join(" and ")
+          + (reasons.length === 1 && reasons[0] ? ": " + reasons[0] : "") : "Not on a screen";
+      if (st.textContent !== text) {
+        st.textContent = "";
+        st.className = "state" + (crashed.length ? " bad" : on.length ? "" : " idle");
+        if (on.length && !crashed.length) st.append(el("span", "dot"));
+        st.append(el("span", null, text));
+      }
+      const targets = mode() === "separate" ? [chosenOutput()] : outs.map((o) => o.name);
+      const done = outs.length > 0 && targets.every((n) => on.includes(n));
+      const missing = !!item.missingDependency;
+      const why = $("#dWhy");
+      why.textContent = missing
+        ? "This preset needs Workshop item " + item.dependency + ", which is not installed." : failure;
+      why.hidden = !why.textContent;
+      $(".acts [data-open=options]").disabled = missing;
+      const button = $("#applyBtn");
+      // Applying again is refused until the screen row below is stopped.
+      const stuck = targets.some((n) => crashed.includes(n));
+      button.textContent = stuck ? "Did not start" : missing ? "Unavailable"
+        : done ? "Applied" : outs.length ? "Apply to " + targetText() : "Apply";
+      button.disabled = stuck || missing || done || S.applying || !outs.length;
+      button.className = "btn big" + (stuck || done || missing ? "" : " gold");
     }
 
-    function workshopOwned(id, item) {
-      const sid = String(id || "");
-      if (!sid) return false;
-      if (item && (item.installed === true || item.installed === "true")) return true;
-      return A.catalog.some(function (c) {
-        const cid = String(c.id || "");
-        return cid === "steam:" + sid || cid === sid;
+    const key = JSON.stringify([[...S.failed], outs.map((o) => [o.name, wallpaperOf(o.name), !!rowOf(o.name),
+      !!rowOf(o.name)?.safeMode, S.byId.get(wallpaperOf(o.name))?.title])]);
+    const box = $("#dScreens");
+    if (key !== screenRows) {
+      screenRows = key;
+      box.textContent = "";
+      outs.forEach((o) => {
+        const id = wallpaperOf(o.name), there = S.byId.get(id);
+        const row = el("div", "orow");
+        row.dataset.out = o.name;
+        const mid = el("div");
+        mid.style.minWidth = 0;
+        mid.append(el("b"), el("span", null, there ? there.title : id || "Nothing playing"));
+        const stop = el("button", "btn", "Stop");
+        stop.disabled = !id;
+        stop.onclick = () => stopOutput(o.name);
+        row.append(picture("thumb", there?.preview, 160), mid, stop);
+        box.append(row);
       });
+      if (!outs.length) box.append(el("p", "ds", "No screen is connected."));
+      $$("#libGrid .card").forEach(paintBadge);
+      paintAvatar();
     }
+    box.querySelectorAll(".orow").forEach((row) => {
+      row.querySelector("b").textContent = row.dataset.out + " · " + fpsText(rowOf(row.dataset.out));
+    });
+    if (S.page === "screens") drawScreens();
+    if (S.page === "settings") paintFrames();
+  }
 
-    function ingestWorkshop() {
-      if (!A.workshop) return;
-      A.workshop.length = 0;
-      const items = client.workshopItems || [];
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        const type =
-          item.type === "scene" || item.type === "video" || item.type === "web"
-            ? item.type
-            : "image";
-        A.workshop.push({
-          id: String(item.id),
-          title: item.title || item.id,
-          type: type,
-          pv: item.preview || null,
-          rating: String(item.rating || "everyone").toLowerCase(),
-          installed: workshopOwned(item.id, item),
-          g: hueGrad(item.id),
+  function paintAvatar() {
+    const first = outputs()[0];
+    const url = first && S.byId.get(wallpaperOf(first.name))?.preview;
+    const src = url ? sized(url, 160) : "qrc:/anis-star.png";
+    const avatar = $("#avatar");
+    if (avatar.getAttribute("src") !== src) avatar.src = src;
+  }
+
+  /* ---------- Workshop ---------- */
+  const SORT_NAMES = { trend: "Trending", mostrecent: "Most recent", totaluniquesubscribers: "Most subscribed",
+                       toprated: "Top rated", textsearch: "Best match" };
+  const PERIOD_NAMES = { 1: "Today", 7: "This week", 30: "This month", 90: "Three months", 180: "Six months",
+                         365: "This year" };
+  const groupTags = (category) => S.groups.find((g) => g.category === category)?.tags || [];
+
+  function search(page) {
+    const f = S.ws;
+    f.asked = true;
+    client.searchWorkshop(f.q, page, [...f.rating].join(",").toLowerCase(),
+                          [f.type, f.res, ...f.tags].filter(Boolean), f.sort, f.period);
+    renderWorkshopFilters();
+  }
+  const changeSearch = (change) => { change(); search(1); };
+
+  function renderWorkshopFilters() {
+    const f = S.ws;
+    rail($("#wsRail"), ({ group, row, chips }) => {
+      group("Sort by");
+      const sort = f.sort || (f.q ? "textsearch" : "trend");
+      S.sortOptions.filter((o) => o.id !== "textsearch" || f.q).forEach((o) => {
+        row("sort" + o.id, sort === o.id, SORT_NAMES[o.id] || o.label, null,
+            () => changeSearch(() => { f.sort = o.id === "textsearch" ? "" : o.id; }));
+      });
+      const periods = S.sortOptions.find((o) => o.id === sort)?.periods;
+      if (periods) {
+        const select = el("select", "sel");
+        select.setAttribute("aria-label", "Trending period");
+        select.dataset.k = "period";
+        periods.forEach((days) => {
+          const option = el("option", null, PERIOD_NAMES[days] || days + " days");
+          option.value = days;
+          option.selected = f.period === days;
+          select.append(option);
         });
+        select.onchange = () => changeSearch(() => { f.period = Number(select.value); });
+        $("#wsRail").append(select);
       }
-      if (typeof A.renderWorkshop === "function") A.renderWorkshop();
-    }
-
-    function ratingsCsv() {
-      return typeof A.ratingsCsv === "function" ? A.ratingsCsv() : "everyone,questionable";
-    }
-
-    function workshopQuery() {
-      const el = A.$("#wsQ");
-      return ((el && el.value) || "").trim();
-    }
-
-    const runWorkshopSearch = function (page) {
-      client.searchWorkshop(workshopQuery(), page || 1, ratingsCsv());
-    };
-
-    client.workshopBusyChanged.connect(function () {
-      if (typeof A.renderWorkshop === "function") A.renderWorkshop();
+      group("Type");
+      row("type", !f.type, "All", null, () => changeSearch(() => { f.type = ""; }));
+      groupTags("Type").filter((t) => t !== "Application").forEach((t) =>
+        row("type" + t, f.type === t, t, null, () => changeSearch(() => { f.type = t; })));
+      group("Resolution");
+      chips("res", groupTags("Resolution"), (r) => f.res === r,
+            (r) => changeSearch(() => { f.res = f.res === r ? "" : r; }), " num");
+      group("Tags");
+      chips("tag", [...groupTags("Genre"), ...groupTags("Miscellaneous")], (t) => f.tags.has(t),
+            (t) => changeSearch(() => toggle(f.tags, t)));
+      group("Age rating");
+      ["Everyone", "Questionable", "Mature"].forEach((r) =>
+        row("rating" + r, f.rating.has(r), r, null, () => changeSearch(() => toggle(f.rating, r))));
     });
-    client.workshopErrorChanged.connect(function () {
-      if (typeof A.renderWorkshop === "function") A.renderWorkshop();
+    activeBar($("#wsActive"), f, changeSearch);
+  }
+
+  const inLibrary = (item) => item.installed || S.got.has(item.id) || S.byId.has("steam:" + item.id);
+
+  function workshopCard(item) {
+    const c = el("div", "card");
+    c.dataset.id = item.id;
+    const resolution = (item.tags || []).find((t) => groupTags("Resolution").includes(t));
+    cardBody(c, item.preview, item.title,
+             (item.type === "static" ? "Image" : typeName(item.type)) + (resolution ? " · " + res(resolution) : ""));
+    const get = el("button", "get");
+    get.type = "button";
+    get.onclick = () => startGet(item);
+    const bar = el("span", "cardbar");
+    bar.append(el("i"));
+    c.append(get, bar);
+    paintGet(c, item);
+    return c;
+  }
+  function paintGet(card, item) {
+    const busy = S.dl?.id === item.id;
+    const have = !busy && inLibrary(item);
+    const get = card.querySelector(".get");
+    get.textContent = busy ? "Getting" : have ? "In library" : "Get";
+    get.disabled = busy || have;
+    card.classList.toggle("loading", busy);
+  }
+
+  let wsQueued = false, wsItems = [];
+  function renderWorkshop() {
+    if (wsQueued) return;
+    wsQueued = true;
+    setTimeout(() => {
+      wsQueued = false;
+      const f = S.ws;
+      wsItems = client.workshopItems || [];
+      const busy = client.workshopBusy, error = client.workshopError;
+      const page = client.workshopPage, pages = client.workshopPageCount;
+      $("#wsPage").textContent = "Page " + page + " of " + pages;
+      $("#wsPrev").disabled = busy || page <= 1;
+      $("#wsNext").disabled = busy || page >= pages;
+      const grid = $("#wsGrid");
+      grid.textContent = "";
+      if (busy) grid.append(empty("Searching the Workshop", "Asking Steam for page " + page + "."));
+      else if (/^Sin resultados/.test(error))
+        grid.append(empty("The Workshop has nothing for this search",
+          "Fewer tags or another resolution usually helps. Mature items stay hidden until you turn that rating on.",
+          [["Clear filters", () => { f.q = ""; $("#wsQ").value = ""; changeSearch(() => clearFacets(f)); }]]));
+      else if (/^Activá/.test(error))
+        grid.append(empty("No age rating is on", "Turn on Everyone, Questionable or Mature."));
+      else if (error)
+        grid.append(empty("Steam did not answer", error, [["Try again", () => search(page)]]));
+      else wsItems.forEach((item) => grid.append(workshopCard(item)));
+      grid.scrollTop = 0;
+      syncDownload();
+    }, 0);
+  }
+
+  /* ---------- download ---------- */
+  function paintCards() {
+    $$("#wsGrid .card").forEach((c) => {
+      const item = wsItems.find((i) => i.id === c.dataset.id);
+      if (item) paintGet(c, item);
     });
-    client.workshopItemsChanged.connect(ingestWorkshop);
-    client.workshopPageChanged.connect(function () {
-      if (typeof A.renderWorkshop === "function") A.renderWorkshop();
-    });
+  }
 
-    const wsGo = A.$("#wsQ");
-    if (wsGo) {
-      wsGo.addEventListener("keydown", function (e) {
-        if (e.key !== "Enter") return;
-        e.preventDefault();
-        runWorkshopSearch(1);
-      });
-    }
-    const goWs = function (delta) {
-      const page = Math.max(1, (client.workshopPage || 1) + delta);
-      const pages = Math.max(page, client.workshopPageCount || 1);
-      if (delta > 0 && (client.workshopPage || 1) >= pages) return;
-      runWorkshopSearch(page);
-    };
-    const wsPrev = document.getElementById("wsPrev");
-    if (wsPrev) wsPrev.onclick = function () { goWs(-1); };
-    const wsNext = document.getElementById("wsNext");
-    if (wsNext) wsNext.onclick = function () { goWs(1); };
-
-    const wsGrid = A.$("#wsGrid");
-    if (wsGrid) {
-      wsGrid.addEventListener("click", function (e) {
-        const sub = e.target.closest("[data-sub]");
-        if (!sub) return;
-        const id = sub.dataset.sub;
-        if (!id) return;
-        e.preventDefault();
-        e.stopPropagation();
-        client.subscribeWorkshop(id);
-      });
-    }
-
-    const workshopNav = document.querySelector('[data-nav="workshop"]');
-    if (workshopNav) {
-      workshopNav.addEventListener("click", function () {
-        if (!client.workshopBusy && !(client.workshopItems && client.workshopItems.length))
-          runWorkshopSearch(1);
-      });
-    }
-
-    const syncDownload = function () {
-      const bar = A.$("#dlBar");
-      if (!bar) return;
-      const on = !!client.downloadActive;
-      bar.classList.toggle("on", on);
-      const pct = Number(client.downloadPercent);
-      bar.classList.toggle("indet", on && pct < 0);
-      const fill = A.$("#dlFill");
-      if (fill) fill.style.width = !on || pct < 0 ? "34%" : pct + "%";
-      const lab = A.$("#dlLabel");
-      if (lab) lab.textContent = client.downloadLabel || "Descargando…";
-      const num = A.$("#dlPct");
-      if (num) num.textContent = !on || pct < 0 ? "" : pct + "%";
-    };
-    if (client.downloadChanged) client.downloadChanged.connect(syncDownload);
+  function startGet(item) {
+    S.dl = S.pending = item;
+    client.subscribeWorkshop(item.id);
+    paintCards();
     syncDownload();
+  }
 
-    ingestWorkshop();
+  function syncDownload() {
+    const on = !!S.dl && client.downloadActive;
+    $("#dlbar").classList.toggle("on", on);
+    if (!on) return;
+    const percent = client.downloadPercent;
+    $("#dlName").textContent = S.dl.title;
+    $("#dlFill").style.width = Math.max(0, percent) + "%";
+    $("#dlPct").textContent = percent < 0 ? downloadStatus(client.downloadLabel)
+      : percent + "%" + (S.dl.fileSize ? " of " + Math.max(1, Math.round(S.dl.fileSize / 1048576)) + " MB" : "");
+    $$("#wsGrid .card.loading .cardbar i").forEach((i) => { i.style.width = Math.max(0, percent) + "%"; });
+  }
+
+  function finishDownload(id) {
+    if (S.dl?.id === id) S.dl = null;
+    paintCards();
+    syncDownload();
+  }
+
+  /* ---------- Steam login ---------- */
+  const loginOpen = () => $("#login").classList.contains("open");
+  let countdown, loginOpener = null;
+
+  function drawQr(rows) {
+    const svg = $("#qrSvg");
+    svg.textContent = "";
+    if (!rows || !rows.length) return;
+    let d = "";
+    rows.forEach((row, y) => {
+      for (let x = 0; x < row.length; x++) if (row[x] === "1") d += "M" + x + " " + y + "h1v1h-1z";
+    });
+    svg.setAttribute("viewBox", "0 0 " + rows.length + " " + rows.length);
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("fill", "#0c1418");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+
+  const LOGIN = {
+    waiting: [null, null],
+    approved: ["Signed in. Your download starts now.", null],
+    expired: ["This code was not scanned in time.", "Show a new code"],
+    notowned: ["This Steam account does not own Wallpaper Engine, so Steam refuses the download. Sign in with the account that bought it.", "Use another account"],
+    offline: ["Steam did not answer. Check the internet connection, then try again.", "Try again"],
+  };
+
+  function setLogin(state) {
+    const [text, retry] = LOGIN[state];
+    $("#login").dataset.state = state;
+    const status = $("#loginStatus");
+    status.textContent = "";
+    status.classList.toggle("err", state === "notowned" || state === "offline");
+    clearInterval(countdown);
+    if (state !== "waiting") status.append(el("span", null, text));
+    else if (client.steamLoginUrl) {
+      // Steam rotates the code about every 30 seconds.
+      let left = 30;
+      const clock = el("b", "num", "0:30");
+      const line = el("span", null, "Waiting for your phone. A new code appears in ");
+      line.append(clock, ".");
+      status.append(el("span", "dot"), line);
+      countdown = setInterval(() => {
+        left = Math.max(0, left - 1);
+        clock.textContent = "0:" + String(left).padStart(2, "0");
+      }, 1000);
+    } else status.append(el("span", "dot"), el("span", null, "Getting a code from Steam."));
+    const alt = $("#loginAlt");
+    alt.hidden = !retry;
+    alt.textContent = retry || "";
+    $("#loginCancel").textContent = state === "approved" ? "Done" : "Cancel";
+  }
+
+  function openLogin(state) {
+    const was = loginOpen();
+    $("#veil").classList.add("on");
+    $("#login").classList.add("open");
+    setLogin(state);
+    if (!was) { loginOpener = document.activeElement; $("#loginCancel").focus(); }
+  }
+
+  function closeLogin() {
+    if (!loginOpen()) return;
+    const waitingForPhone = $("#login").dataset.state === "waiting";
+    $("#veil").classList.remove("on");
+    $("#login").classList.remove("open");
+    clearInterval(countdown);
+    if (waitingForPhone) client.cancelDownload();
+    // Back to what opened it.  Get disables itself, so focus may already be lost:
+    // then the Workshop search.
+    const opener = loginOpener;
+    const back = opener?.isConnected && !opener.disabled && opener !== document.body ? opener : $("#wsQ");
+    loginOpener = null;
+    back.focus();
+  }
+
+  function retryLogin() {
+    if (!S.pending) return;
+    drawQr(null);
+    openLogin("waiting");
+    // The client may still be waiting on the Steam app for this id and would
+    // ignore the request; cancel first, so a new code is asked for.
+    const item = S.pending;
+    client.cancelDownload(() => startGet(item));
+  }
+
+  /* ---------- Screens ---------- */
+  const nodes = new Map();
+  const placeKey = () => (mode() === "separate" ? chosenOutput() : mode());
+  const placeOf = (key) => ({ ...DEFAULT_PLACE, ...(S.layout?.placement?.[key] || {}) });
+
+  let layoutTimer, layoutPatch = {}, layoutBusy = false;
+  function setPlacement(change, ease) {
+    const key = placeKey();
+    if (!S.layout || !key) return;
+    const next = { ...placeOf(key), ...change };
+    (S.layout.placement ||= {})[key] = next;
+    layoutPatch[key] = next;
+    layoutBusy = true;
+    clearTimeout(layoutTimer);
+    layoutTimer = setTimeout(async () => {
+      const placement = layoutPatch;
+      layoutPatch = {};
+      const { result, error } = await call("layout.set", { placement });
+      layoutBusy = Object.keys(layoutPatch).length > 0;
+      if (error) toast("Could not change placement", explain(error));
+      else if (!layoutBusy) S.layout = result;
+    }, 150);
+    drawScreens(ease);
+  }
+
+  async function loadScreens() {
+    const monitors = await call("monitor.list");
+    if (!monitors.error) S.monitors = monitors.result || [];
+    const layout = await call("layout.get");
+    // Only "method not found" means no placement; a passing error keeps the last layout.
+    if (!layoutBusy && (!layout.error || layout.code === -32601)) S.layout = layout.error ? null : layout.result;
+    renderDetail();
+    drawScreens();
+  }
+
+  function drawScreens(ease) {
+    const canvas = $("#canvas"), W = canvas.clientWidth, H = canvas.clientHeight;
+    if (!W || !H) return;
+    const outs = outputs(), m = mode(), can = !!S.layout, chosen = chosenOutput();
+    canvas.classList.toggle("ease", !!ease && !calm.matches);
+    const minX = Math.min(...outs.map((o) => o.x)), minY = Math.min(...outs.map((o) => o.y));
+    const bx = Math.max(...outs.map((o) => o.x + o.w)) - minX, by = Math.max(...outs.map((o) => o.y + o.h)) - minY;
+    const k = Math.min((W - 72) / bx, (H - 56) / by), offx = (W - bx * k) / 2, offy = (H - by * k) / 2;
+    const rect = (o) => ({ x: offx + (o.x - minX) * k, y: offy + (o.y - minY) * k, w: o.w * k, h: o.h * k });
+    const union = { x: offx, y: offy, w: bx * k, h: by * k };
+    const webOf = (o) => L.webPicture(m === "span" ? [[bx, by]]
+      : (m === "clone" ? outs : [o]).map((s) => [s.w, s.h]));
+    let slack = { sx: false, sy: false };
+    for (const [name, node] of nodes) if (!outs.some((o) => o.name === name)) { node.remove(); nodes.delete(name); }
+    outs.forEach((o) => {
+      let d = nodes.get(o.name);
+      if (!d) {
+        d = el("div", "mon");
+        const tag = el("span", "tagname", o.name);
+        tag.append(el("small", "num"));
+        const im = el("img");
+        im.alt = "";
+        im.draggable = false;
+        d.append(im, tag);
+        canvas.append(d);
+        nodes.set(o.name, d);
+      }
+      d.querySelector("small").textContent = o.w + " × " + o.h;
+      const id = wallpaperOf(o.name), item = S.byId.get(id);
+      const p = placeOf(m === "separate" ? o.name : m), frame = m === "span" ? union : rect(o);
+      const web = item?.type === "web" ? webOf(o) : null;
+      const r = rect(o), g = L.place(frame, web?.size || L.size(item?.resolution) || [o.w, o.h], p, k);
+      const sel = m !== "separate" || o.name === chosen;
+      d.classList.toggle("sel", sel);
+      Object.assign(d.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" });
+      const im = d.querySelector("img");
+      const src = item?.preview ? sized(item.preview, 640) : "";
+      if (im.dataset.src !== src) { if (src) im.src = src; else im.removeAttribute("src"); im.dataset.src = src; }
+      Object.assign(im.style, { left: g.x - r.x + "px", top: g.y - r.y + "px", width: g.w + "px",
+                                height: g.h + "px", objectFit: !web && p.fit === "stretch" ? "fill" : "cover" });
+      if (sel && item && !web?.fixed) slack = g;
+      d.classList.toggle("fixed", !can || !!web?.fixed);
+      d.onpointerdown = (e) => {
+        if (m === "separate" && chosen !== o.name) {
+          S.target = o.name;
+          drawScreens();
+          renderDetail();
+          return;
+        }
+        if (!can || !item || web?.fixed) return;
+        const sx = e.clientX, sy = e.clientY, from = { x: p.ox, y: p.oy };
+        const clamp = (v) => Math.max(-1, Math.min(1, v));
+        d.setPointerCapture(e.pointerId);
+        d.classList.add("dragging");
+        d.onpointermove = (ev) => {
+          const rx = frame.w - g.w, ry = frame.h - g.h, change = {};
+          if (Math.abs(rx) > 1) change.ox = clamp(from.x + ((ev.clientX - sx) / rx) * 2);
+          if (Math.abs(ry) > 1) change.oy = clamp(from.y + ((ev.clientY - sy) / ry) * 2);
+          setPlacement(change);
+        };
+        d.onpointerup = d.onpointercancel = () => { d.onpointermove = null; d.classList.remove("dragging"); };
+      };
+    });
+
+    const key = m === "separate" ? chosen : m, p = placeOf(key);
+    const id = wallpaperOf(chosen), item = S.byId.get(id);
+    $("#plTitle").textContent = item ? item.title : id || "Nothing playing";
+    const native = L.size(item?.resolution);
+    const where = m === "separate" ? "shown on " + chosen
+      : m === "span" ? "spread over " + every() + " (" + bx + " × " + by + ")" : "shown on each screen";
+    $("#plNative").textContent = !chosen ? "" : native
+      ? "Made for " + native[0] + " × " + native[1] + ", " + where : L.capital(where);
+    const target = outs.find((o) => o.name === chosen);
+    const fixed = item?.type === "web" && !!target && webOf(target).fixed;
+    const usable = can && !!chosen && !fixed;  // placement belongs to the screen, playing or not
+    $$("#fitSeg button").forEach((b) => { b.setAttribute("aria-pressed", b.dataset.fit === (fixed ? "fill" : p.fit)); b.disabled = !usable; });
+    $("#fitHelp").textContent = fixed
+      ? "Web wallpapers draw at the screen's size, so fit and position do not apply." : {
+      fill: "Covers the whole area. Edges that do not fit are cut off.",
+      fit: "Shows the whole picture. Empty space stays black.",
+      stretch: "Covers the whole area by distorting the picture.",
+      centre: "Original size, one picture pixel per screen pixel.",
+    }[p.fit] || "";
+    [["#ox", slack.sx, p.ox], ["#oy", slack.sy, p.oy]].forEach(([s, free, v]) => {
+      const range = $(s);
+      range.value = Math.round(v * 100);
+      range.disabled = !usable || !free;
+    });
+    const word = (v, a, b) => (v === 0 ? "centred" : Math.abs(v) + "% " + (v < 0 ? a : b));
+    $("#oxVal").textContent = word(Math.round(p.ox * 100), "left", "right");
+    $("#oyVal").textContent = word(Math.round(p.oy * 100), "up", "down");
+    $("#posHelp").textContent = fixed ? "" : !can ? "Placement needs a newer version of the daemon."
+      : slack.sx || slack.sy ? "Or drag the picture inside the screen on the left."
+      : "The picture fits this area exactly, so there is nothing to move.";
+    $$("#anchor button").forEach((b) => {
+      b.setAttribute("aria-pressed", +b.dataset.x === p.ox && +b.dataset.y === p.oy);
+      b.disabled = !usable;
+    });
+    $("#plReset").disabled = !usable;
+
+    $("#scrSub").textContent = outs.length === 1 ? "1 screen connected" : outs.length + " screens connected";
+    $$("#modeSeg button").forEach((b) => {
+      b.setAttribute("aria-pressed", b.dataset.mode === m);
+      b.disabled = b.dataset.mode !== "separate" && (!can || outs.length < 2);
+    });
+    $("#modeNote").textContent = !can ? "Same on all and Span across need a newer version of the daemon."
+      : outs.length < 2 ? "Same on all and Span across need a second screen. Connect one and it shows up here."
+      : { separate: "Click a screen to choose which one you are setting up.",
+          clone: "Every screen shows the same wallpaper, each framed on its own.",
+          span: "One picture stretches over all screens, like one big screen." }[m];
+    drawScreenRows(outs);
+  }
+
+  let scrKey = "";
+  function drawScreenRows(outs) {
+    const rows = $("#scrRows");
+    const data = outs.map((o) => {
+      const row = rowOf(o.name), id = wallpaperOf(o.name);
+      const path = { dmabuf: "GPU direct", shm: "CPU copy" }[row?.framePath] || "—";
+      return [o.name, S.byId.get(id)?.title || id || "Nothing playing", fpsText(row), path, !!id];
+    });
+    const key = JSON.stringify(data);
+    if (key === scrKey) return;
+    scrKey = key;
+    rows.textContent = "";
+    data.forEach(([name, title, fps, path, playing]) => {
+      const r = el("div", "scr-row");
+      const stop = el("button", "btn", "Stop");
+      stop.disabled = !playing;
+      stop.onclick = () => stopOutput(name);
+      r.append(el("b", null, name), el("span", "ell", title), el("span", "soft num", fps), el("span", "soft", path), stop);
+      rows.append(r);
+    });
+  }
+
+  /* ---------- Options ---------- */
+  // Writes are held until the user pauses: each one restarts the renderer.
+  const written = {};  // id -> values sent this session; the catalog lags behind them
+  let unsent = {}, optionTimer;
+  const O = { id: "", rows: [], values: {} };
+
+  function flushOptions() {
+    clearTimeout(optionTimer);
+    const batches = unsent;
+    unsent = {};
+    Object.entries(batches).forEach(async ([id, values]) => {
+      const { error } = await call("wallpaper.setProperties", { id, values });
+      if (!error) return;
+      Object.keys(values).forEach((key) => delete written[id]?.[key]);
+      toast("Could not save the option", explain(error));
+      if (O.id === id) loadOptions();
+    });
+  }
+
+  function writeOption(row, value, send = value) {
+    const id = O.id;
+    row.value = value;
+    row.changed = !L.same(value, row.default ?? "");
+    O.values[row.key] = value;
+    (written[id] ||= {})[row.key] = value;
+    (unsent[id] ||= {})[row.key] = send;
+    clearTimeout(optionTimer);
+    optionTimer = setTimeout(flushOptions, 300);
+  }
+
+  function loadOptions() {
+    const id = S.sel;
+    if (!id) return;
+    client.itemProperties(id, (properties) => client.authorDefaults(id, (defaults) => {
+      if (id !== S.sel) return;
+      const merged = {};
+      Object.entries(properties || {}).forEach(([key, p]) => {
+        merged[key] = written[id] && key in written[id] ? { ...p, value: written[id][key] } : p;
+      });
+      O.id = id;
+      O.values = Object.fromEntries(Object.entries(merged).map(([key, p]) => [key, p?.value]));
+      O.sections = L.sections(merged, defaults);
+      buildOptions();
+    }));
+  }
+
+  const truthy = (v) => v === true || v === 1 || v === "1" || v === "true";
+
+  function control(row, box, changed) {
+    const set = (value) => { writeOption(row, value); changed(); };
+    const lb = el(row.type === "bool" ? "div" : "span", "lb", row.name);
+    lb.dataset.name = row.name;
+    const note = row.note ? el("div", "ds", "Author's note: " + row.note) : "";
+    if (row.type === "bool") {
+      box.classList.add("line");
+      const left = el("div");
+      left.append(lb, note);
+      const knob = el("button", "knob");
+      knob.setAttribute("role", "switch");
+      knob.setAttribute("aria-label", row.name);
+      knob.setAttribute("aria-checked", truthy(row.value));
+      knob.append(el("i"));
+      knob.onclick = () => {
+        const on = knob.getAttribute("aria-checked") !== "true";
+        knob.setAttribute("aria-checked", on);
+        set(on);
+      };
+      box.append(left, knob);
+    } else if (row.type === "slider") {
+      const top = el("div", "rowtop");
+      const format = (v) => Number(v || 0).toFixed(row.decimals);
+      const val = el("span", "val", format(row.value));
+      top.append(lb, val);
+      const range = el("input");
+      range.type = "range";
+      Object.assign(range, { min: row.min, max: row.max, step: row.step });
+      range.value = Number(row.value) || 0;
+      range.setAttribute("aria-label", row.name);
+      range.oninput = () => { val.textContent = format(range.value); };
+      range.onchange = () => set(Number(range.value));
+      box.append(top, range, note);
+    } else if (row.type === "color") {
+      const wrap = el("div", "color");
+      const input = el("input");
+      input.type = "color";
+      input.value = L.toHex(row.value);
+      input.setAttribute("aria-label", row.name);
+      const code = el("code", null, input.value);
+      input.oninput = () => { code.textContent = input.value; };
+      input.onchange = () => set(L.fromHex(input.value));
+      wrap.append(input, code);
+      box.append(lb, wrap, note);
+    } else if (row.type === "combo") {
+      const select = el("select", "txt");
+      select.setAttribute("aria-label", row.name);
+      row.options.forEach((o, i) => {
+        const option = el("option", null, o.label);
+        option.value = i;
+        option.selected = L.same(o.value ?? "", row.value ?? "");
+        select.append(option);
+      });
+      select.onchange = () => set(row.options[select.value].value);
+      box.append(lb, select, note);
+    } else if (row.type === "textinput") {
+      const input = el("input", "txt");
+      input.type = "text";
+      input.value = row.value ?? "";
+      input.maxLength = 4096;
+      input.setAttribute("aria-label", row.name);
+      input.oninput = () => set(input.value);
+      box.append(lb, input, note);
+    } else {
+      const folder = row.type === "directory";
+      const wrap = el("div", "file");
+      const button = el("button", "btn", folder ? "Choose folder" : "Choose file");
+      const path = el("span", "path", String(row.value || "") || (folder ? "No folder chosen" : "No file chosen"));
+      button.onclick = async () => {
+        const id = O.id, chosen = await choose(folder);
+        if (id !== O.id) return;
+        path.textContent = chosen;
+        set(chosen);
+      };
+      wrap.append(button, path);
+      box.append(lb, wrap, note);
+    }
+  }
+
+  function paintOptions(first) {
+    const q = $("#optQ").value.trim().toLowerCase();
+    let total = 0, changed = 0, any = false;
+    O.rows.forEach(({ row, box }) => {
+      if (row.type === "note") return;
+      total++;
+      if (row.changed) changed++;
+      const dot = box.querySelector(".chg");
+      if (row.changed && !dot) {
+        const mark = el("span", "chg");
+        mark.title = "Changed from the author's default";
+        box.querySelector(".lb").prepend(mark);
+      } else if (!row.changed) dot?.remove();
+    });
+    O.rows.forEach(({ row, box, section }) => {
+      const hit = !q || row.name.toLowerCase().includes(q);
+      const show = hit && L.visible(row.condition, O.values) && L.visible(section.condition, O.values);
+      if (show && box.hidden && !first) replay(box, "reveal");
+      box.hidden = !show;
+      any ||= show;
+    });
+    $$("#optRows .grp").forEach((g) => { g.hidden = !g.querySelector(".row:not([hidden])"); });
+    $("#optPlayback").hidden = !!q && !["volume", "speed"].some((w) => w.includes(q));
+    const none = $("#optNone");
+    none.hidden = O.rows.length > 0 && (any || !q);
+    none.textContent = !O.rows.length ? "This wallpaper has no options of its own."
+      : "No option matches. Clear the search to see all " + total + ".";
+    $("#optCount").textContent = total + (total === 1 ? " option, " : " options, ") + changed + " changed";
+    $("#optReset").disabled = !changed;
+  }
+
+  function buildOptions() {
+    $("#optSub").textContent = S.byId.get(O.id)?.title || O.id;
+    const host = $("#optRows");
+    host.textContent = "";
+    O.rows = [];
+    O.sections.forEach((section) => {
+      const group = el("div", "grp");
+      group.append(el("h3", null, section.title));
+      section.rows.forEach((row) => {
+        const box = el("div", "row");
+        if (row.type === "note") box.append(el("p", "note", row.name));
+        else control(row, box, () => paintOptions());
+        group.append(box);
+        O.rows.push({ row, box, section });
+      });
+      host.append(group);
+    });
+    paintOptions(true);
+  }
+
+  function resetOptions() {
+    O.rows.filter(({ row }) => row.changed)
+      .forEach(({ row }) => writeOption(row, row.default ?? "", null));
+    flushOptions();
+    buildOptions();
+  }
+
+  /* ---------- Settings, volume, pause ---------- */
+  const has = (key) => Object.prototype.hasOwnProperty.call(S.settings, key);
+  const why = (button, reason) => {
+    button.disabled = !!reason;
+    if (reason) { button.dataset.why = reason; button.title = reason; }
+    else { delete button.dataset.why; button.removeAttribute("title"); }
+  };
+
+  async function loadSettings() {
+    const { result, error } = await call("settings.get");
+    if (!error) S.settings = result || {};
+    paintSettings();
+  }
+  async function patch(key, value) {
+    const { result, error } = await call("settings.set", { [key]: value });
+    if (error) toast("Could not save the setting", explain(error));
+    else S.settings = result || {};
+    paintSettings();
+  }
+
+  function paintVolume() {
+    const volume = client ? client.volumePercent : 0, muted = !!S.settings.muted;
+    $("#volR").value = volume;
+    $("#dockVolR").value = volume;
+    $("#volVal").textContent = muted ? "Muted" : volume + "%";
+    $("#dockVol").textContent = muted ? "off" : volume;
+    [$("#muteB"), $("#dockMute")].forEach((b) => {
+      b.textContent = "";
+      b.append(icon(muted ? "icoSpkX" : "icoSpk"));
+      b.classList.toggle("muted", muted);
+      b.setAttribute("aria-pressed", muted);
+      b.setAttribute("aria-label", muted ? "Unmute" : "Mute");
+      why(b, has("muted") ? "" : "Mute needs a newer version of the daemon.");
+    });
+  }
+
+  function paintFrames() {
+    const paths = S.renderers.map((r) => r.framePath).filter(Boolean);
+    const copied = paths.includes("shm");
+    $("#frameDs").textContent = !paths.length
+      ? (S.renderers.length ? "This version of the daemon does not report it." : "No wallpaper is playing.")
+      : copied ? "Frames are copied through the processor." : "Frames go from the graphics card straight to the desktop.";
+    $("#frameVal").textContent = !paths.length ? "Unknown" : copied ? "CPU copy" : "GPU direct";
+    $("#frameVal").className = "val" + (paths.length && !copied ? " ok" : "");
+  }
+
+  function paintSettings() {
+    const paused = !!S.settings.paused;
+    const all = $("#pauseAll");
+    all.textContent = paused ? "Resume all" : "Pause all";
+    all.setAttribute("aria-pressed", paused);
+    why(all, has("paused") ? "" : "Pause all needs a newer version of the daemon.");
+    paintVolume();
+    const missing = !has("pauseOnFullscreen") || !has("pauseOnMaximized");
+    $("#pauseWhy").hidden = !missing;
+    $("#pauseWhy").textContent = missing ? "Pausing for windows needs a newer version of the daemon." : "";
+    [["#setFull", "pauseOnFullscreen"], ["#setMax", "pauseOnMaximized"]].forEach(([s, key]) => {
+      $(s).setAttribute("aria-checked", !!S.settings[key]);
+      why($(s), has(key) ? "" : "Needs a newer version of the daemon.");
+    });
+    if (!client) return;
+    $$("#gameSeg button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.gaming === client.gamingMode));
+    const list = $("#gamingBlacklist");
+    if (document.activeElement !== list) list.value = (client.gamingBlacklist || []).join(", ");
+    $("#fpsR").value = client.fpsCap;
+    $("#fpsVal").textContent = client.fpsCap + " fps";
+    paintFrames();
+    const signedIn = client.signedIn;
+    $("#setSteamLb").textContent = signedIn ? "Signed in" : "Not signed in";
+    $("#setSteamDs").textContent = signedIn ? "The sign-in is saved on this computer. Your password is not."
+                                            : "Needed only to download from the Workshop.";
+    const steam = $("#setSteamBtn");
+    steam.textContent = signedIn ? "Sign out" : "Sign in";
+    steam.className = "btn" + (signedIn ? " danger" : "");
+    $("#wsSub").textContent = signedIn ? "Signed in to Steam" : "Browse freely. Sign in once to download";
+    const folders = $("#folderList");
+    folders.textContent = "";
+    (S.settings.customFolders || []).forEach((path) => {
+      const row = el("div", "row");
+      row.append(el("div", "path", path));
+      folders.append(row);
+    });
+  }
+
+  async function addFolder() {
+    const path = await choose(true);
+    const { error } = await call("catalog.addFolder", { path });
+    if (error) { toast("Could not add the folder", explain(error)); return; }
+    toast("Folder added", path);
+    loadSettings();
+  }
+
+  /* ---------- wiring ---------- */
+  document.addEventListener("click", (e) => {
+    const target = e.target.closest("[data-open]");
+    if (target) { open(target.dataset.open); return; }
+    if (e.target.closest("[data-close]")) open("home");
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (loginOpen()) closeLogin();
+    else open("home");
+  });
+  addEventListener("resize", () => { moveInk(); if (S.page === "screens") drawScreens(); });
+
+  const offline = $("#offline");
+  let offlineTimer;
+  function notRunning() {
+    $("#offTitle").textContent = "AnisPaper is not running";
+    $("#offText").textContent = "Start the AnisPaper service (anispaper.service), then retry.";
+    $("#offRetry").hidden = false;
+  }
+  function connecting() {
+    $("#offTitle").textContent = "Connecting";
+    $("#offText").textContent = "Looking for the AnisPaper service.";
+    $("#offRetry").hidden = true;
+    clearTimeout(offlineTimer);
+    offlineTimer = setTimeout(notRunning, 2500);
+  }
+
+  async function connected() {
+    clearTimeout(offlineTimer);
+    offline.hidden = true;
+    pushFilters();
+    pull();
+    // Feature detection: what the daemon does not answer stays disabled.
+    await loadSettings();
+    await loadScreens();
+    await refreshStatus();
+    pickSelection();
+    renderDetail();
+  }
+
+  function onlineChanged() {
+    if (client.online) { connected(); return; }
+    // Their replies will never come; answer them so nothing stays busy.
+    waiting.forEach((done) => done({ error: "anis-paperd no está conectado" }));
+    waiting.clear();
+    S.layout = null;
+    S.renderers = [];
+    if (offline.hidden) { offline.hidden = false; connecting(); }
+  }
+
+  function wire() {
+    S.groups = client.workshopTagGroups || [];
+    S.sortOptions = client.workshopSortOptions || [];
+    S.target = client.selectedOutput || "";
+    S.monitors = client.monitors || [];
+
+    client.daemonReply.connect((id, result, code, error) => {
+      const done = waiting.get(id);
+      waiting.delete(id);
+      done?.({ result, code, error });
+    });
+    client.pathChosen.connect((id, path) => {
+      picking.get(id)?.(path);
+      picking.delete(id);
+    });
+    client.onlineChanged.connect(onlineChanged);
+    client.catalogChanged.connect(pull);
+    client.monitorsChanged.connect(() => {
+      S.monitors = client.monitors || [];
+      // The layout names the screens too: ask again, or it keeps the old ones.
+      if (S.layout) loadScreens();
+      else renderDetail();
+    });
+    client.liveRenderersChanged.connect(() => {
+      S.renderers = client.liveRenderers || [];
+      const before = S.sel;
+      pickSelection();
+      if (S.sel !== before) renderDetail();
+      else paintPlayback();
+    });
+    client.volumePercentChanged.connect(paintVolume);
+    client.settingsRejected.connect((error) => toast("Could not save the setting", explain(error)));
+    [client.fpsCapChanged, client.gamingModeChanged, client.gamingBlacklistChanged, client.signedInChanged]
+      .forEach((signal) => signal.connect(paintSettings));
+
+    [client.workshopItemsChanged, client.workshopBusyChanged, client.workshopErrorChanged, client.workshopPageChanged]
+      .forEach((signal) => signal.connect(renderWorkshop));
+    client.downloadChanged.connect(syncDownload);
+    client.downloadSucceeded.connect((id) => {
+      S.got.add(id);
+      if (S.pending?.id === id) {
+        toast("Added to your library", S.pending.title);
+        S.pending = null;
+      }
+      finishDownload(id);
+    });
+    client.downloadFailed.connect((id, error) => {
+      // A cancel was the user's own doing; the login dialog explains sign-in
+      // failures, but not one that comes after it said "Signed in".
+      if (loginOpen() && $("#login").dataset.state === "approved") closeLogin();
+      if (!/cancelada/.test(error) && !loginOpen()) toast("Download failed", explain(error));
+      finishDownload(id);
+    });
+    client.steamLoginUrlChanged.connect(() => {
+      if (!client.steamLoginUrl) return;
+      drawQr(client.steamLoginQr);
+      if (loginOpen()) setLogin("waiting");
+    });
+    client.steamLoginRequired.connect(() => openLogin("waiting"));
+    client.steamLoginApproved.connect(() => { if (loginOpen()) setLogin("approved"); });
+    client.steamLoginFailed.connect((kind) => {
+      drawQr(null);
+      if (loginOpen() || kind === "notowned" || !client.signedIn) openLogin(kind);
+    });
+
+    $("#libQ").oninput = (e) => filterLibrary(() => { S.lib.q = e.target.value; }, false);
+    $("#rescan").onclick = async () => {
+      const { error } = await call("catalog.refresh");
+      toast(error ? "Could not rescan" : "Rescanning your library",
+            error ? explain(error) : S.items.length + " wallpapers so far");
+    };
+    $("#applyBtn").onclick = apply;
+
+    let typing;
+    const ask = () => { clearTimeout(typing); if (S.ws.q !== $("#wsQ").value) changeSearch(() => { S.ws.q = $("#wsQ").value; }); };
+    $("#wsQ").oninput = () => { clearTimeout(typing); typing = setTimeout(ask, 500); };
+    $("#wsQ").onkeydown = (e) => { if (e.key === "Enter") ask(); };
+    $("#wsPrev").onclick = () => search(client.workshopPage - 1);
+    $("#wsNext").onclick = () => search(client.workshopPage + 1);
+    $("#dlCancel").onclick = () => client.cancelDownload();
+
+    $("#loginCancel").onclick = closeLogin;
+    $("#veil").onclick = closeLogin;
+    $("#loginAlt").onclick = retryLogin;
+
+    $$("#modeSeg button").forEach((b) => {
+      b.onclick = async () => {
+        const { result, error } = await call("layout.set", { mode: b.dataset.mode });
+        if (error) { toast("Could not change screens", explain(error)); return; }
+        S.layout = result;
+        renderDetail();
+        drawScreens(true);
+      };
+    });
+    $$("#fitSeg button").forEach((b) => { b.onclick = () => setPlacement({ fit: b.dataset.fit }, true); });
+    $("#ox").oninput = (e) => setPlacement({ ox: e.target.value / 100 });
+    $("#oy").oninput = (e) => setPlacement({ oy: e.target.value / 100 });
+    $("#plReset").onclick = () => setPlacement(DEFAULT_PLACE, true);
+
+    $("#optQ").oninput = () => paintOptions();
+    $("#optReset").onclick = resetOptions;
+
+    const volume = (e) => {
+      client.volumePercent = Number(e.target.value);
+      if (S.settings.muted) patch("muted", false);
+      paintVolume();
+    };
+    $("#volR").oninput = volume;
+    $("#dockVolR").oninput = volume;
+    $("#muteB").onclick = () => patch("muted", !S.settings.muted);
+    $("#dockMute").onclick = () => patch("muted", !S.settings.muted);
+    $("#pauseAll").onclick = () => patch("paused", !S.settings.paused);
+    $("#setFull").onclick = () => patch("pauseOnFullscreen", !S.settings.pauseOnFullscreen);
+    $("#setMax").onclick = () => patch("pauseOnMaximized", !S.settings.pauseOnMaximized);
+    $$("#gameSeg button").forEach((b) => {
+      b.onclick = () => { client.setGamingMode(b.dataset.gaming); paintSettings(); };
+    });
+    $("#gamingBlacklist").onchange = (e) => client.setGamingBlacklist(e.target.value.split(","));
+    $("#fpsR").oninput = (e) => {
+      client.fpsCap = Number(e.target.value);
+      $("#fpsVal").textContent = e.target.value + " fps";
+    };
+    $("#setSteamBtn").onclick = () => {
+      if (client.signedIn) {
+        client.signOut();
+        toast("Signed out of Steam", "The saved sign-in was deleted");
+      } else {
+        open("workshop");
+        toast("Sign in with your first download", "Press Get on any wallpaper to see the QR code.");
+      }
+    };
+    $("#addFolder").onclick = addFolder;
+    $("#offRetry").onclick = () => { connecting(); client.reconnect(); };
+
+    if (client.online) connected();
+    else connecting();
+    renderWorkshopFilters();
+  }
+
+  for (let y = -1; y <= 1; y++)
+    for (let x = -1; x <= 1; x++) {
+      const b = el("button");
+      b.dataset.x = x;
+      b.dataset.y = y;
+      b.setAttribute("aria-label", ["top", "middle", "bottom"][y + 1] + " " + ["left", "centre", "right"][x + 1]);
+      b.onclick = () => setPlacement({ ox: x, oy: y }, true);
+      $("#anchor").append(b);
+    }
+  paintSettings();
+  open("home");
+  document.fonts.ready.then(moveInk);
+
+  if (typeof qt === "undefined" || !qt.webChannelTransport) { notRunning(); return; }
+  new QWebChannel(qt.webChannelTransport, (channel) => {
+    client = channel.objects.client;
+    wire();
   });
 })();

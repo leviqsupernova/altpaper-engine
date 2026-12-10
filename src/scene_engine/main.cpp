@@ -19,6 +19,7 @@
 
 #include <GL/glew.h>
 
+#include "../common/picture_size.h"
 #include "dmabuf_export.h"
 
 #include <jpeglib.h>
@@ -506,6 +507,9 @@ struct CaptureSource {
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
 };
 
+// Output the whole picture instead of the engine's crop for the window.
+bool g_wholePicture = false;
+
 // False until the wallpaper framebuffer is available.
 bool captureSource (WallpaperApplication& app, int width, int height, CaptureSource& out) {
     auto& renderContext = app.getRenderContext ();
@@ -520,7 +524,12 @@ bool captureSource (WallpaperApplication& app, int width, int height, CaptureSou
     if (srcWidth <= 0 || srcHeight <= 0) {
         return false;
     }
-    const auto [ustart, uend, vstart, vend] = wallpaper->getState ().getTextureUVs ();
+    auto [ustart, uend, vstart, vend] = wallpaper->getState ().getTextureUVs ();
+    if (g_wholePicture) {
+        // The views place and crop the picture.
+        ustart = vstart = 0.0f;
+        uend = vend = 1.0f;
+    }
     const bool vflip = renderContext.getOutput ().renderVFlip ();
     const int sx0 = ::std::clamp (static_cast<int> (ustart * srcWidth), 0, srcWidth - 1);
     const int sx1 = ::std::clamp (static_cast<int> (uend * srcWidth + 0.5f), 1, srcWidth);
@@ -661,19 +670,30 @@ void readbackNow (WallpaperApplication& app, int width, int height, uint64_t seq
 
 void stdinCommandLoop (ApplicationContext* context) {
     char buffer [4096];
-    ::std::string pending;
+    ::std::string input;
+    int heldVolume = -1;  // the volume to restore on resume, while paused
     while (context->state.general.keepRunning) {
-        pending.clear ();
-        const ssize_t count = ::read (STDIN_FILENO, buffer, sizeof (buffer));
-        if (count <= 0) {
-            ::std::this_thread::sleep_for (::std::chrono::milliseconds (50));
+        // One command per line: a pause and a resume may arrive together.
+        const size_t newline = input.find ('\n');
+        if (newline == ::std::string::npos) {
+            const ssize_t count = ::read (STDIN_FILENO, buffer, sizeof (buffer));
+            if (count <= 0) {
+                ::std::this_thread::sleep_for (::std::chrono::milliseconds (50));
+                continue;
+            }
+            input.append (buffer, static_cast<size_t> (count));
             continue;
         }
-        pending.append (buffer, static_cast<size_t> (count));
+        const ::std::string pending = input.substr (0, newline);
+        input.erase (0, newline + 1);
         if (pending.find ("\"pause\"") != ::std::string::npos) {
             g_paused = true;
+            if (heldVolume < 0) heldVolume = context->state.audio.volume;
+            context->state.audio.volume = 0;
         } else if (pending.find ("\"resume\"") != ::std::string::npos) {
             g_paused = false;
+            if (heldVolume >= 0) context->state.audio.volume = heldVolume;
+            heldVolume = -1;
         } else if (pending.find ("\"stop\"") != ::std::string::npos) {
             context->state.general.keepRunning = false;
         } else if (pending.find ("\"configure\"") != ::std::string::npos) {
@@ -701,7 +721,9 @@ void stdinCommandLoop (ApplicationContext* context) {
                     : ::std::clamp (static_cast<int> (::std::lround (volumeValue)), 0, 128);
                 context->settings.audio.volume = volume;
                 context->settings.audio.enabled = volume > 0;
-                context->state.audio.volume = volume;
+                // Held back while paused, applied on resume.
+                if (heldVolume >= 0) heldVolume = volume;
+                else context->state.audio.volume = volume;
                 context->state.audio.enabled = volume > 0;
             }
         }
@@ -742,6 +764,8 @@ int main (int argc, char* argv []) {
     int width = 1920, height = 1080, fps = 60, volume = 0;
     ::std::string scaling = "fill";
     ::std::vector<::std::string> setProperties;
+    int coverW = 0, coverH = 0;
+    float pictureScale = 1.0f;
     for (int i = 1; i < argc; ++i) {
         const ::std::string arg = argv [i];
         if (arg == "--file" && i + 1 < argc) {
@@ -758,6 +782,10 @@ int main (int argc, char* argv []) {
             scaling = argv [++i];
         } else if (arg == "--set-property" && i + 1 < argc) {
             setProperties.emplace_back (argv [++i]);
+        } else if (arg == "--picture" && i + 1 < argc) {
+            g_wholePicture = ::std::sscanf (argv [++i], "%dx%d", &coverW, &coverH) == 2;
+        } else if (arg == "--picture-scale" && i + 1 < argc) {
+            pictureScale = ::std::clamp (::std::stof (argv [++i]), 0.5f, 1.0f);
         }
     }
 
@@ -851,6 +879,9 @@ int main (int argc, char* argv []) {
         ::std::vector<unsigned char> fallbackPixels;  // JPEG fallback only
         ::std::vector<unsigned char> fallbackRgb;     // JPEG fallback only
 
+        // A paused scene still needs its first picture.
+        const auto held = [&] { return g_paused.load () && submitSeq >= 3; };
+        bool heldInShm = false;
         app.setFrameCallback ([&] (WallpaperApplication& application) {
             g_profiler.begin (StageProfiler::Clock::now ());
             constexpr int kWarmupFrames = 10;
@@ -862,6 +893,20 @@ int main (int argc, char* argv []) {
                     return;
                 }
                 readyEmitted = true;
+                // From here on width x height is the output picture; the
+                // window (and the engine's own framebuffer) stay as they are.
+                if (g_wholePicture) {
+                    const auto& all = application.getRenderContext ().getWallpapers ();
+                    const auto it = all.find ("default");
+                    if (it != all.end () && it->second) {
+                        const auto size = anispaper::pictureSize (
+                            it->second->getWidth (), it->second->getHeight (), coverW, coverH);
+                        if (size.width > 0) {
+                            width = static_cast<int> (size.width * pictureScale);
+                            height = static_cast<int> (size.height * pictureScale);
+                        }
+                    }
+                }
                 // The scratch FBO and PBO ring must be created on the render
                 // thread, once the GL context is fully initialized.
                 readbackReady = g_readback.initialize (width, height);
@@ -903,9 +948,13 @@ int main (int argc, char* argv []) {
                     readbackNow (application, width, height, ++submitSeq);
                 }
             }
-            if (g_paused) {
+            if (held ()) {
+                // Leave the held picture in shared memory too, once.
+                if (useDmabuf && !heldInShm) readbackNow (application, width, height, ++submitSeq);
+                heldInShm = true;
                 return;
             }
+            heldInShm = false;
             const int targetFps = ::std::clamp (g_targetFps.load (), 1, 60);
             static auto lastCapture = StageProfiler::Clock::time_point {};
             const auto now = StageProfiler::Clock::now ();
@@ -995,6 +1044,7 @@ int main (int argc, char* argv []) {
             }
         });
 
+        app.setExternalPause (held);
         app.show ();
         g_readback.shutdown ();
         g_transport.destroy ();

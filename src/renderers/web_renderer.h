@@ -52,7 +52,7 @@ class WebRenderer final : public Renderer {
   void activateFallback(const QString &reason);
   QImage placeholderFrame(const QString &reason) const;
   void injectScripts();
-  void applyMediaVolume();
+  void applyMediaVolume(bool play = true);
 
   std::unique_ptr<QWebEngineProfile> profile_;
   std::unique_ptr<QWebEngineView> view_;
@@ -69,6 +69,8 @@ class WebRenderer final : public Renderer {
   QImage frame_;
   bool running_ = false;
   bool paused_ = false;
+  // A pause asked for before the first picture waits for it.
+  bool pausePending_ = false;
   bool loaded_ = false;
   bool fallback_ = true;
   bool grabWorks_ = false;

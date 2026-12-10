@@ -521,8 +521,9 @@ bool WebRenderer::start(QString *error) {
 #if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
   QObject::connect(
       page, &QWebEnginePage::lifecycleStateChanged, page,
-      [page](QWebEnginePage::LifecycleState) {
-        if (page->lifecycleState() != QWebEnginePage::LifecycleState::Active) {
+      [this, page](QWebEnginePage::LifecycleState) {
+        // Chromium must not freeze a running wallpaper; pause() freezes it.
+        if (!paused_ && page->lifecycleState() != QWebEnginePage::LifecycleState::Active) {
           page->setLifecycleState(QWebEnginePage::LifecycleState::Active);
         }
       });
@@ -588,6 +589,7 @@ bool WebRenderer::start(QString *error) {
 
   running_ = true;
   paused_ = false;
+  pausePending_ = false;
   loaded_ = false;
   fallback_ = true;
   grabWorks_ = false;
@@ -690,7 +692,8 @@ void WebRenderer::paintUnder(unsigned int framebuffer, const QColor &color) {
 
 // Runs inside the scene graph's frame, with its context current.
 void WebRenderer::onComposite() {
-  if (!announce_ || paused_) return;
+  // Paused: nothing new is shared, but preview.frame is still answered.
+  if (!announce_ || (paused_ && !snapshotPending_)) return;
   const int interval = 1000 / qBound(1, spec_.fps, 60);
   const qint64 wait = shared_.isValid() ? interval - 3 - shared_.elapsed() : 0;
   const auto retry = [this](int after) {
@@ -723,7 +726,7 @@ void WebRenderer::onComposite() {
     announce = publisher_.start(spec_.width, spec_.height);
     if (!announce) announce_ = {};  // shared memory only
   }
-  if (publisher_.active()) {
+  if (publisher_.active() && !paused_) {
     if (const unsigned int target = publisher_.beginFrame()) {
       const QSize source = window_->size() * window_->effectiveDevicePixelRatio();
       gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, draw);
@@ -740,7 +743,7 @@ void WebRenderer::onComposite() {
     }
   }
   const unsigned int latest = publisher_.latestFramebuffer();
-  if ((snapshotPending_ || publisher_.cpuNeeded()) && latest != 0) {
+  if ((snapshotPending_ || (!paused_ && publisher_.cpuNeeded())) && latest != 0) {
     snapshotPending_ = false;
     snapshot = QImage(spec_.width, spec_.height, QImage::Format_RGBA8888);
     gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, latest);
@@ -784,25 +787,52 @@ void WebRenderer::pause() {
   if (!running_ || paused_) {
     return;
   }
+  // The clock starts when the page has loaded.
+  if (fallback_ && (!loadClock_.isValid() || loadClock_.elapsed() <= kBootGraceMs)) {
+    pausePending_ = true;
+    return;
+  }
+  pausePending_ = false;
   paused_ = true;
   frameTimer_.stop();
-  if (view_ && view_->page()) {
-    view_->page()->runJavaScript(
-        QStringLiteral("window.__anispaperPaused=true;"
-                       "document.querySelectorAll('audio,video').forEach(e=>e.pause())"));
+  // Leave the held picture in shared memory too, for a reader that falls back.
+  if (publisher_.active()) {
+    snapshotPending_ = true;
+    window_->update();
   }
+  if (!view_ || !view_->page()) return;
+  // Freezing stops the page's timers, rAF and compositing; it needs the page
+  // hidden first.  The script runs before the freeze takes hold.
+  QPointer<WebRenderer> self(this);
+  view_->page()->runJavaScript(
+      QStringLiteral("window.__anispaperPaused=true;"
+                     "document.querySelectorAll('audio,video').forEach(e=>{"
+                     "if(!e.paused){e.__anispaperHeld=true;e.pause()}})"),
+      [self](const QVariant &) {
+        if (!self || !self->paused_ || !self->view_) return;
+        self->view_->page()->setVisible(false);
+        self->view_->page()->setLifecycleState(QWebEnginePage::LifecycleState::Frozen);
+      });
 }
 
 void WebRenderer::resume() {
+  pausePending_ = false;
   if (!running_ || !paused_) {
     return;
   }
   paused_ = false;
   if (view_ && view_->page()) {
-    view_->page()->runJavaScript(QStringLiteral("window.__anispaperPaused=false"));
+    view_->page()->setLifecycleState(QWebEnginePage::LifecycleState::Active);
+    view_->page()->setVisible(true);
+    view_->page()->runJavaScript(QStringLiteral(
+        "window.__anispaperPaused=false;"
+        "document.querySelectorAll('audio,video').forEach(e=>{"
+        "if(e.__anispaperHeld){e.__anispaperHeld=false;e.play().catch(()=>{})}})"));
   }
-  applyMediaVolume();
+  // Volume may have changed meanwhile; only what pause() stopped plays again.
+  applyMediaVolume(false);
   frameTimer_.start(qMax(1, 1000 / qBound(1, spec_.fps, 60)));
+  if (window_) window_->update();
 }
 
 QImage WebRenderer::lastFrame() const { return frame_; }
@@ -824,6 +854,7 @@ void WebRenderer::applyPlayback(int fps, double volume) {
 }
 
 void WebRenderer::captureFrame() {
+  if (pausePending_) pause();
   if (!running_ || paused_ || !view_ || !view_->page()) {
     return;
   }
@@ -1076,13 +1107,14 @@ void WebRenderer::injectScripts() {
   insert(QStringLiteral("anispaper-we-properties"), propertiesScript_);
 }
 
-void WebRenderer::applyMediaVolume() {
+void WebRenderer::applyMediaVolume(bool play) {
   if (!view_ || !view_->page()) return;
   view_->page()->setAudioMuted(spec_.volume <= 0.0);
-  if (spec_.volume > 0.0) {
+  if (spec_.volume > 0.0 && !paused_) {
     view_->page()->runJavaScript(
         QStringLiteral("document.querySelectorAll('audio,video').forEach(e=>{"
-                       "e.volume=%1;e.muted=false;e.play().catch(()=>{})})")
-            .arg(QString::number(spec_.volume, 'f', 3)));
+                       "e.volume=%1;e.muted=false;%2})")
+            .arg(QString::number(spec_.volume, 'f', 3),
+                 play ? QStringLiteral("e.play().catch(()=>{})") : QString()));
   }
 }

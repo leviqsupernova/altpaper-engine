@@ -19,7 +19,10 @@ the newest one is never handed back, so a late view can be given it. The engine
 announces a buffer only after a GPU fence says it is complete, which also keeps
 a scene heavier than the GPU from piling up unfinished work. A view in turn
 waits on a fence for its previous draw before releasing a buffer, so neither
-direction depends on the driver's implicit sync.
+direction depends on the driver's implicit sync. A view that leaves a frame
+undrawn for 100 ms (hidden, screen off, locked) releases its drawn buffer too,
+so stopped views all hold the same single buffer and cannot starve the others
+(`src/plasma/view_frames.h`).
 
 Plasma on this setup uses Qt Quick's OpenGL RHI over EGL (Wayland).
 
@@ -31,6 +34,14 @@ VAAPI decoding stays on, and nothing is read back unless a consumer needs it.
 Its buffers and shared-memory frames have the video's own size (at most
 3840x2160), so the viewer does all the framing. `ANISPAPER_NO_DMABUF=1` forces
 shared memory.
+
+## Web
+
+The web child (xcb, EGL) copies each composite of the view's framebuffer into the
+shared buffers.  Once they are up it never calls `grab()` (that returned a buffer
+with red and blue swapped); CPU frames are read back from the newest buffer.  A
+page that draws nothing but black is shown as black: the shared-memory path only
+looked different because it rejects blank grabs and keeps the last lit one.
 
 ## Fallback to shared memory
 
@@ -52,14 +63,14 @@ every call. Anything else that reads the bridge live must ask the daemon instead
 
 ```qml
 DmabufFrame {
-    output: "DP-1"                      // which producer to show
-    sourceRect: Qt.rect(0, 0, 0, 0)     // buffer pixels; empty = whole frame
-    fillMode: "cover"                   // cover | fit | stretch
+    output: "DP-1"     // which producer to show ("*": the shared one)
+    // fills its item with the whole picture; position and size the item
     // read-only: active, frameWidth, frameHeight
 }
 ```
 
-Any number of views may use the same `output` (for span and clone).
+Any number of views may use the same `output`. `AnisPaperView` wraps this item,
+the fallback `Image` and the placement; see [layout.md](layout.md).
 
 After installing a new build, restart plasmashell (or log in again): the new
 `main.qml` needs the new plugin library.
@@ -85,3 +96,13 @@ same build with and without `ANISPAPER_SCENE_NO_DMABUF=1`, viewer in a private
 | viewer (stands in for plasmashell) | 27.5 | 2.0 |
 | anis-paperd | 11.7 | 1.6 |
 | scene engine | 12.6 | 1.8 |
+
+## Pause
+
+`settings`: `paused`, `pauseOnFullscreen` (default true), `pauseOnMaximized`,
+`muted`.  Screen off (connector `dpms`) and session lock always pause.
+`status.get` reports `paused`, `pauseReason` and `framePath` per output.  A
+paused video stops decoding, a scene stops drawing, a web page is frozen; the
+last picture stays and `preview.frame` still answers.  The KWin script must be
+updated together with the daemon to report maximised windows; its old
+`IncludeMaximized` option is gone, use `pauseOnMaximized`.

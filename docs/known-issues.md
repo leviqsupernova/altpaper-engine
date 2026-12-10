@@ -18,9 +18,53 @@ Updated for v0.2.0. This is the honest list — check here before filing a bug.
   the isolated child (points at libmpv/OpenGL retention, not the SHM bridge).
   No periodic-restart workaround: it would flicker. Details in the dev notes
   below (P1).
-- **Some Workshop items fall back to static.** A full sweep of 312 local Scene
-  items gave 306 animated, 6 static fallbacks (missing/empty `scene.json`),
-  0 crashes. Re-download those items for animation (F9 below).
+- **Some Workshop wallpapers don't work.** See the sweep list below.
+
+## Workshop sweep, 2026-12-10 (153 items, AMD RX 570, 1920×1080)
+
+20 items did not pass `tools/sweep/sweep.py`. All 20 gave the same verdict when
+rerun alone: 14 are real failures, 6 are false alarms. The scene failures are
+being worked on in branch `fix/scene-failures`; the causes below are the state
+before it. Engine paths are under
+`third_party/linux-wallpaperengine/src/WallpaperEngine/`.
+
+When a wallpaper does not start, its card and the side panel show the service's
+error; Stop it on the screen row or pick another.
+
+### Real failures (14)
+
+| Cause | Items | Evidence | Where |
+|---|---|---|---|
+| Scene engine segfaults on a texture that did not resolve | 3379996991, 3306282639, presets of them 3405934417, 3432221179 | Core dumps: SIGSEGV in `CPass::setupTextureUniforms` calling `getResolution()` on null. 3379996991: the particle's main texture. 3306282639: a bound texture; log has `FBO without any luck: _rt_imageLayerComposite_2917_a` | `Render/Objects/Effects/CPass.cpp:877` (main) and `:887` (bound) |
+| 3D (perspective) scenes are not supported | 2816616905, 3589454154, 3662790108 | `"orthogonalprojection": null`; log `Projection must have a width` | `Data/Parsers/WallpaperParser.cpp:72` |
+| Package file names are case sensitive (Windows is not) | 2773817666 | asks for `materials/sky.json`, the package has `materials/SKY.json` | `FileSystem/Adapters/Package.cpp:18` |
+| Strict JSON (Wallpaper Engine tolerates these) | 3031554287 (crash), 3265468347 (black), 2185615187 (hue never moves) | trailing comma in `effect.json`; shader annotation `{Color":0`; shader annotation `"range":[0,01]` drops `Speed` | `Data/Parsers/EffectParser.cpp:14`, `Render/Shaders/ShaderUnit.cpp:464` and `:505` |
+| Text is tiny, misplaced or missing, non-ASCII is garbled | 3640636861 | full-size frame shows `AvanÃ§ado` for `Avançado`, most panel text absent; log `createLayerScript: TypeError: not a function` | `Render/Objects/CText.cpp:245`, `:259` (one glyph per byte). Size and missing text: cause not isolated |
+| Script visibility on a group is ignored (likely) | 3330383318 | only the blue screen shows; `bsodcolor` and its texts are children of group 259, whose `visible` is a script | `Render/Wallpapers/CScene.cpp:259` (group becomes an empty placeholder) |
+| GIF scenes are rejected before the engine sees them | 1266431151 | ships `gifscene.pkg` only; the engine mounts it (`Application/WallpaperApplication.cpp:96`) but the daemon does not accept it. Not tested past the daemon | `src/renderers/renderer_manager.cpp:182` |
+
+### False alarms (6): the picture is meant to be still here
+
+- 1748506393 and its presets 1750806675, 1785721930 (web fluid): move only on
+  sound or mouse; `idle_random_splats` is false.
+- 3037758745 (iPod): media player, waits for a playing track.
+- 3175288461 (Windows 98 desktop): still background, windows open on click.
+- 3725344451: the dot effect draws nothing without the mouse
+  (`Default Circle Size` -1, `Map Influence` 0).
+
+### Also seen
+
+Placement was checked on two virtual screens. Video wallpapers obey Fill, Fit,
+Stretch, Centre and position. Web pages are drawn at the screen's size, so those
+have nothing to change and the Screens sheet disables them, except in "Same on
+all" across screens of different sizes.
+
+For a paused video, `preview.frame` can return a frame a moment older or newer
+than the one the desktop shows. The placement is the same. Cause not looked into.
+
+The scene engine can segfault while shutting down, in the audio thread
+(`Audio/AudioStream.cpp:11`). Seen on 2701659980 and 3335022037, which both
+passed.
 
 ---
 

@@ -159,6 +159,15 @@ def check(binary, kind, source, size, animated=True, expect=()):
         require(any(e.get("event") == "frame" for e in child.events(1.0)),
                 f"{kind}: no CPU frame for a new reader")
         expect_pixels("CPU frame")
+        # A pause leaves the held picture in shared memory for a fallback.
+        signal(sock, NEED_CPU, 0, generation)
+        drain(0.5)
+        list(child.events(0.2))
+        child.process.stdin.write(b'{"command":"pause"}\n')
+        child.process.stdin.flush()
+        require(any(e.get("event") == "frame" for e in child.events(1.5)),
+                f"{kind}: no CPU frame on pause")
+        expect_pixels("paused frame")
         sock.close()
     finally:
         child.close()

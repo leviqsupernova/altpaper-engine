@@ -5,6 +5,7 @@
 #include <QImage>
 #include <QJsonObject>
 #include <QObject>
+#include <QSize>
 #include <QString>
 #include <QtGlobal>
 
@@ -32,6 +33,13 @@ struct RendererSpec {
   // a single static frame (scene/static fallbacks) honour it themselves so the
   // bridge never rescales a second time.
   QString scaleMode = QStringLiteral("cover");
+  // Scene pictures are produced whole and placed by the views: the size they
+  // have to cover, or empty for their own size ("centre").  width x height is
+  // the frame (a screen, or all of them) for renderers without a size of their
+  // own.
+  QSize cover;
+  // The renderer produces that picture; the others produce the frame itself.
+  bool wholePicture = false;
 };
 
 class Renderer : public QObject {

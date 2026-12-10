@@ -90,6 +90,18 @@ int main() {
   failures += check(!StaticImageRenderer::defaultFrame(64, 64).isNull(),
                     "default frame available");
 
+  // The crash and safe-mode picture of a span over three 2560x1440 screens:
+  // the bridge holds 7680x1440, so the picture must keep that shape.
+  spec.scaleMode = QStringLiteral("cover");
+  spec.width = 7680;
+  spec.height = 1440;
+  StaticImageRenderer spanRenderer(spec);
+  failures += check(spanRenderer.start(&error), "span start");
+  const QSize span = spanRenderer.lastFrame().size();
+  std::fprintf(stdout, "span fallback %dx%d\n", span.width(), span.height());
+  failures += check(qAbs(span.width() * 1440.0 / (span.height() * 7680.0) - 1.0) < 0.01,
+                    "span fallback keeps the 16:3 shape");
+
   if (failures != 0) {
     return 1;
   }

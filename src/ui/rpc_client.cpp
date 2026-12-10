@@ -1,30 +1,25 @@
 #include "rpc_client.h"
 
-#include <csignal>
 #include <algorithm>
-#include <QApplication>
+#include <climits>
+#include <sys/stat.h>
+#include <zlib.h>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
-#include <QDialog>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
-#include <QHBoxLayout>
-#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QLabel>
-#include <QLineEdit>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QPixmap>
 #include <QPointer>
 #include <QProcess>
 #include <QProcessEnvironment>
-#include <QPushButton>
 #include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
@@ -32,7 +27,6 @@
 #include <QUrlQuery>
 #include <QVariantMap>
 #include <QVector>
-#include <QVBoxLayout>
 #include <QtGlobal>
 
 namespace {
@@ -40,27 +34,6 @@ QString socketPath() {
   const auto runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
   if (runtime.isEmpty()) return {};
   return runtime + QStringLiteral("/anispaper.sock");
-}
-
-int parseSteamWorkshopPages(const QString &html, int currentPage, int idCount) {
-  const int page = qMax(1, currentPage);
-  QRegularExpression ofRe(QStringLiteral(R"(of\s+([\d,]+)\s+entries)"),
-                          QRegularExpression::CaseInsensitiveOption);
-  const auto ofMatch = ofRe.match(html);
-  if (ofMatch.hasMatch()) {
-    QString digits = ofMatch.captured(1);
-    digits.remove(QLatin1Char(','));
-    bool ok = false;
-    const qint64 total = digits.toLongLong(&ok);
-    if (ok && total > 0) return qMax(1, int((total + 29) / 30));
-  }
-  int maxLink = page;
-  QRegularExpression pagelinkRe(QStringLiteral(R"(class=['"]pagelink['"][^>]*>\s*(\d+))"),
-                                QRegularExpression::CaseInsensitiveOption);
-  auto it = pagelinkRe.globalMatch(html);
-  while (it.hasNext()) maxLink = qMax(maxLink, it.next().captured(1).toInt());
-  if (idCount >= 30) return qMax(maxLink, page + 1);
-  return qMax(maxLink, page);
 }
 
 void fillMonitors(const QJsonValue &result, QVariantList *monitors, QStringList *names) {
@@ -95,78 +68,27 @@ QString previewUrl(const QString &path) {
   return QString::fromLatin1(url.toEncoded());
 }
 
-QString steamcmdHome() {
-  return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
-         QStringLiteral("/anispaper/steamcmd");
-}
-
-QString steamcmdBinary() { return steamcmdHome() + QStringLiteral("/steamcmd.sh"); }
-
-QString steamcmdScriptPath() { return steamcmdHome() + QStringLiteral("/install.script"); }
-
-QString steamUserStore() { return steamcmdHome() + QStringLiteral("/username"); }
-
-QString pendingWorkshopPath() {
-  return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
-         QStringLiteral("/anispaper/pending-workshop-id");
-}
-
-void savePendingWorkshop(const QString &id) {
-  if (id.isEmpty()) return;
-  QDir().mkpath(QFileInfo(pendingWorkshopPath()).absolutePath());
-  QFile file(pendingWorkshopPath());
-  if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
-  file.write(id.toUtf8());
-}
-
-void clearPendingWorkshop() { QFile::remove(pendingWorkshopPath()); }
-
-QString loadPendingWorkshop() {
-  QFile file(pendingWorkshopPath());
-  if (!file.open(QIODevice::ReadOnly)) return {};
-  return QString::fromUtf8(file.readAll()).trimmed();
-}
-
 QString depotDownloaderBinary() {
   return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
          QStringLiteral("/anispaper/depotdownloader/DepotDownloader");
 }
 
-QString loadSavedSteamUser() {
-  QFile file(steamUserStore());
-  if (!file.open(QIODevice::ReadOnly)) return {};
-  return QString::fromUtf8(file.readAll()).trimmed();
+// DepotDownloader runs with this as HOME; the remembered login lives under it.
+QString steamLoginHome() {
+  return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
+         QStringLiteral("/anispaper/steam-login");
 }
 
-void saveSteamUser(const QString &user) {
-  QDir().mkpath(steamcmdHome());
-  QFile file(steamUserStore());
-  if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
-  file.write(user.toUtf8());
-}
-
-QString loginusersText() {
-  const QStringList paths{
-      QDir::homePath() + QStringLiteral("/.local/share/Steam/config/loginusers.vdf"),
-      QDir::homePath() + QStringLiteral("/.steam/steam/config/loginusers.vdf"),
-  };
-  for (const auto &path : paths) {
-    QFile file(path);
+QString rememberedSteamAccount() {
+  QDirIterator it(steamLoginHome() + QStringLiteral("/data/IsolatedStorage"),
+                  {QStringLiteral("account.config")}, QDir::Files, QDirIterator::Subdirectories);
+  while (it.hasNext()) {
+    QFile file(it.next());
     if (!file.open(QIODevice::ReadOnly)) continue;
-    return QString::fromUtf8(file.readAll());
+    const QString account = steamAccountFromConfig(file.read(1 << 20));
+    if (!account.isEmpty()) return account;
   }
   return {};
-}
-
-QString accountNameForSteamId(const QString &steamId, const QString &loginusers) {
-  if (steamId.isEmpty() || loginusers.isEmpty()) return {};
-  QRegularExpression block(
-      QStringLiteral("\"%1\"\\s*\\{([^}]*)\\}").arg(QRegularExpression::escape(steamId)));
-  const auto match = block.match(loginusers);
-  if (!match.hasMatch()) return {};
-  QRegularExpression nameRe(QStringLiteral("\"AccountName\"\\s+\"([^\"]+)\""));
-  const auto name = nameRe.match(match.captured(1));
-  return name.hasMatch() ? name.captured(1) : QString();
 }
 
 QStringList wallpaperEngineManifests() {
@@ -202,54 +124,6 @@ QStringList wallpaperEngineManifests() {
   return acfs;
 }
 
-QString wallpaperEngineOwnerSteamId() {
-  QRegularExpression ownerRe(QStringLiteral("\"LastOwner\"\\s+\"(\\d+)\""));
-  for (const auto &acf : wallpaperEngineManifests()) {
-    QFile file(acf);
-    if (!file.open(QIODevice::ReadOnly)) continue;
-    const auto match = ownerRe.match(QString::fromUtf8(file.readAll()));
-    if (match.hasMatch()) return match.captured(1);
-  }
-  return {};
-}
-
-QString recentSteamAccount() {
-  const QString saved = loadSavedSteamUser();
-  if (!saved.isEmpty()) return saved;
-  const QString loginusers = loginusersText();
-  const QString owner = accountNameForSteamId(wallpaperEngineOwnerSteamId(), loginusers);
-  if (!owner.isEmpty()) return owner;
-  QRegularExpression block(
-      QStringLiteral("\"AccountName\"\\s+\"([^\"]+)\"[\\s\\S]*?\"AutoLogin\"\\s+\"(\\d)\""));
-  QString fallback;
-  auto it = block.globalMatch(loginusers);
-  while (it.hasNext()) {
-    const auto m = it.next();
-    if (fallback.isEmpty()) fallback = m.captured(1);
-    if (m.captured(2) == QLatin1String("1")) return m.captured(1);
-  }
-  if (!fallback.isEmpty()) return fallback;
-  QRegularExpression nameRe(QStringLiteral("\"AccountName\"\\s+\"([^\"]+)\""));
-  const auto first = nameRe.match(loginusers);
-  return first.hasMatch() ? first.captured(1) : QString();
-}
-
-void wipeSteamcmdScript() {
-  QFile file(steamcmdScriptPath());
-  if (!file.exists()) return;
-  if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-    file.write(QByteArray(4096, '\0'));
-    file.close();
-  }
-  file.remove();
-}
-
-QString redactSteamOutput(QString output) {
-  static const QRegularExpression loginLine(
-      QStringLiteral("(?m)^(.*\\blogin\\b.*)$"), QRegularExpression::CaseInsensitiveOption);
-  return output.replace(loginLine, QStringLiteral("login <redacted>"));
-}
-
 QString workshopInstallRoot() {
   return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
          QStringLiteral("/anispaper/workshop");
@@ -257,29 +131,6 @@ QString workshopInstallRoot() {
 
 QString workshopItemDir(const QString &id) {
   return workshopInstallRoot() + QStringLiteral("/steamapps/workshop/content/431960/") + id;
-}
-
-QString qrLogPath() { return steamcmdHome() + QStringLiteral("/last-qr.log"); }
-
-QString qrStopPath() { return steamcmdHome() + QStringLiteral("/qr.stop"); }
-
-QString qrLinkPath() { return steamcmdHome() + QStringLiteral("/steam-qr.url"); }
-
-QString qrPngPath() { return steamcmdHome() + QStringLiteral("/steam-qr.png"); }
-
-QString qrPidPath() { return steamcmdHome() + QStringLiteral("/qr.pid"); }
-
-QString qrHelperPath() {
-  return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
-         QStringLiteral("/anispaper/depotdownloader/workshop-qr.py");
-}
-
-bool qrHelperRunning() {
-  QFile file(qrPidPath());
-  if (!file.open(QIODevice::ReadOnly)) return false;
-  const qint64 pid = QString::fromUtf8(file.readAll()).trimmed().toLongLong();
-  if (pid <= 0) return false;
-  return QFileInfo::exists(QStringLiteral("/proc/%1").arg(pid));
 }
 
 QString ugcHelperPath() {
@@ -310,51 +161,6 @@ QString ensureUgcHelper() {
     }
   }
   return QFileInfo::exists(dest) ? dest : QString();
-}
-
-QString ensureQrHelper() {
-  const QString dest = qrHelperPath();
-  QDir().mkpath(QFileInfo(dest).absolutePath());
-  if (QFileInfo::exists(dest)) return dest;
-  const QStringList srcs{
-      QCoreApplication::applicationDirPath() + QStringLiteral("/anispaper-workshop-qr.py"),
-      QDir::currentPath() + QStringLiteral("/scripts/anispaper-workshop-qr.py"),
-  };
-  for (const auto &src : srcs) {
-    if (!QFileInfo::exists(src)) continue;
-    QFile::remove(dest);
-    if (QFile::copy(src, dest)) {
-      QFile::setPermissions(dest, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
-                                      QFileDevice::ExeOwner | QFileDevice::ReadUser |
-                                      QFileDevice::ExeUser);
-      return dest;
-    }
-  }
-  return dest;
-}
-
-QProcessEnvironment steamcmdEnvironment() {
-  QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-  env.remove(QStringLiteral("LD_LIBRARY_PATH"));
-  env.remove(QStringLiteral("LD_PRELOAD"));
-  env.remove(QStringLiteral("QT_PLUGIN_PATH"));
-  env.remove(QStringLiteral("QT_QPA_PLATFORM_PLUGIN_PATH"));
-  env.remove(QStringLiteral("QTWEBENGINEPROCESS_PATH"));
-  env.remove(QStringLiteral("QML2_IMPORT_PATH"));
-  env.remove(QStringLiteral("QML_IMPORT_PATH"));
-  env.remove(QStringLiteral("STEAM_COMPAT_CLIENT_INSTALL_PATH"));
-  env.remove(QStringLiteral("SteamAppId"));
-  env.remove(QStringLiteral("SteamGameId"));
-  env.remove(QStringLiteral("SteamOverlayGameId"));
-  const QString home = steamcmdHome();
-  QDir().mkpath(home + QStringLiteral("/run"));
-  QDir().mkpath(home + QStringLiteral("/xdg-data"));
-  QDir().mkpath(home + QStringLiteral("/xdg-config"));
-  env.insert(QStringLiteral("HOME"), home);
-  env.insert(QStringLiteral("XDG_RUNTIME_DIR"), home + QStringLiteral("/run"));
-  env.insert(QStringLiteral("XDG_DATA_HOME"), home + QStringLiteral("/xdg-data"));
-  env.insert(QStringLiteral("XDG_CONFIG_HOME"), home + QStringLiteral("/xdg-config"));
-  return env;
 }
 
 QSet<QString> parseWorkshopRatings(const QString &csv) {
@@ -433,6 +239,56 @@ QString workshopDownloadDest(const QString &id) {
   return workshopItemDir(id);
 }
 
+// Partial downloads live next to content/, on the same disk but outside what
+// the daemon scans, until DepotDownloader finishes.
+QString depotStagingDir(const QString &dest) {
+  const QFileInfo target(dest);
+  return QDir::cleanPath(target.absolutePath() + QStringLiteral("/../../anispaper-staging/") +
+                         target.fileName());
+}
+
+// The 0077 umask protects the login store; wallpapers get ordinary permissions.
+void makeReadable(const QString &dir) {
+  const QFileDevice::Permissions file = QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                        QFileDevice::ReadGroup | QFileDevice::ReadOther;
+  const QFileDevice::Permissions folder =
+      file | QFileDevice::ExeOwner | QFileDevice::ExeGroup | QFileDevice::ExeOther;
+  QFile::setPermissions(dir, folder);
+  QDirIterator it(dir, QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot,
+                  QDirIterator::Subdirectories);
+  while (it.hasNext()) {
+    it.next();
+    if (!it.fileInfo().isSymLink())
+      QFile::setPermissions(it.filePath(), it.fileInfo().isDir() ? folder : file);
+  }
+}
+
+QProcessEnvironment depotEnvironment() {
+  QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+  for (const auto &name : {"LD_LIBRARY_PATH", "LD_PRELOAD", "QT_PLUGIN_PATH",
+                           "QT_QPA_PLATFORM_PLUGIN_PATH", "STEAM_COMPAT_CLIENT_INSTALL_PATH"})
+    env.remove(QString::fromLatin1(name));
+  env.insert(QStringLiteral("HOME"), steamLoginHome());
+  env.insert(QStringLiteral("XDG_DATA_HOME"), steamLoginHome() + QStringLiteral("/data"));
+  // Also keeps the progress percentages in a fixed number format.
+  env.insert(QStringLiteral("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT"), QStringLiteral("1"));
+  return env;
+}
+
+// Last line of output that says something, safe to show.
+QString depotError(const QString &output) {
+  static const QRegularExpression url(QStringLiteral("https?://\\S+"));
+  const auto lines = output.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+  for (auto it = lines.crbegin(); it != lines.crend(); ++it) {
+    QString line = it->trimmed();
+    if (line.isEmpty() || line.startsWith(QLatin1String("Disconnected")) ||
+        line.contains(QChar(0x2588)))
+      continue;
+    return line.replace(url, QStringLiteral("<url>")).left(200);
+  }
+  return QStringLiteral("sin detalle");
+}
+
 QString findProjectJsonDir(const QString &root) {
   if (root.isEmpty() || !QFileInfo::exists(root)) return {};
   if (QFileInfo::exists(root + QStringLiteral("/project.json"))) return root;
@@ -456,6 +312,20 @@ QString findInstalledWorkshopItem(const QString &id) {
   return {};
 }
 
+bool installDownload(const QString &staging, const QString &dest) {
+  QDir(staging + QStringLiteral("/.DepotDownloader")).removeRecursively();
+  if (findProjectJsonDir(staging).isEmpty()) return false;
+  makeReadable(staging);
+  QDir().mkpath(QFileInfo(dest).absolutePath());
+  if (QFileInfo::exists(dest) && !QDir().rmdir(dest)) {
+    // An incomplete earlier copy: keep it out of the way instead of deleting it.
+    const QString aside = staging + QStringLiteral(".previous");
+    QDir(aside).removeRecursively();
+    if (!QDir().rename(dest, aside)) return false;
+  }
+  return QDir().rename(staging, dest);
+}
+
 qint64 directoryBytes(const QString &path) {
   if (path.isEmpty() || !QFileInfo::exists(path)) return 0;
   qint64 total = 0;
@@ -465,11 +335,6 @@ qint64 directoryBytes(const QString &path) {
     total += it.fileInfo().size();
   }
   return total;
-}
-
-void stripAnsi(QString *text) {
-  static const QRegularExpression ansi(QStringLiteral("\\x1b\\[[0-9;]*m"));
-  *text = text->replace(ansi, QString());
 }
 
 QString workshopDownloadsDir(const QString &contentRoot, const QString &id) {
@@ -499,15 +364,25 @@ bool workshopStagingBusy() {
   return false;
 }
 
+}  // namespace
+
+bool isSteamCommandLine(const QByteArray &cmdline) {
+  // NUL-separated argv.  The lengths are given: from "\0steam" alone Qt would
+  // read an empty string, which every command line ends with.
+  return cmdline.contains("steamwebhelper") || cmdline.contains("ubuntu12_32/steam") ||
+         cmdline.contains("/usr/bin/steam") || cmdline == QByteArrayView("steam\0", 6) ||
+         cmdline.endsWith(QByteArrayView("\0steam\0", 7));
+}
+
+namespace {
+
 bool steamProcessRunning() {
   QDir proc(QStringLiteral("/proc"));
   for (const auto &entry : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
     QFile cmd(QStringLiteral("/proc/%1/cmdline").arg(entry));
     if (!cmd.open(QIODevice::ReadOnly)) continue;
     const QByteArray raw = cmd.readAll();
-    if (raw.contains("steamwebhelper") || raw.contains("ubuntu12_32/steam") ||
-        raw.endsWith("\0steam") || raw.contains("/usr/bin/steam"))
-      return true;
+    if (isSteamCommandLine(raw)) return true;
   }
   return false;
 }
@@ -553,10 +428,235 @@ void ensureWallpaperEngineVisibleToSteam() {
   }
 }
 
+constexpr std::pair<const char *, const char *> workshopSorts[] = {
+    {"trend", "Most popular"},          {"mostrecent", "Most recent"},
+    {"totaluniquesubscribers", "Most subscribed"}, {"toprated", "Top rated"},
+    {"textsearch", "Text relevance"}};
+constexpr int trendPeriods[] = {1, 7, 30, 90, 180, 365};  // days
+
+QByteArray browserUserAgent() {
+  return QByteArrayLiteral("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                           "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
+}
+
+QString tagCachePath() {
+  return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) +
+         QStringLiteral("/anispaper/workshop-tags.json");
+}
+
+// The rows of a GetPublishedFileDetails reply; empty on any error.
+QJsonArray fileDetails(QNetworkReply *reply) {
+  if (reply->error() != QNetworkReply::NoError) return {};
+  return QJsonDocument::fromJson(reply->readAll())
+      .object()
+      .value(QStringLiteral("response"))
+      .toObject()
+      .value(QStringLiteral("publishedfiledetails"))
+      .toArray();
+}
+
 }  // namespace
 
-QString extractQrAscii(const QString &output);
-QString writeQrPng(const QString &ascii, QString *steamLink);
+QUrl workshopBrowseUrl(const QString &query, int page, const QSet<QString> &ratings,
+                       const QStringList &tags, const QString &sort, int days) {
+  const QString needle = query.trimmed();
+  QString order = sort;
+  if (order.isEmpty() && !needle.isEmpty()) order = QStringLiteral("textsearch");
+  const bool known = std::any_of(std::begin(workshopSorts), std::end(workshopSorts),
+                                 [&order](const auto &s) { return order == QLatin1String(s.first); });
+  if (!known || (order == QLatin1String("textsearch") && needle.isEmpty()))
+    order = QStringLiteral("trend");
+
+  QUrlQuery items;
+  items.addQueryItem(QStringLiteral("appid"), QStringLiteral("431960"));
+  items.addQueryItem(QStringLiteral("section"), QStringLiteral("readytouseitems"));
+  items.addQueryItem(QStringLiteral("p"), QString::number(qMax(1, page)));
+  items.addQueryItem(QStringLiteral("browsesort"), order);
+  if (order == QLatin1String("trend")) {
+    const bool listed =
+        std::find(std::begin(trendPeriods), std::end(trendPeriods), days) != std::end(trendPeriods);
+    items.addQueryItem(QStringLiteral("days"), QString::number(listed ? days : 7));
+  }
+  const auto encoded = [](const QString &value) {
+    return QString::fromLatin1(QUrl::toPercentEncoding(value));
+  };
+  if (!needle.isEmpty()) items.addQueryItem(QStringLiteral("searchtext"), encoded(needle));
+  for (const auto &tag : tags) {
+    if (!tag.trimmed().isEmpty())
+      items.addQueryItem(QStringLiteral("requiredtags[]"), encoded(tag.trimmed()));
+  }
+  for (const auto &tag : {QStringLiteral("Everyone"), QStringLiteral("Questionable"),
+                          QStringLiteral("Mature"), QStringLiteral("Adult")}) {
+    if (!ratings.contains(tag.toLower()))
+      items.addQueryItem(QStringLiteral("excludedtags[]"), tag);
+  }
+  QUrl url(QStringLiteral("https://steamcommunity.com/workshop/browse/"));
+  url.setQuery(items);
+  return url;
+}
+
+// The browse page is server-rendered React: results sit in a JSON blob.
+bool parseWorkshopBrowse(const QString &html, QJsonArray *results, int *totalPages) {
+  static const QRegularExpression open(QStringLiteral("<script[^>]*id=\"valve-ssr-data\"[^>]*>"));
+  const auto match = open.match(html);
+  if (!match.hasMatch()) return false;
+  const qsizetype end = html.indexOf(QLatin1String("</script>"), match.capturedEnd());
+  if (end < 0) return false;
+  const auto root = QJsonDocument::fromJson(
+      html.mid(match.capturedEnd(), end - match.capturedEnd()).toUtf8());
+  const QString queryData =
+      root.object().value("renderContext").toObject().value("queryData").toString();
+  const auto queries =
+      QJsonDocument::fromJson(queryData.toUtf8()).object().value("queries").toArray();
+  for (const auto &value : queries) {
+    const auto query = value.toObject();
+    if (query.value("queryKey").toArray().at(0).toString() != QLatin1String("workshop_browse"))
+      continue;
+    const auto data = query.value("state").toObject().value("data").toObject();
+    if (!data.value("results").isArray()) return false;
+    *results = data.value("results").toArray();
+    *totalPages = qMax(1, data.value("total_pages").toInt(1));
+    return true;
+  }
+  return false;
+}
+
+// DepotDownloader only prints the login challenge as block art, so read the QR back.
+// Its matrix is exact: no error correction needed, one data block up to version 5.
+QStringList steamQrModules(const QString &output) {
+  const qsizetype marker = output.lastIndexOf(QLatin1String("sign in with this QR code:"));
+  if (marker < 0) return {};
+  QList<QStringView> rows;  // art rows, two characters per module
+  const auto lines = QStringView(output).mid(marker).split(u'\n');
+  for (qsizetype i = 1; i < lines.size(); ++i) {
+    QStringView line = lines.at(i);
+    if (line.endsWith(u'\r')) line.chop(1);
+    if (std::any_of(line.begin(), line.end(), [](QChar c) { return c != u' ' && c != u'█'; }))
+      break;
+    rows.append(line);
+  }
+  int top = -1, bottom = -1, left = INT_MAX, right = -1;
+  for (int y = 0; y < rows.size(); ++y) {
+    const int first = int(rows[y].indexOf(u'█'));
+    if (first < 0) continue;
+    if (top < 0) top = y;
+    bottom = y;
+    left = qMin(left, first);
+    right = qMax(right, int(rows[y].lastIndexOf(u'█')));
+  }
+  const int n = bottom - top + 1;
+  // shortcut: versions 1-5 (about 100 URL bytes); Steam's challenge URL needs 3.
+  if (top < 0 || n < 21 || n > 37 || (n - 17) % 4 != 0 || (right - left + 1) != 2 * n) return {};
+  QStringList modules;
+  for (int y = 0; y < n; ++y) {
+    const QStringView row = rows[top + y];
+    QString line(n, u'0');
+    for (int x = 0; x < n; ++x) {
+      const int column = left + 2 * x;
+      if (column < row.size() && row[column] == u'█') line[x] = u'1';
+    }
+    modules << line;
+  }
+  return modules;
+}
+
+QString decodeSteamQr(const QString &output) {
+  const QStringList modules = steamQrModules(output);
+  const int n = int(modules.size());
+  if (n == 0) return {};
+  const auto dark = [&modules](int x, int y) { return modules[y][x] == u'1'; };
+
+  int format = 0;
+  for (int i = 10; i <= 14; ++i) format |= int(dark(14 - i, 8)) << (i - 10);
+  const int mask = (format ^ 0x15) & 7;
+  const auto masked = [mask](int x, int y) {
+    switch (mask) {
+      case 0: return (x + y) % 2 == 0;
+      case 1: return y % 2 == 0;
+      case 2: return x % 3 == 0;
+      case 3: return (x + y) % 3 == 0;
+      case 4: return (x / 3 + y / 2) % 2 == 0;
+      case 5: return x * y % 2 + x * y % 3 == 0;
+      case 6: return (x * y % 2 + x * y % 3) % 2 == 0;
+      default: return ((x + y) % 2 + x * y % 3) % 2 == 0;
+    }
+  };
+  const auto reserved = [n](int x, int y) {
+    if ((x < 9 && y < 9) || (x >= n - 8 && y < 9) || (x < 9 && y >= n - 8)) return true;
+    if (x == 6 || y == 6) return true;
+    return n > 21 && qAbs(x - (n - 7)) <= 2 && qAbs(y - (n - 7)) <= 2;
+  };
+
+  QByteArray bits;
+  for (int col = n - 1; col >= 1; col -= 2) {
+    if (col == 6) col = 5;
+    const bool upward = ((col + 1) & 2) == 0;
+    for (int step = 0; step < n; ++step) {
+      const int y = upward ? n - 1 - step : step;
+      for (int x = col; x >= col - 1; --x) {
+        if (!reserved(x, y)) bits.append(char(dark(x, y) != masked(x, y)));
+      }
+    }
+  }
+  const auto read = [&bits](qsizetype at, int count) {
+    int value = 0;
+    for (int i = 0; i < count; ++i) value = value * 2 + bits.at(at + i);
+    return value;
+  };
+  if (bits.size() < 12 || read(0, 4) != 4) return {};  // byte mode only
+  const int length = read(4, 8);
+  if (12 + 8 * length > bits.size()) return {};
+  QByteArray text;
+  for (int i = 0; i < length; ++i) text.append(char(read(12 + 8 * i, 8)));
+  const QString url = QString::fromLatin1(text);
+  return url.startsWith(QLatin1String("https://s.team/")) ? url : QString();
+}
+
+// account.config is a raw-deflated protobuf; field 4 maps account name to token.
+QString steamAccountFromConfig(const QByteArray &config) {
+  z_stream stream{};
+  if (inflateInit2(&stream, -MAX_WBITS) != Z_OK) return {};
+  QByteArray plain(1 << 16, Qt::Uninitialized);
+  stream.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(config.data()));
+  stream.avail_in = static_cast<uInt>(config.size());
+  stream.next_out = reinterpret_cast<Bytef *>(plain.data());
+  stream.avail_out = static_cast<uInt>(plain.size());
+  const int status = inflate(&stream, Z_FINISH);
+  plain.truncate(static_cast<qsizetype>(stream.total_out));
+  inflateEnd(&stream);
+  if (status != Z_STREAM_END) return {};
+
+  // First length-delimited field `wanted` of a protobuf message.
+  const auto field = [](const QByteArray &message, quint64 wanted) -> QByteArray {
+    qsizetype at = 0;
+    const auto varint = [&message, &at] {
+      quint64 value = 0;
+      for (int shift = 0; at < message.size() && shift < 64; shift += 7) {
+        const auto byte = static_cast<quint8>(message[at++]);
+        value |= quint64(byte & 0x7f) << shift;
+        if (byte < 0x80) break;
+      }
+      return value;
+    };
+    while (at < message.size()) {
+      const quint64 key = varint();
+      if ((key & 7) == 2) {
+        const quint64 length = varint();
+        if (length > quint64(message.size() - at)) break;
+        if (key >> 3 == wanted) return message.mid(at, qsizetype(length));
+        at += qsizetype(length);
+      } else if ((key & 7) == 0) {
+        varint();
+      } else {
+        break;  // the store has no other wire types
+      }
+    }
+    return {};
+  };
+  const QString account = QString::fromUtf8(field(field(plain, 4), 1));
+  static const QRegularExpression valid(QStringLiteral("^[A-Za-z0-9_]{1,64}$"));
+  return valid.match(account).hasMatch() ? account : QString();
+}
 
 RpcClient::~RpcClient() {
   // Orderly shutdown while every member is still alive.  Without this, an
@@ -574,15 +674,15 @@ RpcClient::~RpcClient() {
   pending_.clear();
   workshopInstallBusy_ = false;
   downloadId_.clear();
+  if (tagsReply_) {
+    tagsReply_->disconnect(this);
+    tagsReply_->abort();
+  }
   if (workshopBrowseReply_) {
     workshopBrowseReply_->disconnect(this);
     workshopBrowseReply_->abort();
   }
-  if (workshopDetailsReply_) {
-    workshopDetailsReply_->disconnect(this);
-    workshopDetailsReply_->abort();
-  }
-  stopQrProcess();
+  stopDepot();
   stopUgcProcess();
 }
 
@@ -590,6 +690,9 @@ RpcClient::RpcClient(QObject *parent) : QObject(parent) {
   reconnect_.setInterval(1500);
   reconnect_.setSingleShot(false);
   connect(&reconnect_, &QTimer::timeout, this, &RpcClient::connectDaemon);
+  catalog_.loadTagCache(tagCachePath());
+  // Steam can hold a connection open without sending anything.
+  http_.setTransferTimeout(15000);
   settingsDebounce_.setInterval(250);
   settingsDebounce_.setSingleShot(true);
   connect(&settingsDebounce_, &QTimer::timeout, this, &RpcClient::pushSettings);
@@ -610,14 +713,45 @@ RpcClient::RpcClient(QObject *parent) : QObject(parent) {
   connectDaemon();
   reconnect_.start();
   connect(&catalog_, &CatalogModel::countChanged, this, &RpcClient::catalogChanged);
+  loginTimeout_.setSingleShot(true);
+  loginTimeout_.setInterval(5 * 60 * 1000);
+  connect(&loginTimeout_, &QTimer::timeout, this, [this] {
+    emit steamLoginFailed(steamLoginUrl_.isEmpty() ? QStringLiteral("offline")
+                                                   : QStringLiteral("expired"));
+    finishWorkshopInstall(downloadId_, false,
+                          QStringLiteral("El inicio de sesión de Steam venció. Probá de nuevo."));
+  });
   downloadPoll_.setInterval(300);
   connect(&downloadPoll_, &QTimer::timeout, this, &RpcClient::pollDownloadProgress);
 }
 
 void RpcClient::setFilter(const QString &filter) {
-  if (filter_ == filter) return;
-  filter_ = filter;
-  catalog_.setFilter(filter_);
+  if (catalog_.filter() == filter) return;
+  catalog_.setFilter(filter);
+  emit filterChanged();
+}
+
+void RpcClient::setTypeFilter(const QString &type) {
+  if (catalog_.typeFilter() == type) return;
+  catalog_.setTypeFilter(type);
+  emit filterChanged();
+}
+
+void RpcClient::setTagFilter(const QStringList &tags) {
+  if (catalog_.tagFilter() == tags) return;
+  catalog_.setTagFilter(tags);
+  emit filterChanged();
+}
+
+void RpcClient::setResolutionFilter(const QString &resolution) {
+  if (catalog_.resolutionFilter() == resolution) return;
+  catalog_.setResolutionFilter(resolution);
+  emit filterChanged();
+}
+
+void RpcClient::setSortMode(const QString &mode) {
+  if (catalog_.sortMode() == mode) return;
+  catalog_.setSortMode(mode);
   emit filterChanged();
 }
 
@@ -653,11 +787,22 @@ void RpcClient::pushSettings() {
   send("settings.set",
        {{"defaultVolume", volumePercent_ / 100.0}, {"fpsCap", fpsCap_}},
        [this](const QJsonValue &, const QString &error) {
-         if (!error.isEmpty()) setToast(error);
+         if (!error.isEmpty()) { setToast(error); emit settingsRejected(error); }
        });
 }
 
 void RpcClient::pollStatus() {
+  // The daemon sends no event when a screen is plugged in or removed.
+  send("monitor.list", {}, [this](const QJsonValue &result, const QString &) {
+    if (!result.isArray()) return;
+    QVariantList monitors;
+    QStringList names;
+    fillMonitors(result, &monitors, &names);
+    if (monitors == monitors_) return;
+    monitors_ = monitors;
+    monitorNames_ = names;
+    emit monitorsChanged();
+  });
   send("status.get", {}, [this](const QJsonValue &result, const QString &) {
     if (!result.isObject()) return;
     const auto object = result.toObject();
@@ -751,14 +896,19 @@ void RpcClient::refreshCatalog() {
 
 void RpcClient::dismissToast() { setToast({}); }
 
-QVariantList RpcClient::catalogItems() const {
-  QVariantList items = catalog_.allItems();
+static QVariantList withPreviewUrls(QVariantList items) {
   for (auto &value : items) {
     auto row = value.toMap();
     row.insert(QStringLiteral("preview"), previewUrl(row.value("preview").toString()));
     value = row;
   }
   return items;
+}
+
+QVariantList RpcClient::catalogItems() const { return withPreviewUrls(catalog_.allItems()); }
+
+QVariantList RpcClient::visibleCatalogItems() const {
+  return withPreviewUrls(catalog_.visibleItems());
 }
 
 QVariantMap RpcClient::itemProperties(const QString &id) const {
@@ -795,7 +945,7 @@ void RpcClient::setGamingMode(const QString &mode) {
     emit gamingModeChanged();
   }
   send("settings.set", {{"gamingMode", next}}, [this](const QJsonValue &, const QString &error) {
-    if (!error.isEmpty()) setToast(error);
+    if (!error.isEmpty()) { setToast(error); emit settingsRejected(error); }
   });
 }
 
@@ -814,7 +964,7 @@ void RpcClient::setGamingBlacklist(const QStringList &patterns) {
   QJsonArray payload;
   for (const QString &pattern : normalized) payload << pattern;
   send("settings.set", {{"gamingBlacklist", payload}}, [this](const QJsonValue &, const QString &error) {
-    if (!error.isEmpty()) setToast(error);
+    if (!error.isEmpty()) { setToast(error); emit settingsRejected(error); }
   });
 }
 
@@ -917,66 +1067,59 @@ void RpcClient::subscribeWorkshop(const QString &publishedFileId) {
   const QString id = publishedFileId.trimmed();
   if (id.isEmpty() || id.size() > 20) return;
   for (const QChar ch : id) {
-    if (!ch.isDigit()) return;
+    if (ch < u'0' || ch > u'9') return;  // isDigit() also takes other scripts' digits
   }
+  if (workshopInstallBusy_ && downloadId_ == id) {
+    if (!steamLoginUrl_.isEmpty()) emit steamLoginRequired(steamLoginUrl_);
+    else if (!depotProcess_) openSteamForWorkshop();
+    return;
+  }
+  const bool installed = !findInstalledWorkshopItem(id).isEmpty() ||
+                         !catalog_.itemById(QStringLiteral("steam:") + id).isEmpty();
   if (workshopInstallBusy_) {
-    if (downloadId_ == id) {
-      if (steamClientLoggedOn()) openSteamForWorkshop();
+    if (installed) {  // leave the running download alone
+      setToast(QStringLiteral("Ese wallpaper ya está en el catálogo."));
+      emit downloadSucceeded(id);
       return;
     }
-    finishWorkshopInstall(downloadId_, false, QStringLiteral("cancel"));
+    cancelDownload();
   }
   workshopInstallBusy_ = true;
   downloadId_ = id;
-  downloadAttempt_ = 0;
   downloadExpectedBytes_ = expectedDownloadBytes(id);
   downloadWaitUntilMs_ = 0;
   downloadLastBytes_ = 0;
-  downloadBeganMs_ = 0;
-  downloadError_.clear();
-  licensedAttempted_ = false;
-  depotAttempted_ = false;
-  wipeSteamSecrets();
-  setSteamAuthNeeded(false, false);
-  const QString existing = findInstalledWorkshopItem(id);
-  if (!existing.isEmpty() || !catalog_.itemById(QStringLiteral("steam:") + id).isEmpty()) {
-    clearPendingWorkshop();
+  if (installed) {
     finishWorkshopInstall(id, true, {});
     setToast(QStringLiteral("Ese wallpaper ya está en el catálogo."));
     return;
   }
-  savePendingWorkshop(id);
   setDownload(true, 0, QStringLiteral("Preparando descarga…"));
   setToast(QStringLiteral("Descargando wallpaper…"));
-  qrRestarts_ = 0;
-  qrPromptOpened_ = false;
-  lastOpenedQrLink_.clear();
-  qrWanted_ = false;
-  steamUseClient_ = true;
   lastSteamPokeMs_ = 0;
   fetchDownloadSize(id);
-  ensureSteamcmdThenInstall(id);
+  if (QFileInfo(depotDownloaderBinary()).isExecutable()) {
+    startDepotDownload(id, false);
+  } else {
+    startSteamClientWait(id);
+  }
 }
 
-void RpcClient::finishWorkshopInstall(const QString &id, bool ok, const QString &detail) {
+void RpcClient::finishWorkshopInstall(QString id, bool ok, const QString &detail) {
   if (!workshopInstallBusy_) return;
   downloadPoll_.stop();
   workshopInstallBusy_ = false;
   downloadWaitUntilMs_ = 0;
-  downloadBeganMs_ = 0;
   downloadId_.clear();
-  steamAuthQr_.clear();
-  steamAuthQrUrl_.clear();
-  steamAuthQrLink_.clear();
-  stopQrProcess();
+  stopDepot();
   stopUgcProcess();
-  wipeSteamSecrets();
-  setSteamAuthNeeded(false, false);
-  const bool cancelled = detail.contains(QStringLiteral("cancel"), Qt::CaseInsensitive);
-  if (ok || cancelled) clearPendingWorkshop();
+  emit signedInChanged();
   if (!ok) {
     setDownload(false, 0, {});
-    setToast(detail.isEmpty() ? QStringLiteral("No se pudo descargar el wallpaper.") : detail);
+    const QString error =
+        detail.isEmpty() ? QStringLiteral("No se pudo descargar el wallpaper.") : detail;
+    setToast(error);
+    emit downloadFailed(id, error);
     return;
   }
   setDownload(true, 100, QStringLiteral("Listo"));
@@ -989,37 +1132,48 @@ void RpcClient::finishWorkshopInstall(const QString &id, bool ok, const QString 
   }
   refreshCatalog();
   setToast(QStringLiteral("Listo — %1 ya está en el catálogo.").arg(id));
-  QTimer::singleShot(1400, this, [this] { setDownload(false, 0, {}); });
+  emit downloadSucceeded(id);
+  QTimer::singleShot(1400, this, [this] {
+    if (!workshopInstallBusy_) setDownload(false, 0, {});  // not a newer download's bar
+  });
 }
 
-void RpcClient::resumePendingWorkshop() {
-  if (workshopInstallBusy_) return;
-  const QString id = loadPendingWorkshop();
-  if (id.isEmpty()) return;
-  subscribeWorkshop(id);
+QNetworkReply *RpcClient::requestFileDetails(const QStringList &ids) {
+  QUrlQuery body;
+  body.addQueryItem(QStringLiteral("itemcount"), QString::number(ids.size()));
+  for (int i = 0; i < ids.size(); ++i)
+    body.addQueryItem(QStringLiteral("publishedfileids[%1]").arg(i), ids.at(i));
+  QNetworkRequest request(QUrl(QStringLiteral(
+      "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/")));
+  request.setHeader(QNetworkRequest::ContentTypeHeader,
+                    QStringLiteral("application/x-www-form-urlencoded;charset=UTF-8"));
+  request.setHeader(QNetworkRequest::UserAgentHeader, browserUserAgent());
+  return http_.post(request, body.query(QUrl::FullyEncoded).toUtf8());
+}
+
+void RpcClient::fetchCatalogTags() {
+  if (tagsReply_) return;
+  const QStringList ids = catalog_.idsMissingTags().mid(0, 100);
+  if (ids.isEmpty()) return;
+  auto *reply = requestFileDetails(ids);
+  tagsReply_ = reply;
+  connect(reply, &QNetworkReply::finished, this, [this, reply, ids] {
+    tagsReply_.clear();
+    reply->deleteLater();
+    const auto details = fileDetails(reply);
+    if (details.isEmpty()) return;  // retried on the next catalog load
+    catalog_.addWorkshopTags(ids, details);
+    fetchCatalogTags();
+  });
 }
 
 void RpcClient::fetchDownloadSize(const QString &id) {
   if (downloadExpectedBytes_ > 0) return;
-  QUrl url(QStringLiteral(
-      "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/"));
-  QUrlQuery body;
-  body.addQueryItem(QStringLiteral("itemcount"), QStringLiteral("1"));
-  body.addQueryItem(QStringLiteral("publishedfileids[0]"), id);
-  QNetworkRequest request(url);
-  request.setHeader(QNetworkRequest::ContentTypeHeader,
-                    QStringLiteral("application/x-www-form-urlencoded;charset=UTF-8"));
-  auto *reply = http_.post(request, body.query(QUrl::FullyEncoded).toUtf8());
+  auto *reply = requestFileDetails({id});
   connect(reply, &QNetworkReply::finished, this, [this, reply, id] {
     reply->deleteLater();
     if (!workshopInstallBusy_ || downloadId_ != id) return;
-    if (reply->error() != QNetworkReply::NoError) return;
-    const auto document = QJsonDocument::fromJson(reply->readAll());
-    const auto details = document.object()
-                             .value(QStringLiteral("response"))
-                             .toObject()
-                             .value(QStringLiteral("publishedfiledetails"))
-                             .toArray();
+    const auto details = fileDetails(reply);
     if (details.isEmpty()) return;
     const qint64 size =
         details.at(0).toObject().value(QStringLiteral("file_size")).toVariant().toLongLong();
@@ -1027,85 +1181,236 @@ void RpcClient::fetchDownloadSize(const QString &id) {
   });
 }
 
-void RpcClient::ensureSteamcmdThenInstall(const QString &id) {
-  steamUseClient_ = true;
-  qrWanted_ = false;
-  setSteamAuthNeeded(false, false);
-  ensureWallpaperEngineVisibleToSteam();
-  startSteamClientWait(id, {});
+void RpcClient::cancelDownload() {
+  if (workshopInstallBusy_)
+    finishWorkshopInstall(downloadId_, false, QStringLiteral("Descarga cancelada."));
 }
 
-void RpcClient::runSteamcmdInstall(const QString &id) {
-  QDir().mkpath(workshopInstallRoot());
-  downloadLog_.clear();
-  downloadAttempt_++;
-  setDownload(true, qMax(1, downloadPercent_),
-              downloadAttempt_ > 1 ? QStringLiteral("Reintentando SteamCMD…")
-                                   : QStringLiteral("Conectando a SteamCMD…"));
-  downloadPoll_.start();
-  auto *process = new QProcess(this);
-  process->setProcessChannelMode(QProcess::MergedChannels);
-  process->setWorkingDirectory(steamcmdHome());
-  process->setProcessEnvironment(steamcmdEnvironment());
-  connect(process, &QProcess::readyRead, this, [this, process] {
-    downloadLog_.append(process->readAll());
-    QString chunk = QString::fromUtf8(downloadLog_);
-    stripAnsi(&chunk);
-    QRegularExpression percentRe(
-        QStringLiteral("progress:\\s*([0-9]+(?:\\.[0-9]+)?)|\\[\\s*([0-9]{1,3})%\\]"));
-    const auto match = percentRe.match(chunk);
-    if (match.hasMatch()) {
-      const int percent = static_cast<int>(
-          (match.captured(1).isEmpty() ? match.captured(2) : match.captured(1)).toDouble());
-      if (percent >= 0 && percent <= 100)
-        setDownload(true, percent, QStringLiteral("Bajando… %1%").arg(percent));
-    } else if (chunk.contains(QStringLiteral("Downloading item"), Qt::CaseInsensitive)) {
-      setDownload(true, qMax(downloadPercent_, 8), QStringLiteral("Bajando wallpaper…"));
-    }
-  });
-  connect(process, &QProcess::finished, this,
-          [this, process, id](int, QProcess::ExitStatus) {
-            downloadLog_.append(process->readAll());
-            process->deleteLater();
-            if (!workshopInstallBusy_ || downloadId_ != id) return;
-            QString output = QString::fromUtf8(downloadLog_);
-            stripAnsi(&output);
-            QFile logFile(steamcmdHome() + QStringLiteral("/last-install.log"));
-            if (logFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-              logFile.write(output.toUtf8());
-            }
-            const bool downloaded =
-                output.contains(QStringLiteral("Success. Downloaded item"), Qt::CaseInsensitive);
-            const QString installed = findInstalledWorkshopItem(id);
-            if (downloaded || !installed.isEmpty()) {
-              finishWorkshopInstall(id, true, {});
-              return;
-            }
-            QString reason = QStringLiteral("SteamCMD no pudo bajar ese wallpaper.");
-            const auto lines = output.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-            for (const auto &line : lines) {
-              if (line.contains(QStringLiteral("Failure"), Qt::CaseInsensitive) ||
-                  line.contains(QStringLiteral("ERROR"), Qt::CaseInsensitive) ||
-                  line.contains(QStringLiteral("No subscription"), Qt::CaseInsensitive) ||
-                  line.contains(QStringLiteral("error while loading"), Qt::CaseInsensitive)) {
-                reason = line.trimmed().left(200);
-                break;
-              }
-            }
-            downloadError_ = reason;
-            requestSteamAuth(id);
-          });
-  QStringList args{steamcmdBinary(), QStringLiteral("+@ShutdownOnFailedCommand"),
-                   QStringLiteral("1"), QStringLiteral("+@NoPromptForPassword"),
-                   QStringLiteral("1"), QStringLiteral("+force_install_dir"),
-                   workshopInstallRoot(), QStringLiteral("+login"),
-                   QStringLiteral("anonymous"), QStringLiteral("+workshop_download_item"),
-                   QStringLiteral("431960"), id, QStringLiteral("+quit")};
-  process->start(QStringLiteral("/bin/bash"), args);
-  if (!process->waitForStarted(10000)) {
-    process->deleteLater();
-    requestSteamAuth(id);
+bool RpcClient::signedIn() const { return !rememberedSteamAccount().isEmpty(); }
+
+void RpcClient::signOut() {
+  if (depotProcess_) cancelDownload();  // it would write the login back
+  forgetSteamLogin();
+}
+
+void RpcClient::forgetSteamLogin() {
+  QDir(steamLoginHome() + QStringLiteral("/data/IsolatedStorage")).removeRecursively();
+  emit signedInChanged();
+}
+
+void RpcClient::daemonCall(int token, const QString &method, const QVariantMap &params) {
+  static const QStringList allowed{
+      "catalog.refresh", "catalog.addFolder",   "monitor.list",   "settings.get",
+      "settings.set",    "status.get",          "layout.get",     "layout.set",
+      "wallpaper.apply", "wallpaper.stop",      "wallpaper.setProperties"};
+  // Queued, so the page never gets a reply from inside its own call.
+  pageCalls_.insert(token);
+  const auto answer = [this, token](const QVariant &result, int code, const QString &error) {
+    QTimer::singleShot(0, this, [this, token, result, code, error] {
+      if (!pageCalls_.remove(token)) return;  // already timed out or dropped
+      emit daemonReply(token, result, code, error);
+    });
+  };
+  if (!allowed.contains(method)) {
+    answer({}, -32601, QStringLiteral("method not allowed"));
+    return;
   }
+  send(method, QJsonObject::fromVariantMap(params),
+       [this, answer](const QJsonValue &result, const QString &error) {
+         answer(result.toVariant(), lastErrorCode_, error);
+       });
+  // A hung daemon must not leave the page's control disabled.
+  QTimer::singleShot(pageCallTimeoutMs_, this, [answer] {
+    answer({}, 0, QStringLiteral("The wallpaper service did not answer"));
+  });
+}
+
+QVariantMap RpcClient::authorDefaults(const QString &id) const {
+  const auto readProject = [](const QString &root) {
+    QFile file(root + QStringLiteral("/project.json"));
+    if (root.isEmpty() || !file.open(QIODevice::ReadOnly)) return QJsonObject{};
+    return QJsonDocument::fromJson(file.read(8 << 20)).object();
+  };
+  const QJsonObject item = catalog_.itemById(id);
+  const QJsonObject properties = readProject(item.value(QStringLiteral("root")).toString())
+                                     .value(QStringLiteral("general"))
+                                     .toObject()
+                                     .value(QStringLiteral("properties"))
+                                     .toObject();
+  QVariantMap values;
+  for (auto it = properties.begin(); it != properties.end(); ++it) {
+    const QJsonObject property = it.value().toObject();
+    if (property.contains(QStringLiteral("value")))
+      values.insert(it.key(), property.value(QStringLiteral("value")).toVariant());
+  }
+  // A Workshop preset (its root is the parent's folder) starts from its own
+  // values; file ones are relative to its folder and reported in full.
+  if (!item.value(QStringLiteral("dependency")).toString().isEmpty() &&
+      id.startsWith(QLatin1String("steam:"))) {
+    const QString dir = findInstalledWorkshopItem(id.mid(6));
+    const QJsonObject preset = readProject(dir).value(QStringLiteral("preset")).toObject();
+    for (auto it = preset.begin(); it != preset.end(); ++it) {
+      if (!values.contains(it.key())) continue;
+      QVariant value = it.value().toVariant();
+      const QString type = properties.value(it.key()).toObject().value(QStringLiteral("type")).toString();
+      const bool isPath = type == QLatin1String("file") || type == QLatin1String("scenetexture") ||
+                          type == QLatin1String("directory");
+      if (isPath && !value.toString().isEmpty())
+        value = QFileInfo(dir + QLatin1Char('/') + value.toString()).canonicalFilePath();
+      values.insert(it.key(), value);
+    }
+  }
+  return values;
+}
+
+void RpcClient::choosePath(int token, bool directory) {
+  auto *dialog = new QFileDialog;
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->setFileMode(directory ? QFileDialog::Directory : QFileDialog::ExistingFile);
+  connect(dialog, &QFileDialog::fileSelected, this,
+          [this, token](const QString &path) { emit pathChosen(token, path); });
+  dialog->open();
+}
+
+void RpcClient::setSteamLoginUrl(const QString &url) {
+  if (steamLoginUrl_ == url) return;
+  steamLoginUrl_ = url;
+  emit steamLoginUrlChanged();
+}
+
+// With a remembered login DepotDownloader downloads straight away; without one
+// it prints a QR challenge and waits for the phone.
+void RpcClient::startDepotDownload(const QString &id, bool forceQr) {
+  const QString home = steamLoginHome();
+  // Fixed for this download: Steam may add a library folder while it runs.
+  const QString dest = workshopDownloadDest(id);
+  const QString staging = depotStagingDir(dest);
+  if (!QDir().mkpath(home) ||
+      !QFile::setPermissions(home, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                       QFileDevice::ExeOwner) ||
+      !QDir().mkpath(staging)) {
+    finishWorkshopInstall(id, false,
+                          QStringLiteral("No se pudo preparar la carpeta de descarga."));
+    return;
+  }
+  const QString account = forceQr ? QString() : rememberedSteamAccount();
+  QStringList args{QStringLiteral("-app"),     QStringLiteral("431960"),
+                   QStringLiteral("-pubfile"), id,
+                   QStringLiteral("-dir"),     staging,
+                   QStringLiteral("-loginid"), QStringLiteral("4319601"),
+                   QStringLiteral("-remember-password")};
+  if (account.isEmpty())
+    args << QStringLiteral("-qr");
+  else
+    args << QStringLiteral("-username") << account;
+
+  depotOutput_.clear();
+  depotLoggedIn_ = false;
+  auto *process = new QProcess(this);
+  depotProcess_ = process;
+  process->setProcessChannelMode(QProcess::MergedChannels);
+  process->setProcessEnvironment(depotEnvironment());
+  process->setWorkingDirectory(home);
+  process->setStandardInputFile(QProcess::nullDevice());  // never answer a password prompt
+  process->setChildProcessModifier([] { ::umask(0077); });
+  const bool usedQr = account.isEmpty();
+  connect(process, &QProcess::readyRead, this, &RpcClient::readDepotOutput);
+  connect(process, &QProcess::finished, this,
+          [this, id, dest, usedQr](int code, QProcess::ExitStatus status) {
+            finishDepotDownload(id, dest, usedQr, status == QProcess::NormalExit && code == 0);
+          });
+  connect(process, &QProcess::errorOccurred, this,
+          [this, id, dest, usedQr](QProcess::ProcessError e) {
+            if (e == QProcess::FailedToStart) finishDepotDownload(id, dest, usedQr, false);
+          });
+  setDownload(true, -1, QStringLiteral("Conectando con Steam…"));
+  loginTimeout_.start();
+  process->start(depotDownloaderBinary(), args);
+}
+
+// Never log this output: it carries the login challenge.
+void RpcClient::readDepotOutput() {
+  if (!depotProcess_) return;
+  depotOutput_ += depotProcess_->readAll();
+  // Only whole lines: a read can end in the middle of the QR art.
+  const QString text =
+      QString::fromUtf8(depotOutput_.left(depotOutput_.lastIndexOf('\n') + 1));
+  if (!depotLoggedIn_ && text.contains(QLatin1String("licenses for account"))) {
+    depotLoggedIn_ = true;
+    loginTimeout_.stop();
+    setSteamLoginUrl({});
+    setDownload(true, -1, QStringLiteral("Bajando…"));
+    emit signedInChanged();
+    emit steamLoginApproved();
+  }
+  if (!depotLoggedIn_) {
+    const QString url = decodeSteamQr(text);
+    if (!url.isEmpty() && url != steamLoginUrl_) {
+      loginQr_ = steamQrModules(text);
+      setSteamLoginUrl(url);
+      setDownload(true, -1, QStringLiteral("Escaneá el QR con Steam Mobile"));
+      emit steamLoginRequired(url);
+    }
+  } else {
+    static const QRegularExpression percentRe(
+        QStringLiteral("^\\s*(\\d{1,3}(?:\\.\\d+)?)%"), QRegularExpression::MultilineOption);
+    int percent = -1;
+    auto it = percentRe.globalMatch(text);
+    while (it.hasNext()) percent = qMin(99, int(it.next().captured(1).toDouble()));
+    if (percent >= 0) setDownload(true, percent, QStringLiteral("Bajando… %1%").arg(percent));
+  }
+  if (depotOutput_.size() > 65536) depotOutput_ = depotOutput_.right(32768);
+}
+
+void RpcClient::finishDepotDownload(const QString &id, const QString &dest, bool usedQr,
+                                    bool exitedOk) {
+  if (!depotProcess_ || downloadId_ != id) return;
+  readDepotOutput();
+  depotProcess_->deleteLater();
+  depotProcess_.clear();
+  loginTimeout_.stop();
+  const bool codeShown = !steamLoginUrl_.isEmpty();
+  setSteamLoginUrl({});
+  const QString output = QString::fromUtf8(depotOutput_);
+  depotOutput_.clear();
+
+  // An account without Wallpaper Engine would be reused for ever: forget it so
+  // the next try offers a new QR.
+  const bool notOwned = output.contains(QLatin1String("App 431960")) &&
+                        output.contains(QLatin1String("is not available from this account"));
+  if (notOwned) forgetSteamLogin();
+  // Revoked or expired login: DepotDownloader has dropped it, ask for a new scan.
+  if (!usedQr && output.contains(QLatin1String("Access token was rejected"))) {
+    startDepotDownload(id, true);
+    return;
+  }
+  if (exitedOk && installDownload(depotStagingDir(dest), dest)) {
+    finishWorkshopInstall(id, true, {});
+    return;
+  }
+  if (notOwned)
+    emit steamLoginFailed(QStringLiteral("notowned"));
+  else if (!depotLoggedIn_)
+    emit steamLoginFailed(codeShown ? QStringLiteral("expired") : QStringLiteral("offline"));
+  if (steamClientLoggedOn()) {
+    startSteamClientWait(id);
+    return;
+  }
+  finishWorkshopInstall(id, false,
+                        QStringLiteral("DepotDownloader: %1").arg(depotError(output)));
+}
+
+void RpcClient::stopDepot() {
+  loginTimeout_.stop();
+  depotOutput_.clear();
+  setSteamLoginUrl({});
+  if (!depotProcess_) return;
+  auto *process = depotProcess_.data();
+  depotProcess_.clear();
+  process->disconnect(this);
+  process->kill();
+  process->waitForFinished(2000);
+  process->deleteLater();
 }
 
 void RpcClient::setDownload(bool active, int percent, const QString &label) {
@@ -1134,9 +1439,6 @@ void RpcClient::pollDownloadProgress() {
   if (!installed.isEmpty()) {
     finishWorkshopInstall(id, true, {});
     return;
-  }
-  if (qrWanted_) {
-    /* QR login is disabled — subscribe goes through the Steam app. */
   }
   const qint64 have = workshopBytesOnDisk(id);
   if (have > downloadLastBytes_) {
@@ -1177,12 +1479,11 @@ void RpcClient::pollDownloadProgress() {
     }
   }
   if (downloadWaitUntilMs_ > 0 && QDateTime::currentMSecsSinceEpoch() > downloadWaitUntilMs_) {
-    startSteamClientWait(id, downloadError_);
+    startSteamClientWait(id);
   }
 }
 
-void RpcClient::startSteamClientWait(const QString &id, const QString &steamcmdError) {
-  Q_UNUSED(steamcmdError);
+void RpcClient::startSteamClientWait(const QString &id) {
   if (downloadWaitUntilMs_ > 0 && QDateTime::currentMSecsSinceEpoch() > downloadWaitUntilMs_) {
     const bool steamBusy =
         steamClientLoggedOn() &&
@@ -1200,8 +1501,8 @@ void RpcClient::startSteamClientWait(const QString &id, const QString &steamcmdE
     return;
   }
   if (downloadWaitUntilMs_ == 0) {
+    ensureWallpaperEngineVisibleToSteam();
     downloadWaitUntilMs_ = QDateTime::currentMSecsSinceEpoch() + 12 * 60 * 1000;
-    downloadBeganMs_ = QDateTime::currentMSecsSinceEpoch();
     downloadLastBytes_ = workshopBytesOnDisk(id);
     lastSteamPokeMs_ = QDateTime::currentMSecsSinceEpoch();
     if (steamClientLoggedOn()) openSteamForWorkshop();
@@ -1293,413 +1594,50 @@ void RpcClient::startUgcDownload(const QString &id) {
   }
 }
 
-void RpcClient::setSteamAuthNeeded(bool needed, bool guard) {
-  steamAuthNeeded_ = needed;
-  steamGuardNeeded_ = guard;
-  emit steamAuthNeededChanged();
-  syncNativeSteamAuth();
+// Tag strings copied from declaredTags.readytouse_tags on the live browse page.
+QVariantList RpcClient::workshopTagGroups() const {
+  const auto group = [](const char *category, const QStringList &tags) {
+    return QVariantMap{{"category", QString::fromLatin1(category)}, {"tags", tags}};
+  };
+  return {
+      group("Type", {"Scene", "Video", "Application", "Web"}),
+      group("Genre",
+            {"Abstract", "Animal", "Anime", "Cartoon", "CGI", "Cyberpunk", "Fantasy", "Game",
+             "Girls", "Guys", "Landscape", "Medieval", "Memes", "MMD", "Music", "Nature",
+             "Pixel art", "Relaxing", "Retro", "Sci-Fi", "Sports", "Technology", "Television",
+             "Vehicle", "Unspecified"}),
+      group("Resolution", CatalogModel::resolutionTags()),
+      group("Category", {"Wallpaper", "Preset", "Asset"}),
+      group("Miscellaneous",
+            {"Approved", "Audio responsive", "3D", "Customizable", "Puppet Warp", "HDR",
+             "Media Integration", "User Shortcut", "Video Texture", "Asset Pack"})};
 }
 
-void RpcClient::syncNativeSteamAuth() {
-  // One login UI only: Starlight web modal. The native QDialog duplicated it.
-  if (steamAuthDialog_) steamAuthDialog_->hide();
+QVariantList RpcClient::workshopSortOptions() const {
+  QVariantList options;
+  for (const auto &[id, label] : workshopSorts) {
+    QVariantMap option{{"id", QString::fromLatin1(id)}, {"label", QString::fromLatin1(label)}};
+    if (QLatin1String(id) == QLatin1String("trend")) {
+      QVariantList periods;
+      for (const int days : trendPeriods) periods << days;
+      option.insert("periods", periods);
+    }
+    options << option;
+  }
+  return options;
 }
 
-void RpcClient::wipeSteamSecrets() {
-  steamAuthPassword_.fill(QLatin1Char('x'));
-  steamAuthPassword_.clear();
-  steamAuthGuard_.fill(QLatin1Char('x'));
-  steamAuthGuard_.clear();
-  wipeSteamcmdScript();
-}
-
-void RpcClient::requestSteamAuth(const QString &id) {
-  setSteamAuthNeeded(false, false);
-  startSteamClientWait(id, {});
-}
-
-void RpcClient::startSteamQr() {
-  if (!workshopInstallBusy_ || downloadId_.isEmpty()) return;
-  qrWanted_ = true;
-  setDownload(true, -1, QStringLiteral("Escaneá el QR de Steam Mobile"));
-  startQrDownload(downloadId_);
-}
-
-void RpcClient::stopQrProcess() {
-  qrWanted_ = false;
-  QFile stop(qrStopPath());
-  if (stop.open(QIODevice::WriteOnly | QIODevice::Truncate)) stop.write("1");
-  if (qrProcess_) {
-    auto *process = qrProcess_.data();
-    qrProcess_.clear();
-    process->kill();
-    process->deleteLater();
-  }
-  QFile pidFile(qrPidPath());
-  if (pidFile.open(QIODevice::ReadOnly)) {
-    const qint64 pid = QString::fromUtf8(pidFile.readAll()).trimmed().toLongLong();
-    if (pid > 1) ::kill(static_cast<pid_t>(pid), SIGTERM);
-  }
-}
-
-QString extractQrAscii(const QString &output) {
-  QString best;
-  int bestRows = 0;
-  int from = 0;
-  while (true) {
-    int idx = output.indexOf(QStringLiteral("sign in with this QR code:"), from,
-                             Qt::CaseInsensitive);
-    if (idx < 0) {
-      idx = output.indexOf(QStringLiteral("The QR code has changed:"), from,
-                           Qt::CaseInsensitive);
-    }
-    if (idx < 0) break;
-    const auto lines = output.mid(idx).split(QLatin1Char('\n'));
-    QStringList qr;
-    for (int i = 1; i < lines.size(); ++i) {
-      QString line = lines.at(i);
-      line.replace(QLatin1Char('\r'), QString());
-      while (line.endsWith(QLatin1Char(' '))) line.chop(1);
-      bool onlyBlocks = true;
-      bool hasBlock = false;
-      for (const QChar ch : line) {
-        if (ch == QChar(0x2588) || ch == QChar(0x2580) || ch == QChar(0x2584)) hasBlock = true;
-        else if (ch != QLatin1Char(' ') && ch != QLatin1Char('\t')) {
-          onlyBlocks = false;
-          break;
-        }
-      }
-      if (!onlyBlocks) break;
-      if (hasBlock || !qr.isEmpty()) qr << line;
-    }
-    while (!qr.isEmpty() && qr.first().trimmed().isEmpty()) qr.removeFirst();
-    while (!qr.isEmpty() && qr.last().trimmed().isEmpty()) qr.removeLast();
-    if (qr.size() > bestRows) {
-      int indent = 1000;
-      for (const auto &row : qr) {
-        int i = 0;
-        while (i < row.size() && row.at(i) == QLatin1Char(' ')) ++i;
-        if (i < row.size()) indent = qMin(indent, i);
-      }
-      if (indent == 1000) indent = 0;
-      QStringList trimmed;
-      for (const auto &row : qr) trimmed << (row.size() >= indent ? row.mid(indent) : row);
-      best = trimmed.join(QLatin1Char('\n'));
-      bestRows = qr.size();
-    }
-    from = idx + 1;
-  }
-  return bestRows >= 25 ? best : QString();
-}
-
-QString writeQrPng(const QString &ascii, QString *steamLink) {
-  const auto lines = ascii.split(QLatin1Char('\n'));
-  if (lines.isEmpty()) return {};
-  int rawW = 0;
-  for (const auto &line : lines) rawW = qMax(rawW, line.size());
-  if (rawW < 16 || lines.size() < 16) return {};
-  const int moduleW = (rawW + 1) / 2;
-  const int moduleH = lines.size();
-  const int scale = 8;
-  const int pad = 16;
-  QImage img(moduleW * scale + pad * 2, moduleH * scale + pad * 2, QImage::Format_RGB32);
-  img.fill(qRgb(255, 255, 255));
-  for (int y = 0; y < moduleH; ++y) {
-    const QString row = lines.at(y);
-    for (int mx = 0; mx < moduleW; ++mx) {
-      const int cx = mx * 2;
-      const bool dark = cx < row.size() && row.at(cx) != QLatin1Char(' ');
-      if (!dark) continue;
-      for (int dy = 0; dy < scale; ++dy) {
-        for (int dx = 0; dx < scale; ++dx) {
-          img.setPixel(pad + mx * scale + dx, pad + y * scale + dy, qRgb(0, 0, 0));
-        }
-      }
-    }
-  }
-  const QString path = steamcmdHome() + QStringLiteral("/steam-qr.png");
-  QDir().mkpath(steamcmdHome());
-  if (!img.save(path, "PNG")) return {};
-  QProcess zbar;
-  zbar.start(QStringLiteral("zbarimg"), {QStringLiteral("-q"), path});
-  if (zbar.waitForFinished(1500) && zbar.exitCode() == 0) {
-    const QByteArray decoded = zbar.readAllStandardOutput().trimmed();
-    const QByteArray prefix("QR-Code:");
-    if (decoded.startsWith(prefix)) {
-      const QString payload = QString::fromUtf8(decoded.mid(prefix.size())).trimmed();
-      if (payload.startsWith(QLatin1String("https://"))) {
-        if (steamLink) *steamLink = payload;
-        QProcess encode;
-        encode.start(QStringLiteral("qrencode"),
-                     {QStringLiteral("-s"), QStringLiteral("12"), QStringLiteral("-m"),
-                      QStringLiteral("4"), QStringLiteral("-o"), path, payload});
-        encode.waitForFinished(1500);
-      }
-    }
-  }
-  QString url = previewUrl(path);
-  if (url.isEmpty()) return {};
-  url += QStringLiteral("&t=") + QString::number(QDateTime::currentMSecsSinceEpoch());
-  return url;
-}
-
-void RpcClient::startQrDownload(const QString &id) {
-  qrWanted_ = true;
-  const QString binary = depotDownloaderBinary();
-  if (!QFileInfo::exists(binary)) return;
-  if (qrHelperRunning()) {
-    downloadPoll_.start();
-    return;
-  }
-  QFile::remove(qrStopPath());
-  QFile::remove(qrLogPath());
-  const QString dest = workshopDownloadDest(id);
-  QDir().mkpath(dest);
-  const QString helper = ensureQrHelper();
-  if (!QFileInfo::exists(helper)) return;
-  const QString python = QStandardPaths::findExecutable(QStringLiteral("python3"));
-  if (python.isEmpty()) return;
-  const QStringList args{helper,
-                         QStringLiteral("--id"),
-                         id,
-                         QStringLiteral("--dest"),
-                         dest,
-                         QStringLiteral("--bin"),
-                         binary,
-                         QStringLiteral("--log"),
-                         qrLogPath(),
-                         QStringLiteral("--png"),
-                         qrPngPath(),
-                         QStringLiteral("--stop"),
-                         qrStopPath(),
-                         QStringLiteral("--home"),
-                         steamcmdHome(),
-                         QStringLiteral("--link"),
-                         qrLinkPath()};
-  qint64 pid = 0;
-  if (!QProcess::startDetached(python, args, QFileInfo(binary).absolutePath(), &pid)) return;
-  downloadPoll_.start();
-}
-
-void RpcClient::submitSteamAuth(const QString &user, const QString &password,
-                               const QString &guard) {
-  if (!workshopInstallBusy_ || downloadId_.isEmpty()) return;
-  const QString name = user.trimmed();
-  if (name.isEmpty()) {
-    setToast(QStringLiteral("Falta el usuario de Steam."));
-    return;
-  }
-  steamAuthUser_ = name;
-  if (!password.isEmpty()) steamAuthPassword_ = password;
-  if (steamAuthPassword_.isEmpty() && !steamGuardNeeded_) {
-    setToast(QStringLiteral("Falta la contraseña de Steam."));
-    return;
-  }
-  steamAuthGuard_ = guard.trimmed();
-  saveSteamUser(name);
-  stopQrProcess();
-  setSteamAuthNeeded(false, false);
-  runLicensedSteamcmd(downloadId_);
-}
-
-void RpcClient::cancelSteamAuth() {
-  if (!workshopInstallBusy_) {
-    setSteamAuthNeeded(false, false);
-    return;
-  }
-  finishWorkshopInstall(downloadId_, false, QStringLiteral("Descarga cancelada."));
-}
-
-void RpcClient::runLicensedSteamcmd(const QString &id) {
-  licensedAttempted_ = true;
-  QDir().mkpath(workshopInstallRoot());
-  QDir().mkpath(steamcmdHome());
-  downloadLog_.clear();
-  setDownload(true, qMax(8, downloadPercent_),
-              QStringLiteral("Entrando a SteamCMD con tu cuenta…"));
-  downloadPoll_.start();
-  {
-    QFile script(steamcmdScriptPath());
-    if (!script.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-      runDepotDownloader(id);
-      return;
-    }
-    script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    QByteArray body;
-    body += "@ShutdownOnFailedCommand 1\n@NoPromptForPassword 1\n";
-    body += "@sSteamCmdForcePlatformType windows\n";
-    body += "force_install_dir " + workshopInstallRoot().toUtf8() + "\nlogin ";
-    body += steamAuthUser_.toUtf8();
-    if (!steamAuthPassword_.isEmpty()) {
-      body += ' ';
-      body += steamAuthPassword_.toUtf8();
-    }
-    if (!steamAuthGuard_.isEmpty()) {
-      body += ' ';
-      body += steamAuthGuard_.toUtf8();
-    }
-    body += "\nworkshop_download_item 431960 " + id.toUtf8() + "\nquit\n";
-    script.write(body);
-  }
-  auto *process = new QProcess(this);
-  process->setProcessChannelMode(QProcess::MergedChannels);
-  process->setWorkingDirectory(steamcmdHome());
-  process->setProcessEnvironment(steamcmdEnvironment());
-  connect(process, &QProcess::readyRead, this, [this, process] {
-    downloadLog_.append(process->readAll());
-    QString chunk = QString::fromUtf8(downloadLog_);
-    stripAnsi(&chunk);
-    if (chunk.contains(QStringLiteral("Logged in OK"), Qt::CaseInsensitive) ||
-        chunk.contains(QStringLiteral("Waiting for user info"), Qt::CaseInsensitive)) {
-      setDownload(true, qMax(downloadPercent_, 18), QStringLiteral("Sesión Steam OK — bajando…"));
-    }
-    QRegularExpression percentRe(
-        QStringLiteral("progress:\\s*([0-9]+(?:\\.[0-9]+)?)|\\[\\s*([0-9]{1,3})%\\]"));
-    const auto match = percentRe.match(chunk);
-    if (match.hasMatch()) {
-      const int percent = static_cast<int>(
-          (match.captured(1).isEmpty() ? match.captured(2) : match.captured(1)).toDouble());
-      if (percent >= 0 && percent <= 100)
-        setDownload(true, percent, QStringLiteral("Bajando… %1%").arg(percent));
-    } else if (chunk.contains(QStringLiteral("Downloading item"), Qt::CaseInsensitive)) {
-      setDownload(true, qMax(downloadPercent_, 22), QStringLiteral("Bajando wallpaper…"));
-    }
-  });
-  connect(process, &QProcess::finished, this, [this, process, id](int, QProcess::ExitStatus) {
-    downloadLog_.append(process->readAll());
-    process->deleteLater();
-    wipeSteamcmdScript();
-    if (!workshopInstallBusy_ || downloadId_ != id) return;
-    QString output = QString::fromUtf8(downloadLog_);
-    stripAnsi(&output);
-    QFile logFile(steamcmdHome() + QStringLiteral("/last-install.log"));
-    if (logFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-      logFile.write(redactSteamOutput(output).toUtf8());
-    }
-    const bool downloaded =
-        output.contains(QStringLiteral("Success. Downloaded item"), Qt::CaseInsensitive);
-    if (downloaded || !findInstalledWorkshopItem(id).isEmpty()) {
-      finishWorkshopInstall(id, true, {});
-      return;
-    }
-    const bool needGuard =
-        output.contains(QStringLiteral("Steam Guard"), Qt::CaseInsensitive) ||
-        output.contains(QStringLiteral("two-factor"), Qt::CaseInsensitive) ||
-        output.contains(QStringLiteral("auth code"), Qt::CaseInsensitive) ||
-        output.contains(QStringLiteral("set_steam_guard_code"), Qt::CaseInsensitive);
-    const bool badPass = output.contains(QStringLiteral("Invalid Password"), Qt::CaseInsensitive) ||
-                         output.contains(QStringLiteral("Login Failure"), Qt::CaseInsensitive);
-    if (needGuard) {
-      steamGuardNeeded_ = true;
-      requestSteamAuth(id);
-      return;
-    }
-    if (badPass) {
-      steamGuardNeeded_ = false;
-      requestSteamAuth(id);
-      setToast(QStringLiteral("Usuario o contraseña de Steam inválidos."));
-      return;
-    }
-    downloadError_ = QStringLiteral("SteamCMD con cuenta no pudo bajar el ítem.");
-    runDepotDownloader(id);
-  });
-  process->start(QStringLiteral("/bin/bash"),
-                 {steamcmdBinary(), QStringLiteral("+runscript"), steamcmdScriptPath()});
-  if (!process->waitForStarted(10000)) {
-    process->deleteLater();
-    wipeSteamcmdScript();
-    runDepotDownloader(id);
-  }
-}
-
-void RpcClient::runDepotDownloader(const QString &id) {
-  const QString binary = depotDownloaderBinary();
-  if (!QFileInfo::exists(binary) || steamAuthUser_.isEmpty()) {
-    requestSteamAuth(id);
-    return;
-  }
-  depotAttempted_ = true;
-  const QString dest = workshopDownloadDest(id);
-  QDir().mkpath(dest);
-  downloadLog_.clear();
-  setDownload(true, qMax(10, downloadPercent_), QStringLiteral("Bajando con DepotDownloader…"));
-  downloadPoll_.start();
-  auto *process = new QProcess(this);
-  process->setProcessChannelMode(QProcess::MergedChannels);
-  process->setWorkingDirectory(QFileInfo(binary).absolutePath());
-  process->setProcessEnvironment(steamcmdEnvironment());
-  connect(process, &QProcess::readyRead, this, [this, process] {
-    downloadLog_.append(process->readAll());
-    QString chunk = QString::fromUtf8(downloadLog_);
-    stripAnsi(&chunk);
-    QRegularExpression percentRe(
-        QStringLiteral("progress:\\s*([0-9]+(?:\\.[0-9]+)?)|\\[\\s*([0-9]{1,3})%\\]"));
-    const auto match = percentRe.match(chunk);
-    if (match.hasMatch()) {
-      const int percent = static_cast<int>(
-          (match.captured(1).isEmpty() ? match.captured(2) : match.captured(1)).toDouble());
-      if (percent >= 0 && percent <= 100)
-        setDownload(true, percent, QStringLiteral("Bajando… %1%").arg(percent));
-    }
-  });
-  connect(process, &QProcess::finished, this, [this, process, id](int, QProcess::ExitStatus) {
-    downloadLog_.append(process->readAll());
-    process->deleteLater();
-    if (!workshopInstallBusy_ || downloadId_ != id) return;
-    QString output = QString::fromUtf8(downloadLog_);
-    stripAnsi(&output);
-    QFile logFile(steamcmdHome() + QStringLiteral("/last-depot.log"));
-    if (logFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-      logFile.write(redactSteamOutput(output).toUtf8());
-    }
-    if (!findInstalledWorkshopItem(id).isEmpty() ||
-        QFileInfo::exists(workshopItemDir(id) + QStringLiteral("/project.json"))) {
-      finishWorkshopInstall(id, true, {});
-      return;
-    }
-    requestSteamAuth(id);
-    setToast(QStringLiteral(
-        "No bajó. Revisá usuario, contraseña y Steam Guard (código del mail)."));
-  });
-  QStringList args{QStringLiteral("-app"),
-                   QStringLiteral("431960"),
-                   QStringLiteral("-pubfile"),
-                   id,
-                   QStringLiteral("-username"),
-                   steamAuthUser_,
-                   QStringLiteral("-remember-password"),
-                   QStringLiteral("-no-mobile"),
-                   QStringLiteral("-os"),
-                   QStringLiteral("windows"),
-                   QStringLiteral("-dir"),
-                   dest,
-                   QStringLiteral("-loginid"),
-                   QStringLiteral("4319601")};
-  process->start(binary, args);
-  if (!process->waitForStarted(10000)) {
-    process->deleteLater();
-    requestSteamAuth(id);
-    return;
-  }
-  if (!steamAuthPassword_.isEmpty()) {
-    process->write(steamAuthPassword_.toUtf8());
-    process->write("\n");
-  }
-}
-
-void RpcClient::searchWorkshop(const QString &query, int page, const QString &ratings) {
+void RpcClient::searchWorkshop(const QString &query, int page, const QString &ratings,
+                               const QStringList &tags, const QString &sort, int days) {
   ++workshopSearchGen_;
   const int gen = workshopSearchGen_;
-  auto drop = [](QPointer<QNetworkReply> &slot) {
-    if (!slot) return;
-    QNetworkReply *old = slot.data();
-    slot.clear();
+  if (workshopBrowseReply_) {
+    QNetworkReply *old = workshopBrowseReply_.data();
+    workshopBrowseReply_.clear();
     old->disconnect();
     old->abort();
     old->deleteLater();
-  };
-  drop(workshopBrowseReply_);
-  drop(workshopDetailsReply_);
+  }
 
   workshopRatings_ = parseWorkshopRatings(ratings);
   workshopPage_ = qMax(1, page);
@@ -1714,31 +1652,9 @@ void RpcClient::searchWorkshop(const QString &query, int page, const QString &ra
   }
   setWorkshopBusy(true);
 
-  QUrl url(QStringLiteral("https://steamcommunity.com/workshop/browse/"));
-  QUrlQuery queryItems;
-  queryItems.addQueryItem(QStringLiteral("appid"), QStringLiteral("431960"));
-  queryItems.addQueryItem(QStringLiteral("section"), QStringLiteral("readytouseitems"));
-  queryItems.addQueryItem(QStringLiteral("p"), QString::number(workshopPage_));
-  const QString needle = query.trimmed();
-  if (needle.isEmpty()) {
-    queryItems.addQueryItem(QStringLiteral("browsesort"), QStringLiteral("trend"));
-  } else {
-    queryItems.addQueryItem(QStringLiteral("browsesort"), QStringLiteral("textsearch"));
-    queryItems.addQueryItem(QStringLiteral("searchtext"), needle);
-    queryItems.addQueryItem(QStringLiteral("childpublishedfileid"), QStringLiteral("0"));
-  }
-  for (const auto &tag : {QStringLiteral("Everyone"), QStringLiteral("Questionable"),
-                          QStringLiteral("Mature"), QStringLiteral("Adult")}) {
-    if (!workshopRatings_.contains(tag.toLower())) {
-      queryItems.addQueryItem(QStringLiteral("excludedtags[]"), tag);
-    }
-  }
-  url.setQuery(queryItems);
-
-  QNetworkRequest request(url);
-  request.setHeader(QNetworkRequest::UserAgentHeader,
-                    QStringLiteral("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                                   "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"));
+  QNetworkRequest request(
+      workshopBrowseUrl(query, workshopPage_, workshopRatings_, tags, sort, days));
+  request.setHeader(QNetworkRequest::UserAgentHeader, browserUserAgent());
   request.setRawHeader(QByteArrayLiteral("Accept"),
                        QByteArrayLiteral("text/html,application/xhtml+xml;q=0.9,*/*;q=0.8"));
   request.setRawHeader(QByteArrayLiteral("Accept-Language"), QByteArrayLiteral("en-US,en;q=0.9"));
@@ -1757,106 +1673,62 @@ void RpcClient::searchWorkshop(const QString &query, int page, const QString &ra
       setWorkshopError(QStringLiteral("Steam Community: %1").arg(reply->errorString()));
       return;
     }
-    const QString html = QString::fromUtf8(reply->readAll());
-    QRegularExpression re(QStringLiteral("sharedfiles/filedetails/\\?id=(\\d+)"));
-    QStringList ids;
-    QSet<QString> seen;
-    auto it = re.globalMatch(html);
-    while (it.hasNext()) {
-      const QString id = it.next().captured(1);
-      if (seen.contains(id)) continue;
-      seen.insert(id);
-      ids << id;
-      if (ids.size() >= 30) break;
-    }
-    workshopPageCount_ = parseSteamWorkshopPages(html, workshopPage_, ids.size());
-    emit workshopPageChanged();
-    if (ids.isEmpty()) {
+    QJsonArray results;
+    int pages = 1;
+    if (!parseWorkshopBrowse(QString::fromUtf8(reply->readAll()), &results, &pages)) {
       setWorkshopBusy(false);
-      setWorkshopError(QStringLiteral("Sin resultados en esta página."));
-      return;
-    }
-    fetchWorkshopDetails(ids, gen);
-  });
-}
-
-void RpcClient::fetchWorkshopDetails(const QStringList &ids, int gen) {
-  QUrl url(QStringLiteral(
-      "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/"));
-  QUrlQuery body;
-  body.addQueryItem(QStringLiteral("itemcount"), QString::number(ids.size()));
-  for (int i = 0; i < ids.size(); ++i) {
-    body.addQueryItem(QStringLiteral("publishedfileids[%1]").arg(i), ids.at(i));
-  }
-  QNetworkRequest request(url);
-  request.setHeader(QNetworkRequest::ContentTypeHeader,
-                    QStringLiteral("application/x-www-form-urlencoded;charset=UTF-8"));
-  request.setHeader(QNetworkRequest::UserAgentHeader,
-                    QStringLiteral("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                                   "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"));
-
-  auto *reply = http_.post(request, body.query(QUrl::FullyEncoded).toUtf8());
-  workshopDetailsReply_ = reply;
-  connect(reply, &QNetworkReply::finished, this, [this, reply, gen] {
-    if (workshopDetailsReply_ == reply) workshopDetailsReply_.clear();
-    reply->deleteLater();
-    if (gen != workshopSearchGen_) return;
-    setWorkshopBusy(false);
-    if (reply->error() != QNetworkReply::NoError) {
-      if (reply->error() == QNetworkReply::OperationCanceledError) return;
-      setWorkshopError(QStringLiteral("Steam API: %1").arg(reply->errorString()));
-      return;
-    }
-    QJsonParseError parseError;
-    const auto document = QJsonDocument::fromJson(reply->readAll(), &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
       setWorkshopError(QStringLiteral("Respuesta inválida de Steam."));
       return;
     }
-    const auto details = document.object()
-                             .value(QStringLiteral("response"))
-                             .toObject()
-                             .value(QStringLiteral("publishedfiledetails"))
-                             .toArray();
-    QVariantList rows;
-    for (const auto &value : details) {
-      const auto object = value.toObject();
-      const auto id = object.value(QStringLiteral("publishedfileid")).toVariant().toString();
-      if (id.isEmpty()) continue;
-      QString type = QStringLiteral("static");
-      QString rating = ratingFromTagList(object.value(QStringLiteral("tags")).toArray());
-      for (const auto &tagValue : object.value(QStringLiteral("tags")).toArray()) {
-        const QString tag = (tagValue.isObject()
-                                 ? tagValue.toObject().value(QStringLiteral("tag")).toString()
-                                 : tagValue.toString())
-                                .toLower();
-        if (tag.contains(QLatin1String("scene"))) type = QStringLiteral("scene");
-        else if (tag.contains(QLatin1String("video"))) type = QStringLiteral("video");
-        else if (tag.contains(QLatin1String("web"))) type = QStringLiteral("web");
-      }
-      if (!workshopRatings_.contains(rating)) continue;
-      QVariantMap row;
-      row.insert(QStringLiteral("id"), id);
-      row.insert(QStringLiteral("title"),
-                 object.value(QStringLiteral("title")).toString(id));
-      row.insert(QStringLiteral("preview"),
-                 object.value(QStringLiteral("preview_url")).toString());
-      row.insert(QStringLiteral("type"), type);
-      row.insert(QStringLiteral("rating"), rating);
-      row.insert(QStringLiteral("fileSize"),
-                 object.value(QStringLiteral("file_size")).toVariant().toLongLong());
-      const bool installed = !findInstalledWorkshopItem(id).isEmpty() ||
-                             !catalog_.itemById(QStringLiteral("steam:") + id).isEmpty();
-      row.insert(QStringLiteral("installed"), installed);
-      rows.append(row);
-    }
-    if (rows.isEmpty()) {
-      setWorkshopError(QStringLiteral("Sin resultados con esos filtros en esta página."));
-      return;
-    }
-    workshopItems_ = rows;
-    emit workshopItemsChanged();
+    workshopPageCount_ = pages;
+    // Past the end Steam serves its last page.
+    workshopPage_ = qMin(workshopPage_, pages);
+    emit workshopPageChanged();
+    showWorkshopResults(results);
   });
+}
+
+void RpcClient::showWorkshopResults(const QJsonArray &results) {
+  setWorkshopBusy(false);
+  QVariantList rows;
+  for (const auto &value : results) {
+    const auto object = value.toObject();
+    const auto id = object.value(QStringLiteral("publishedfileid")).toVariant().toString();
+    if (id.isEmpty()) continue;
+    QString type = QStringLiteral("static");
+    const auto tagArray = object.value(QStringLiteral("tags")).toArray();
+    const QString rating = ratingFromTagList(tagArray);
+    const QStringList tags = tagNames(tagArray);
+    for (const auto &tag : tags) {
+      const QString lower = tag.toLower();
+      if (lower == QLatin1String("scene") || lower == QLatin1String("video") ||
+          lower == QLatin1String("web"))
+        type = lower;
+    }
+    if (!workshopRatings_.contains(rating)) continue;
+    QVariantMap row;
+    row.insert(QStringLiteral("id"), id);
+    row.insert(QStringLiteral("title"), object.value(QStringLiteral("title")).toString(id));
+    row.insert(QStringLiteral("preview"),
+               object.value(QStringLiteral("preview_url")).toString());
+    row.insert(QStringLiteral("type"), type);
+    row.insert(QStringLiteral("rating"), rating);
+    row.insert(QStringLiteral("tags"), tags);
+    row.insert(QStringLiteral("fileSize"),
+               object.value(QStringLiteral("file_size")).toVariant().toLongLong());
+    row.insert(QStringLiteral("installed"),
+               !findInstalledWorkshopItem(id).isEmpty() ||
+                   !catalog_.itemById(QStringLiteral("steam:") + id).isEmpty());
+    rows.append(row);
+  }
+  if (rows.isEmpty()) {
+    setWorkshopError(results.isEmpty()
+                         ? QStringLiteral("Sin resultados en esta página.")
+                         : QStringLiteral("Sin resultados con esos filtros en esta página."));
+    return;
+  }
+  workshopItems_ = rows;
+  emit workshopItemsChanged();
 }
 
 void RpcClient::connectDaemon() {
@@ -1881,6 +1753,10 @@ void RpcClient::disconnectDaemon(const QString &reason) {
     socket_.abort();
   }
   setOnline(false, reason.isEmpty() ? QStringLiteral("Sin daemon") : reason);
+  // The page cannot rely on seeing offline: a quick reconnect hides it.
+  for (const int token : std::exchange(pageCalls_, {})) {
+    emit daemonReply(token, {}, 0, QStringLiteral("anis-paperd no está conectado"));
+  }
 }
 
 void RpcClient::send(const QString &method, const QJsonObject &params, Reply reply) {
@@ -1916,7 +1792,9 @@ void RpcClient::handleObject(const QJsonObject &object) {
     const auto reply = pending_.take(id);
     if (object.contains("error")) {
       const auto error = object.value("error").toObject();
+      lastErrorCode_ = error.value("code").toInt();
       reply({}, error.value("message").toString());
+      lastErrorCode_ = 0;
       return;
     }
     reply(object.value("result"), {});
@@ -1925,7 +1803,9 @@ void RpcClient::handleObject(const QJsonObject &object) {
   const auto method = object.value("method").toString();
   if (method == "catalog.changed") {
     send("catalog.list", {}, [this](const QJsonValue &result, const QString &) {
-      if (result.isArray()) catalog_.setItems(result.toArray());
+      if (!result.isArray()) return;
+      catalog_.setItems(result.toArray());
+      fetchCatalogTags();
     });
   } else if (method.startsWith(QLatin1String("wallpaper."))) {
     send("status.get", {}, [this](const QJsonValue &result, const QString &) {
@@ -1952,34 +1832,15 @@ void RpcClient::bootstrap() {
     }
     const auto items = result.toArray();
     catalog_.setItems(items);
-    QString preferred;
-    for (const auto &value : items) {
-      const auto id = value.toObject().value("id").toString();
-      const auto title = value.toObject().value("title").toString();
-      if (id == QLatin1String("steam:3732575168") ||
-          title.contains(QLatin1String("Starlight Anis"), Qt::CaseInsensitive)) {
-        preferred = id;
-        break;
-      }
-    }
-    if (selectedId_.isEmpty()) {
-      setSelectedId(preferred.isEmpty() && !items.isEmpty()
-                        ? items.first().toObject().value("id").toString()
-                        : preferred);
-    }
-    const QString ready = findInstalledWorkshopItem(QStringLiteral("3786237445"));
-    if (!ready.isEmpty()) {
-      send("catalog.addFolder", {{"path", QFileInfo(ready).absolutePath()}}, {});
-    }
+    fetchCatalogTags();
+    if (selectedId_.isEmpty() && !items.isEmpty())
+      setSelectedId(items.first().toObject().value("id").toString());
   });
   send("monitor.list", {}, [this](const QJsonValue &result, const QString &) {
     fillMonitors(result, &monitors_, &monitorNames_);
     emit monitorsChanged();
-    if (selectedOutput_.isEmpty() && !monitorNames_.isEmpty()) {
-      setSelectedOutput(monitorNames_.contains(QStringLiteral("DP-2"))
-                            ? QStringLiteral("DP-2")
-                            : monitorNames_.first());
-    }
+    if (selectedOutput_.isEmpty() && !monitorNames_.isEmpty())
+      setSelectedOutput(monitorNames_.first());
   });
   send("settings.get", {}, [this](const QJsonValue &result, const QString &) {
     if (!result.isObject()) return;

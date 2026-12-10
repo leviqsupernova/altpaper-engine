@@ -44,6 +44,6 @@ require("setGamingBlacklist" in RPC_CPP,
         "RpcClient cannot save the gaming blacklist")
 require('id="gamingBlacklist"' in INDEX,
         "settings sheet has no blacklist field")
-require("anisOnBlacklist" in BRIDGE,
+require("client.setGamingBlacklist(" in BRIDGE,
         "UI cannot send the blacklist to the daemon")
 print("gaming_blacklist_contract: user patterns force Gaming Mode via settings")

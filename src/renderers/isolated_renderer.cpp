@@ -17,7 +17,6 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QPainter>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -200,7 +199,6 @@ bool IsolatedRenderer::start(QString *error) {
     }
   }
   const bool isScene = spec_.type == QStringLiteral("scene");
-  reducedSceneResolution_ = false;
   if (spec_.type != QStringLiteral("video") && spec_.type != QStringLiteral("web") && !isScene) {
     if (error) {
       *error = QStringLiteral("renderer unavailable");
@@ -256,8 +254,6 @@ bool IsolatedRenderer::start(QString *error) {
   }
   const int childWidth = qMax(64, qRound(spec_.width * sceneRenderScale));
   const int childHeight = qMax(64, qRound(spec_.height * sceneRenderScale));
-  reducedSceneResolution_ = isScene &&
-                            (childWidth != spec_.width || childHeight != spec_.height);
   QString program = QCoreApplication::applicationFilePath();
   QStringList args{QStringLiteral("--renderer-child"), QStringLiteral("--type"),
                    spec_.type, QStringLiteral("--file"), spec_.file,
@@ -273,18 +269,17 @@ bool IsolatedRenderer::start(QString *error) {
     // Wallpaper Engine project directory and streams offscreen-rendered
     // frames through the same JSON-lines protocol.
     program = sceneEnginePath_;
-    const QString scaling = spec_.scaleMode == QStringLiteral("fit")
-                                ? QStringLiteral("fit")
-                                : spec_.scaleMode == QStringLiteral("stretch")
-                                      ? QStringLiteral("stretch")
-                                      : QStringLiteral("fill");
     args = QStringList{QStringLiteral("--file"), sceneProjectDir,
                        QStringLiteral("--width"), QString::number(childWidth),
                        QStringLiteral("--height"), QString::number(childHeight),
                        QStringLiteral("--fps"), QString::number(spec_.fps),
                        QStringLiteral("--volume"),
                        QString::number(qBound(0, qRound(spec_.volume * 128.0), 128)),
-                       QStringLiteral("--scaling"), scaling};
+                       // Draw the whole picture; the views place it.
+                       QStringLiteral("--picture"),
+                       QStringLiteral("%1x%2").arg(spec_.cover.width()).arg(spec_.cover.height()),
+                       QStringLiteral("--picture-scale"),
+                       QString::number(sceneRenderScale, 'f', 2)};
     for (const QString &assignment :
          WallpaperProperties::setPropertyAssignments(spec_.properties)) {
       args << QStringLiteral("--set-property") << assignment;
@@ -363,7 +358,7 @@ bool IsolatedRenderer::start(QString *error) {
     } else {
       env.remove(QStringLiteral("ANISPAPER_SCENE_PROFILE"));
     }
-    if (reducedSceneResolution_) {
+    if (sceneRenderScale < 1.0) {
       qInfo().noquote() << "ANISPAPER_SCENE_RENDER_SCALE"
                         << "output=" + spec_.output
                         << "scale=" + QString::number(sceneRenderScale, 'f', 2)
@@ -544,21 +539,7 @@ bool IsolatedRenderer::ingestTransportFrame(bool *direct) {
   if (result == SceneTransportPublishResult::Raced || !copySceneTransportFrame()) {
     return false;
   }
-  // Video and web frames keep their own aspect; the viewer does the framing.
-  if (spec_.type == QStringLiteral("scene") && !reducedSceneResolution_ &&
-      (frame_.width() != spec_.width || frame_.height() != spec_.height) &&
-      spec_.width >= 64 && spec_.height >= 64) {
-    const QImage scaled = frame_.scaled(QSize(spec_.width, spec_.height),
-                                        Qt::KeepAspectRatioByExpanding,
-                                        Qt::SmoothTransformation);
-    QImage fitted(spec_.width, spec_.height, QImage::Format_RGBA8888);
-    fitted.fill(Qt::black);
-    QPainter painter(&fitted);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    painter.drawImage((spec_.width - scaled.width()) / 2,
-                      (spec_.height - scaled.height()) / 2, scaled);
-    frame_ = fitted;
-  }
+  // Frames keep their own size; the viewer does the framing.
   return true;
 }
 
