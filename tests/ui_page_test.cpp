@@ -43,7 +43,16 @@ class FakeDaemon : public QLocalServer {
   QList<QJsonObject> calls;
   QString playing;  // wallpaper on FAKE-1
   QString root;     // of steam:1
+  bool useItems = false;  // answer catalog.list with `items` instead of the built-in catalog
+  QJsonArray items;
+  QJsonArray outputs{QJsonObject{{"name", "FAKE-1"},
+                                 {"geometry", QJsonObject{{"x", 0}, {"y", 0}, {"width", 2560}, {"height", 1440}}},
+                                 {"bufferScale", 1}}};
   QPointer<QLocalSocket> peer;
+
+  void notify(const char *method) {
+    peer->write(QJsonDocument(QJsonObject{{"jsonrpc", "2.0"}, {"method", method}}).toJson(QJsonDocument::Compact) + '\n');
+  }
 
   FakeDaemon() {
     connect(this, &QLocalServer::newConnection, [this] {
@@ -74,6 +83,7 @@ class FakeDaemon : public QLocalServer {
   }
 
   QJsonArray catalog() const {
+    if (useItems) return items;
     const QJsonObject properties{
         {"shadow", QJsonObject{{"type", "bool"}, {"text", "<font color=red>Shadow"}, {"value", false}, {"order", 1}}},
         {"tint", QJsonObject{{"type", "color"}, {"text", "Tint"}, {"value", "0 0 0"}, {"order", 2},
@@ -94,9 +104,6 @@ class FakeDaemon : public QLocalServer {
     calls << call;
     const QString method = call.value("method").toString();
     const QJsonObject params = call.value("params").toObject();
-    const QJsonObject output{{"name", "FAKE-1"},
-                             {"geometry", QJsonObject{{"x", 0}, {"y", 0}, {"width", 2560}, {"height", 1440}}},
-                             {"bufferScale", 1}};
     QJsonObject reply{{"jsonrpc", "2.0"}, {"id", call.value("id")}};
     QJsonValue result = QJsonObject{};
     if (method == "wallpaper.apply" && holdApply) return;
@@ -105,7 +112,7 @@ class FakeDaemon : public QLocalServer {
     if (method == "catalog.list") {
       result = catalog();
     } else if (method == "monitor.list") {
-      result = QJsonArray{output};
+      result = outputs;
     } else if (method == "settings.get" || method == "settings.set") {
       QJsonObject s = settings();
       for (auto it = params.begin(); it != params.end(); ++it) s.insert(it.key(), it.value());
@@ -120,9 +127,13 @@ class FakeDaemon : public QLocalServer {
     } else if (method == "wallpaper.stop") {
       playing.clear();
     } else if ((method == "layout.get" || method == "layout.set") && full) {
-      result = QJsonObject{{"mode", "separate"},
-                           {"outputs", QJsonArray{QJsonObject{{"name", "FAKE-1"}, {"x", 0}, {"y", 0},
-                                                              {"width", 2560}, {"height", 1440}, {"scale", 1}}}},
+      QJsonArray layoutOutputs;
+      for (const auto &o : outputs) {
+        const QJsonObject g = o.toObject().value("geometry").toObject();
+        layoutOutputs.append(QJsonObject{{"name", o.toObject().value("name")}, {"x", g.value("x")}, {"y", g.value("y")},
+                                         {"width", g.value("width")}, {"height", g.value("height")}, {"scale", 1}});
+      }
+      result = QJsonObject{{"mode", "separate"}, {"outputs", layoutOutputs},
                            {"placement", params.value("placement").toObject()}};
     } else if (method == "layout.get" || method == "layout.set") {
       reply.insert("error", QJsonObject{{"code", -32601}, {"message", "method not found"}});
@@ -189,6 +200,8 @@ int main(int argc, char **argv) {
   }
   qputenv("QT_QPA_PLATFORM", "offscreen");
   qputenv("QTWEBENGINE_DISABLE_SANDBOX", "1");
+  // Offscreen needs no GPU; Chromium's GPU thread traps on some desktops without this.
+  if (qEnvironmentVariableIsEmpty("QTWEBENGINE_CHROMIUM_FLAGS")) qputenv("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu");
   QApplication app(argc, argv);
   // Workshop is the stand-in; everything else is refused by it, so no network.
   FakeSteam steam;
@@ -244,6 +257,9 @@ int main(int argc, char **argv) {
 
   // A title with HTML shows up as text, everywhere it appears.
   PAGE("document.querySelectorAll('#libGrid .card').length === 3");
+  // Any script error from here on fails the test at the end.
+  js(QStringLiteral("window.errs = []; addEventListener('error', (e) => errs.push(e.message));"
+                    "addEventListener('unhandledrejection', (e) => errs.push(String(e.reason)));"));
   PAGE("document.querySelector('#offline').hidden");
   const auto textOf = [](const char *selector) {
     return js(QStringLiteral("document.querySelector('%1').textContent").arg(QString::fromUtf8(selector))).toString();
@@ -396,6 +412,112 @@ int main(int argc, char **argv) {
   REQUIRE(daemon.listen(socket));
   click("#offRetry");
   PAGE("document.querySelector('#offline').hidden");
+
+
+  // ---------- Break tests ----------
+  const auto escape = [] {
+    js(QStringLiteral("(document.activeElement || document.body).dispatchEvent("
+                      "new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))"));
+  };
+  // Escape closes the top sheet only, and focus goes back to what opened it.
+  click("#nav [data-open=\"home\"]");
+  js(QStringLiteral("document.querySelector('.acts [data-open=options]').focus(); document.activeElement.click()"));
+  PAGE("document.querySelector('#options').classList.contains('open')");
+  escape();
+  PAGE("!document.querySelector('#options').classList.contains('open')");
+  PAGE("document.activeElement === document.querySelector('.acts [data-open=options]')");
+  QFile::remove(approve);
+  js(QStringLiteral("document.querySelector('#nav [data-open=workshop]').focus(); document.activeElement.click()"));
+  PAGE("!!document.querySelector('#wsGrid .get:not([disabled])')");
+  // Focusable once the sheet has faded in.
+  PAGE("(document.querySelector('#wsGrid .get').focus(), document.activeElement.matches('#wsGrid .get'))");
+  js(QStringLiteral("document.activeElement.click()"));
+  PAGE("document.querySelector('#login').classList.contains('open')");
+  escape();
+  PAGE("!document.querySelector('#login').classList.contains('open')");
+  PAGE("document.querySelector('#workshop').classList.contains('open')");
+  // Focus does not stay on a button inside the closed dialog.
+  PAGE("document.querySelector('#workshop').contains(document.activeElement)");
+  escape();
+  PAGE("!document.querySelector('#workshop').classList.contains('open')");
+  PAGE("document.activeElement === document.querySelector('#nav [data-open=workshop]')");
+
+  // A second screen appears and the first one goes away while Screens is open.
+  click("#nav [data-open=\"screens\"]");
+  PAGE("document.querySelectorAll('#canvas .mon').length === 1");
+  daemon.outputs.append(QJsonObject{{"name", "FAKE-2"},
+                                    {"geometry", QJsonObject{{"x", 2560}, {"y", 0}, {"width", 1920}, {"height", 1080}}},
+                                    {"bufferScale", 1}});
+  PAGE("document.querySelectorAll('#canvas .mon').length === 2");
+  daemon.outputs.removeAt(0);
+  PAGE("[...document.querySelectorAll('#canvas .mon')].map(m => m.querySelector('.tagname').firstChild.textContent).join() === 'FAKE-2'");
+  PAGE("document.querySelector('#applyBtn').textContent === 'Apply to FAKE-2'");
+  click("#nav [data-open=\"home\"]");
+
+  // 5000 wallpapers, some without title, tags or preview, one id twice.
+  QJsonArray many;
+  for (int i = 0; i < 5000; ++i) {
+    QJsonObject item{{"id", QStringLiteral("local:%1").arg(i % 4999)}, {"type", i % 3 ? "scene" : "video"}};
+    if (i % 7) item.insert("title", QStringLiteral("Item %1").arg(i));
+    if (i % 5 == 0) item.insert("tags", QJsonArray{"Anime", QStringLiteral("t%1").arg(i % 50)});
+    many.append(item);
+  }
+  daemon.items = many;
+  daemon.useItems = true;
+  QElapsedTimer clock;
+  clock.start();
+  daemon.notify("catalog.changed");
+  PAGE("document.querySelectorAll('#libGrid .card').length >= 4999");
+  const qint64 firstPaint = clock.elapsed();
+  clock.restart();
+  js(QStringLiteral("{ const q = document.querySelector('#libQ'); q.value = 'Item 4997'; q.dispatchEvent(new Event('input')); }"));
+  PAGE("document.querySelectorAll('#libGrid .card').length === 1");
+  const qint64 search = clock.elapsed();
+  clock.restart();
+  js(QStringLiteral("{ const q = document.querySelector('#libQ'); q.value = ''; q.dispatchEvent(new Event('input')); }"));
+  PAGE("document.querySelectorAll('#libGrid .card').length >= 4999");
+  const qint64 clear = clock.elapsed();
+  std::fprintf(stderr, "5000 items: first paint %lld ms, search %lld ms, clear %lld ms\n", firstPaint, search, clear);
+  REQUIRE(firstPaint < 5000 && search < 1500 && clear < 3000);
+  click("#libGrid .card[data-id=\"local:7\"]");
+  PAGE("document.querySelector('#dTitle').textContent === 'local:7'");
+
+  // Property values of the wrong type, and a wallpaper with 198 options.
+  QJsonObject big;
+  for (int i = 0; i < 198; ++i)
+    big.insert(QStringLiteral("p%1").arg(i),
+               QJsonObject{{"type", "slider"}, {"text", QStringLiteral("Option %1").arg(i)}, {"value", i},
+                           {"order", i}, {"condition", QStringLiteral("p%1.value >= 0").arg(qMax(0, i - 1))}});
+  const QJsonObject weird{
+      {"a", QJsonObject{{"type", "slider"}, {"text", "A"}, {"value", "abc"}, {"min", "x"}, {"order", 1}}},
+      {"b", QJsonObject{{"type", "combo"}, {"text", "B"}, {"options", "nope"}, {"value", 1}, {"order", 2}}},
+      {"c", QJsonObject{{"type", "bool"}, {"text", "C"}, {"value", "false"}, {"order", 3}}},
+      {"d", QJsonValue::Null},
+      {"e", "str"},
+      {"f", QJsonObject{{"type", "color"}, {"text", "F"}, {"value", 7}, {"order", 4}}},
+      {"g", QJsonObject{{"type", "textinput"}, {"text", QJsonArray{1}}, {"value", QJsonObject{}}, {"order", 5}}}};
+  daemon.items = QJsonArray{QJsonObject{{"id", "local:weird"}, {"title", "Weird"}, {"type", "scene"}, {"properties", weird}},
+                            QJsonObject{{"id", "local:big"}, {"title", "Big"}, {"type", "scene"}, {"properties", big}}};
+  daemon.notify("catalog.changed");
+  PAGE("document.querySelectorAll('#libGrid .card').length === 2");
+  click("#libGrid .card[data-id=\"local:weird\"]");
+  click(".acts [data-open=\"options\"]");
+  PAGE("document.querySelector('#optSub').textContent === 'Weird'");
+  PAGE("document.querySelectorAll('#optRows .row').length === 5");
+  click("#libGrid .card[data-id=\"local:big\"]");
+  PAGE("document.querySelector('#optCount').textContent === '198 options, 0 changed'");
+  PAGE("document.querySelectorAll('#optRows .row:not([hidden])').length === 198");
+  click("#nav [data-open=\"home\"]");
+
+  // An empty library says so.
+  daemon.items = QJsonArray{};
+  daemon.notify("catalog.changed");
+  PAGE("document.querySelector('#libGrid .empty b')?.textContent === 'Your library is empty'");
+  PAGE("document.querySelector('.detail').hidden");
+
+  const QString errors = js(QStringLiteral("window.errs.join(' | ')")).toString();
+  if (!errors.isEmpty()) std::fprintf(stderr, "page errors: %s\n", qPrintable(errors));
+  REQUIRE(errors.isEmpty());
 
   std::puts("ui_page: ok");
   return 0;

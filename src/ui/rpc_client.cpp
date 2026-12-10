@@ -792,6 +792,17 @@ void RpcClient::pushSettings() {
 }
 
 void RpcClient::pollStatus() {
+  // The daemon sends no event when a screen is plugged in or removed.
+  send("monitor.list", {}, [this](const QJsonValue &result, const QString &) {
+    if (!result.isArray()) return;
+    QVariantList monitors;
+    QStringList names;
+    fillMonitors(result, &monitors, &names);
+    if (monitors == monitors_) return;
+    monitors_ = monitors;
+    monitorNames_ = names;
+    emit monitorsChanged();
+  });
   send("status.get", {}, [this](const QJsonValue &result, const QString &) {
     if (!result.isObject()) return;
     const auto object = result.toObject();
