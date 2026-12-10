@@ -296,6 +296,23 @@ def check(binary, measure, dbus):
             daemon.paused_for("maximized")
             bus_call("setMaximizedOutputs")
             daemon.paused_for(None)
+
+            # What KWin's callDBus really puts on the bus for a JavaScript array:
+            # av, each name wrapped in a variant, and an empty av for none.
+            def kwin_call(method, *values):
+                bus.call_blocking("org.anispaper.Daemon", "/Gaming", "org.anispaper.Gaming",
+                                  method, "av", [list(values)])
+
+            for method, reason in (("setCoveredOutputs", "fullscreen"),
+                                   ("setMaximizedOutputs", "maximized")):
+                kwin_call(method, OUTPUT)
+                daemon.paused_for(reason)
+                kwin_call(method)
+                daemon.paused_for(None)
+                kwin_call(method, dbus.Int32(7), OUTPUT, dbus.Boolean(True))
+                daemon.paused_for(reason)
+                kwin_call(method, dbus.Int32(7))
+                daemon.paused_for(None)
             dpms.write_text("Off\n")
             daemon.paused_for("screen-off")
             dpms.write_text("On\n")

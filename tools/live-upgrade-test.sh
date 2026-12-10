@@ -97,6 +97,9 @@ diff "$ROOT/before" "$ROOT/after" || fail "second rollback is not identical"
 echo "live-upgrade: ok ($(wc -l <"${ARCHIVE%/*}/files") installed files, added: $(sed "s|$FAKE/||" "${ARCHIVE%/*}/added" | tr '\n' ' '))"
 
 # ---- attacks; each starts from a fresh copy of the real install ----
+# That install may already hold every file the build installs; take one away so
+# there is a path the build adds.
+rm -f -- "$ROOT/pristine/.local/share/applications/org.anispaper.ui.desktop"
 
 start() { fresh; snapshot >"$ROOT/before"; ARCHIVE="$("$UPGRADE" backup "$BUILD")"; }
 unchanged() { snapshot | diff "$ROOT/before" - >&2 || fail "$1"; }

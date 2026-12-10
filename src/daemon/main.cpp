@@ -17,6 +17,7 @@
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDBusVariant>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -762,7 +763,26 @@ class GamingDbusAdaptor : public QObject {
         graphicalSessionType() == QStringLiteral("x11") ? QStringList() : outputs);
   }
 
+  // KWin's callDBus sends a JavaScript array as "av", which a QStringList
+  // slot ("as") does not match.
+  void setCoveredOutputs(const QVariantList &outputs) {
+    setCoveredOutputs(stringsIn(outputs));
+  }
+  void setMaximizedOutputs(const QVariantList &outputs) {
+    setMaximizedOutputs(stringsIn(outputs));
+  }
+
  private:
+  static QStringList stringsIn(const QVariantList &values) {
+    QStringList strings;
+    for (QVariant value : values) {
+      if (value.metaType() == QMetaType::fromType<QDBusVariant>())
+        value = value.value<QDBusVariant>().variant();
+      if (value.metaType() == QMetaType::fromType<QString>()) strings << value.toString();
+    }
+    return strings;
+  }
+
   RendererManager *renderers_ = nullptr;
 };
 
