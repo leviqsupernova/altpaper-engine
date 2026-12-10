@@ -994,9 +994,19 @@ class Daemon : public QObject {
   void refreshLayout(const QJsonArray &outputs = listSessionOutputs()) {
     // An empty list is the session not being ready, not "no screens".
     if (outputs.isEmpty() || outputs == outputs_) return;
+    QStringList known;
+    for (const auto &value : std::as_const(outputs_)) known << value.toObject().value("name").toString();
     outputs_ = outputs;
     applyViews();
     restartForLayout();
+    // A screen plugged in under clone or span still has Plasma's own wallpaper.
+    const bool added = std::any_of(outputs_.begin(), outputs_.end(), [&known](const QJsonValue &value) {
+      return !known.contains(value.toObject().value("name").toString());
+    });
+    QString error;
+    if (added && g_layout.shared() &&
+        renderers_->outputs().contains(anispaper::kSharedOutput) && !activatePlasma(&error))
+      qWarning().noquote() << "Plasma activation failed for a new screen:" << error;
   }
 
   RendererOptions rendererOptions() const {
@@ -1052,7 +1062,8 @@ class Daemon : public QObject {
   }
 
   // Separate <-> shared: one renderer per screen, or one for all of them.
-  void switchRenderers() {
+  // False when the shared wallpaper could not be started.
+  bool switchRenderers(QString *error) {
     const QStringList running = renderers_->outputs();
     QHash<QString, QString> current;
     for (const QString &output : running) current.insert(output, renderers_->wallpaperId(output));
@@ -1060,8 +1071,8 @@ class Daemon : public QObject {
       renderers_->stop(output, QStringLiteral("layout"));  // keeps what is saved
     renderers_->setViews(g_layout.views(outputs_));
 
-    QString error;
     int code = 0;
+    bool ok = true;
     if (g_layout.shared()) {
       QString id;
       // Prefer what the user is looking at now, leftmost screen first.
@@ -1078,30 +1089,40 @@ class Daemon : public QObject {
       if (id.isEmpty()) id = savedWallpapers_.value(anispaper::kSharedOutput);
       if (id.isEmpty() && !savedWallpapers_.isEmpty()) id = savedWallpapers_.cbegin().value();
       const QJsonObject item = catalogItem(id);
-      if (!item.isEmpty() && !applyShared(item, &error, &code))
-        qWarning().noquote() << "layout switch failed" << error;
+      if (!item.isEmpty() && !applyShared(item, error, &code)) {
+        qWarning().noquote() << "layout switch failed" << *error;
+        ok = false;
+      }
     } else {
       for (const auto &value : outputs_) {
         const QString name = value.toObject().value("name").toString();
         QString id = savedWallpapers_.value(name);
         if (id.isEmpty()) id = current.value(anispaper::kSharedOutput);
         const QJsonObject item = catalogItem(id);
+        QString screenError;  // one screen failing does not undo the switch
         if (!item.isEmpty() &&
-            !renderers_->apply(item, name, rendererOptions(), &error, &code))
-          qWarning().noquote() << "layout switch failed" << name << error;
+            !renderers_->apply(item, name, rendererOptions(), &screenError, &code))
+          qWarning().noquote() << "layout switch failed" << name << screenError;
       }
     }
     applyViews();
+    return ok;
   }
 
   // The screens are the cached ones: probing them blocks, and a dragged slider
   // calls this continuously.  layoutTimer_ follows screen changes.
   bool setLayout(const QJsonObject &params, QString *error) {
     if (outputs_.isEmpty()) refreshLayout();
-    const bool wasShared = g_layout.shared();
+    const anispaper::LayoutState before = g_layout;
     if (!g_layout.patch(params, error)) return false;
-    if (wasShared != g_layout.shared()) {
-      switchRenderers();
+    if (before.shared() != g_layout.shared()) {
+      if (!switchRenderers(error)) {
+        // Back to the old mode rather than a blank desktop.
+        g_layout = before;
+        QString ignored;
+        switchRenderers(&ignored);
+        return false;
+      }
     } else {
       applyViews();
       restartForLayout();
@@ -1112,8 +1133,10 @@ class Daemon : public QObject {
 
   void stopAll() {
     for (const QString &output : renderers_->outputs()) renderers_->stop(output);
-    savedWallpapers_.clear();
-    savedWallpaperIdentities_.clear();
+    // The other layout mode keeps what it had.
+    const auto active = [](auto it) { return (it.key() == anispaper::kSharedOutput) == g_layout.shared(); };
+    savedWallpapers_.removeIf(active);
+    savedWallpaperIdentities_.removeIf(active);
     saveState();
   }
 

@@ -29,26 +29,44 @@ still load). The old `wallpaper.scaleMode` setting is the default fit (`cover` i
 
 ## Video and web renderers
 
-They get `--width/--height` (the frame: one screen, the largest in `clone`, the
+They get `--width/--height` (the frame: one screen, the largest screen in `clone`, the
 bounding box in `span`, shrunk to 3840x2160 in the same shape) and
 `--output "*"` when shared.
 
 - **Web** pages have no size of their own: rendering at the frame size is right
   for `fill`, `clone` and `span`. `fit` and `centre` cannot differ from `fill`,
   and offsets have nothing to move.
+  Nothing to change in the web renderer.
 - **Video** still scales into the frame itself, so black bars or crop are baked
-  in and `fit`, `centre`, `ox`, `oy` do not work. To obey placement it must
-  publish the video at its own size: take `RendererSpec::cover` (pass it as
-  `--picture WxH` like the scene child), size its output as
-  `anispaper::pictureSize(dwidth, dheight, cover)` once mpv knows the video size,
-  and open the transport at that size instead of `spec.width x spec.height`.
-  set `RendererSpec::wholePicture` for video in `RendererManager::makeSpec`.
+  in and `fit`, `centre`, `ox`, `oy` do not work. It has to publish the video at
+  its own size. These changes land together (the child rejects unknown options):
+  1. `renderer_child.cpp`: add `--picture WxH` (`0x0` = centre) into
+     `spec.cover`. For video, do not call `enableTransport(spec.width,
+     spec.height)` at startup; call it once the picture size is known, before the
+     first frame (the transport cannot change size).
+  2. `video_renderer.cpp`: when mpv reports the video (`MPV_EVENT_VIDEO_RECONFIG`),
+     take `dwidth`, `dheight` (check whether a 90/270 `video-params/rotate` needs
+     them swapped), compute `anispaper::pictureSize(dwidth, dheight, cover.width,
+     cover.height)`, shrink that into 3840x2160 keeping its shape, at least 64 a
+     side. Use it everywhere `spec_.width x spec_.height` is used for pixels: the
+     FBO (made in `start()`, so remake it), viewport, `mpv_opengl_fbo`, PBO and
+     `glReadPixels` sizes, `frame_`, and the `scale_vaapi` filter added on
+     `FILE_LOADED`.
+  3. `isolated_renderer.cpp`: pass `--picture` from `spec_.cover` to video.
+  4. `renderer_manager.cpp`: `makeSpec` sets `wholePicture` for video too (stops
+     the daemon cropping the frame back to the spec size). In `sizeSpec` keep the
+     3840x2160 shrink for video: the child refuses a larger `--width/--height`
+     and `ShmFrameTransport::create` a larger buffer.
+
+  The daemon's bridge already follows the size of the frames it receives.
 
 ## Limits
 
 - Screen positions are converted with each screen's integer buffer scale, so
   `span` across screens with fractional scaling can be off.
 - The crash fallback picture (preview image) honours `span`, not offsets.
+- A video or web picture over 3840x2160 (span, 5K screen) is rendered smaller,
+  so "centre" shows it smaller than its frame.
 - A renderer restarted while paused shows the placeholder until it resumes.
 
 ## Testing

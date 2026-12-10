@@ -63,6 +63,8 @@ try:
     with open(state_path) as f:
         state = json.load(f)
     assert state["version"] == 3 and state["mode"] == "span" and state["placement"]["span"]["ox"] == -1, state
+    # Stop in span leaves the per-screen wallpapers for separate mode.
+    assert state["outputs"].get("LAYOUT-A") == "steam:1", state
 
     call = start()
     layout = call("layout.get")["result"]

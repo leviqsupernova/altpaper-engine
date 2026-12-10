@@ -30,10 +30,11 @@ struct Output {
   int x{}, y{};
   int physicalWidth{}, physicalHeight{};
   int bufferScale = 1;
+  int transform = 0;  // wl_output.transform; odd values are 90/270 degrees
   bool hasCurrentMode = false;
 };
 struct State { wl_display *display{}; wl_registry *registry{}; std::vector<std::unique_ptr<Output>> outputs; };
-void geometry(void *d, wl_output*, int32_t x, int32_t y, int32_t, int32_t, int32_t,const char*,const char*,int32_t) { auto *o=static_cast<Output*>(d); o->x=x; o->y=y; }
+void geometry(void *d, wl_output*, int32_t x, int32_t y, int32_t, int32_t, int32_t,const char*,const char*,int32_t transform) { auto *o=static_cast<Output*>(d); o->x=x; o->y=y; o->transform=transform; }
 void mode(void *d, wl_output*, uint32_t flags, int32_t w, int32_t h, int32_t) {
   // CURRENT is the drm mode actually driving the connector (kscreen '*').
   // PREFERRED on DP-2 is 1280x720 while CURRENT is 1920x1080 -- never use it,
@@ -98,6 +99,8 @@ QJsonArray listWaylandOutputs() {
   }
   QJsonArray out;
   for(auto&o:s.outputs) {
+    // The mode is the panel's own; a rotated screen shows it on its side.
+    if (o->transform & 1) std::swap(o->physicalWidth, o->physicalHeight);
     const QJsonObject physical{{"width", o->physicalWidth},
                                {"height", o->physicalHeight}};
     // `geometry` remains source-compatible with F1 clients.  Its x/y are
