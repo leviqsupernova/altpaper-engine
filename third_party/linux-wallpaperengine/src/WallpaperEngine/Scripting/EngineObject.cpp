@@ -91,6 +91,11 @@ JSValue engine_set_interval (JSContext* ctx, JSValueConst this_val, int argc, JS
 	return JS_EXCEPTION;
     }
 
+    // AnisPaper: timers that each start another would double every frame
+    if (it->second.timerCount () >= 1000) {
+	return JS_ThrowRangeError (ctx, "more than 1000 timers");
+    }
+
     int id = it->second.reserveNextIntervalId (function, delay);
 
     JSValue args[] = { JS_NewInt32 (ctx, id) };
@@ -119,6 +124,11 @@ JSValue engine_set_timeout (JSContext* ctx, JSValueConst this_val, int argc, JSV
 
     if (it == engineInstances.end ()) {
 	return JS_EXCEPTION;
+    }
+
+    // AnisPaper: timers that each start another would double every frame
+    if (it->second.timerCount () >= 1000) {
+	return JS_ThrowRangeError (ctx, "more than 1000 timers");
     }
 
     int id = it->second.reserveNextTimeoutId (function, delay);

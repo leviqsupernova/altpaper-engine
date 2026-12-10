@@ -2,6 +2,8 @@
 
 #include "WallpaperEngine/Data/Parsers/UserSettingParser.h"
 
+#include <stdexcept>
+
 using namespace WallpaperEngine::Data::JSON;
 using namespace WallpaperEngine::Data::Model;
 using namespace WallpaperEngine::Data::Parsers;
@@ -12,6 +14,9 @@ std::string WallpaperEngine::Data::JSON::lenientJson (const std::string& text) {
     bool inString = false;
     char previous = '\0'; // last significant character outside strings
     size_t previousAt = 0;
+    // AnisPaper: nlohmann copies values recursively, so deeper nesting would overflow the stack
+    constexpr int maxDepth = 512;
+    int depth = 0;
     const auto isDigit = [] (char c) { return std::isdigit (static_cast<unsigned char> (c)) != 0; };
     for (size_t i = 0; i < text.size (); ++i) {
 	const char c = text[i];
@@ -29,6 +34,23 @@ std::string WallpaperEngine::Data::JSON::lenientJson (const std::string& text) {
 	if (std::isspace (static_cast<unsigned char> (c))) {
 	    out += c;
 	    continue;
+	}
+	// comments become spaces, newlines kept so errors still name the right line
+	if (c == '/' && i + 1 < text.size () && (text[i + 1] == '/' || text[i + 1] == '*')) {
+	    const bool line = text[i + 1] == '/';
+	    const size_t end = line ? text.find ('\n', i) : text.find ("*/", i + 2);
+	    const size_t stop = end == std::string::npos ? text.size () : (line ? end : end + 2);
+	    for (; i < stop; ++i) {
+		out += text[i] == '\n' ? '\n' : ' ';
+	    }
+	    --i;
+	    continue;
+	}
+	if ((c == '[' || c == '{') && ++depth > maxDepth) {
+	    throw std::runtime_error ("JSON is nested more than 512 levels deep");
+	}
+	if (c == ']' || c == '}') {
+	    --depth;
 	}
 	// "[1, 2,]"
 	if ((c == ']' || c == '}') && previous == ',') {

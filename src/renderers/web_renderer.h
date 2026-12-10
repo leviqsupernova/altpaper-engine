@@ -14,6 +14,7 @@ class QOpenGLVertexArrayObject;
 class QQuickWindow;
 class QWebEngineProfile;
 class QWebEngineView;
+class SandboxInterceptor;
 
 // Isolated QtWebEngine wallpaper.  Remote/network URLs are blocked; frames come
 // from a canvas readback (WebGL/2D) with QWidget::grab as a local-HTML fallback.
@@ -35,12 +36,19 @@ class WebRenderer final : public Renderer {
   double frameRate() const override;
   void applyPlayback(int fps, double volume) override;
   void startZeroCopy(std::function<void()> announce) override;
+  void whenSized(std::function<void()> then) override;
+  bool setProperties(const RendererSpec &next, const QStringList &changed) override;
 
  public slots:
   void ingestCapturedFrame(const QString &dataUrl);
 
  private:
   void captureFrame();
+  // Decides whether the page follows the window or has a size of its own, then
+  // settles the published size (`page` within the view; empty: all of it).
+  void measurePage();
+  void readPageBox(std::function<void(const QRect &)> then);
+  void settleSize(const QRect &page);
   void watchComposites();
   void onComposite();
   void paintUnder(unsigned int framebuffer, const QColor &color);
@@ -52,14 +60,23 @@ class WebRenderer final : public Renderer {
   void activateFallback(const QString &reason);
   QImage placeholderFrame(const QString &reason) const;
   void injectScripts();
+  void injectScript(const QString &name, const QString &source);
   void applyMediaVolume(bool play = true);
+  // Just after a change on a GPU path that can hand out old buffers: nothing is
+  // published until the page has repainted a few times.
+  bool settlingChange() const;
 
   std::unique_ptr<QWebEngineProfile> profile_;
+  SandboxInterceptor *interceptor_ = nullptr;  // owned by profile_
   std::unique_ptr<QWebEngineView> view_;
   DmabufPublisher publisher_;
   std::unique_ptr<QOpenGLShaderProgram> underlay_;
   std::unique_ptr<QOpenGLVertexArrayObject> underlayVao_;
   std::function<void()> announce_;
+  std::function<void()> sized_;
+  bool sizeKnown_ = false;
+  bool measuring_ = false;
+  QRect page_;  // the published part of the view; empty: all of it
   QQuickWindow *window_ = nullptr;  // the view's, once composites are watched
   QElapsedTimer shared_;
   bool cpuWasNeeded_ = true;
@@ -78,6 +95,7 @@ class WebRenderer final : public Renderer {
   QElapsedTimer jsClock_;
   QElapsedTimer loadClock_;
   QElapsedTimer startClock_;
+  QElapsedTimer changeClock_;
   QString propertiesScript_;
   qint64 lastPushMs_ = 0;
   int frameCount_ = 0;

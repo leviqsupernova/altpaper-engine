@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <unistd.h>
 
 #define REQUIRE(cond)                                                        \
   do {                                                                       \
@@ -174,6 +175,17 @@ static bool waitFor(const std::function<bool()> &done, int ms = 20000) {
 
 static QWebEnginePage *page = nullptr;
 
+// CPU time the page's renderer process has used.  Limits on wall time fail
+// when other suites keep every core busy; this counts only the page's own work.
+static qint64 rendererCpuMs() {
+  QFile stat(QStringLiteral("/proc/%1/stat").arg(page->renderProcessPid()));
+  REQUIRE(stat.open(QIODevice::ReadOnly));
+  // utime and stime are fields 14 and 15; the name in field 2 may hold spaces.
+  const QByteArray line = stat.readAll();
+  const QList<QByteArray> fields = line.mid(line.lastIndexOf(')') + 2).split(' ');
+  return (fields[11].toLongLong() + fields[12].toLongLong()) * 1000 / sysconf(_SC_CLK_TCK);
+}
+
 static QVariant js(const QString &code) {
   QVariant out;
   bool done = false;
@@ -233,13 +245,16 @@ int main(int argc, char **argv) {
   };
 
   // A stand-in DepotDownloader: shows a code, then lets it expire when told.
+  // Approved, it fails only when told: a loaded machine may look less often.
   const QString expire = home.filePath(QStringLiteral("expire"));
   const QString depot = QString::fromUtf8(qgetenv("XDG_DATA_HOME")) + "/anispaper/depotdownloader/DepotDownloader";
   const QString approve = home.filePath(QStringLiteral("approve"));
+  const QString fail = home.filePath(QStringLiteral("fail"));
   write(depot, QStringLiteral("#!/bin/sh\ncat %1/steam_qr_1.txt\n"
                               "while [ ! -f %2 ] && [ ! -f %3 ]; do sleep 0.1; done\n"
-                              "[ -f %3 ] && { echo 'Got 12 licenses for account!'; sleep 1; }\nexit 1\n")
-                   .arg(QStringLiteral(DATA_DIR), expire, approve).toUtf8());
+                              "[ -f %3 ] && { echo 'Got 12 licenses for account!';"
+                              " while [ ! -f %4 ]; do sleep 0.1; done; }\nexit 1\n")
+                   .arg(QStringLiteral(DATA_DIR), expire, approve, fail).toUtf8());
   QFile::setPermissions(depot, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
   // A Steam client that looks logged on, so a failed login falls back to waiting
   // for it.  Everything that fallback could start is a stub: no real Steam.
@@ -380,9 +395,12 @@ int main(int argc, char **argv) {
   write(home.filePath(QStringLiteral(".local/share/Steam/logs/connection_log.txt")), "[Logged Off]\n");
   click("#nav [data-open=\"workshop\"]");
   click("#wsGrid .get");
-  PAGE("document.querySelector('#login').dataset.state === 'waiting' && !!document.querySelector('#qrSvg path')");
+  // Cancel left the closed sheet "waiting": the new code must have opened it.
+  PAGE("document.querySelector('#login').classList.contains('open') && "
+       "document.querySelector('#login').dataset.state === 'waiting' && !!document.querySelector('#qrSvg path')");
   write(approve, "x");
   PAGE("document.querySelector('#login').dataset.state === 'approved'");
+  write(fail, "x");
   PAGE("!document.querySelector('#login').classList.contains('open')");
   PAGE("document.querySelector('#toast b').textContent === 'Download failed'");
   click("#nav [data-open=\"home\"]");
@@ -486,8 +504,10 @@ int main(int argc, char **argv) {
   // A refused Apply stays on the card and in the panel until one succeeds.
   daemon.refuse = QStringLiteral("INVALID_WALLPAPER: no scene.pkg");
   click("#applyBtn");
-  PAGE("document.querySelector('#dWhy').textContent === 'INVALID_WALLPAPER: no scene.pkg' && !document.querySelector('#dWhy').hidden");
-  PAGE("document.querySelector('#libGrid .card[data-id=\"steam:2\"] .typ').textContent.startsWith('INVALID_WALLPAPER')");
+  PAGE("document.querySelector('#dWhy').textContent === 'no scene.pkg' && !document.querySelector('#dWhy').hidden");
+  PAGE("document.querySelector('#libGrid .card[data-id=\"steam:2\"] .typ').textContent === 'no scene.pkg'");
+  PAGE("document.querySelector('#libGrid .card[data-id=\"steam:2\"]').title === 'no scene.pkg'");
+  PAGE("getComputedStyle(document.querySelector('#libGrid .card[data-id=\"steam:2\"] .typ')).display === 'block'");
   PAGE("document.querySelector('#applyBtn').textContent === 'Apply to FAKE-1' && !document.querySelector('#applyBtn').disabled");
   daemon.refuse.clear();
   click("#applyBtn");
@@ -567,20 +587,23 @@ int main(int argc, char **argv) {
   }
   daemon.items = many;
   daemon.useItems = true;
-  QElapsedTimer clock;
-  clock.start();
+  qint64 cpu = rendererCpuMs();
+  const auto spent = [&cpu] {
+    const qint64 before = cpu;
+    cpu = rendererCpuMs();
+    return cpu - before;
+  };
   daemon.notify("catalog.changed");
   PAGE("document.querySelectorAll('#libGrid .card').length >= 4999");
-  const qint64 firstPaint = clock.elapsed();
-  clock.restart();
+  const qint64 firstPaint = spent();
   js(QStringLiteral("{ const q = document.querySelector('#libQ'); q.value = 'Item 4997'; q.dispatchEvent(new Event('input')); }"));
   PAGE("document.querySelectorAll('#libGrid .card').length === 1");
-  const qint64 search = clock.elapsed();
-  clock.restart();
+  const qint64 search = spent();
   js(QStringLiteral("{ const q = document.querySelector('#libQ'); q.value = ''; q.dispatchEvent(new Event('input')); }"));
   PAGE("document.querySelectorAll('#libGrid .card').length >= 4999");
-  const qint64 clear = clock.elapsed();
-  std::fprintf(stderr, "5000 items: first paint %lld ms, search %lld ms, clear %lld ms\n", firstPaint, search, clear);
+  const qint64 clear = spent();
+  std::fprintf(stderr, "5000 items, renderer CPU: first paint %lld ms, search %lld ms, clear %lld ms\n",
+               firstPaint, search, clear);
   REQUIRE(firstPaint < 5000 && search < 1500 && clear < 3000);
   click("#libGrid .card[data-id=\"local:7\"]");
   PAGE("document.querySelector('#dTitle').textContent === 'local:7'");

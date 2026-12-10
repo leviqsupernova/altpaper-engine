@@ -210,6 +210,8 @@ ScriptEngine::ScriptEngine (Wallpapers::CScene& scene, Media::MediaSource& media
 	},
 	this
     );
+    // AnisPaper: nor may one that keeps what it allocates take the machine's memory.
+    JS_SetMemoryLimit (this->m_runtime, 256 * 1024 * 1024);
 
     // debug leaks on termination
     JS_SetDumpFlags (this->m_runtime, JS_DUMP_LEAKS);
@@ -575,7 +577,9 @@ void ScriptEngine::destroyLayer (ScriptLayerHandle handle) {
     this->m_layerInitialized.erase (handle);
 }
 
-void ScriptEngine::allow () { this->m_deadline = std::chrono::steady_clock::now () + std::chrono::milliseconds (200); }
+void ScriptEngine::allow () {
+    this->m_deadline = std::min (std::chrono::steady_clock::now () + std::chrono::milliseconds (200), this->m_frameEnd);
+}
 
 void ScriptEngine::enter (const std::string& key) {
     if (const auto it = this->m_scriptModules.find (key); it != this->m_scriptModules.end ()) {
@@ -673,6 +677,8 @@ void ScriptEngine::run (LoadedModule& module, const char* hook) {
 
     this->allow ();
     const JSValue result = JS_Call (ctx, function, module.module, 1, &arg);
+    // AnisPaper: false when the frame's budget was spent before this script ran
+    const bool inTime = std::chrono::steady_clock::now () <= this->m_deadline;
     this->leave ();
 
     if (JS_IsException (result)) {
@@ -681,6 +687,9 @@ void ScriptEngine::run (LoadedModule& module, const char* hook) {
 	applyScriptResult (ctx, result, *module.value, module.degrees);
 	for (DynamicValue* mirror : module.mirrors) {
 	    applyScriptResult (ctx, result, *mirror, module.degrees);
+	}
+	if (inTime) {
+	    this->overran (module.overruns); // AnisPaper: a result's getters run script code too
 	}
     }
 
@@ -766,6 +775,9 @@ void ScriptEngine::queueScript (
 }
 
 void ScriptEngine::tick () {
+    // AnisPaper: past this, every call is interrupted and counts as an overrun, so
+    // a thousand runaway timers or scripts are dropped within three frames
+    this->m_frameEnd = std::chrono::steady_clock::now () + std::chrono::milliseconds (200);
     // run intervals
     this->m_engineObject->tick ();
 
@@ -789,6 +801,8 @@ void ScriptEngine::tick () {
     for (auto& module : this->m_scriptModules | std::views::values) {
 	this->run (module, "update");
     }
+
+    this->m_frameEnd = std::chrono::steady_clock::time_point::max ();
 }
 
 void ScriptEngine::notifyMediaUpdate (const Media::MediaSource::MediaInfo& media) {

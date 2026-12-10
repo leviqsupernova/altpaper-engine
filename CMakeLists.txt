@@ -357,6 +357,14 @@ if(BUILD_TESTING)
         ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/scene_failures_smoke.py
         $<TARGET_FILE:anis-paper-scene-engine>)
     set_tests_properties(scene_failures PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
+    add_test(NAME scene_attack COMMAND ${ANISPAPER_DBUS_RUN_SESSION} --
+        ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/scene_attack_test.py
+        $<TARGET_FILE:anis-paper-scene-engine>)
+    set_tests_properties(scene_attack PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 400)
+    add_test(NAME scene_daemon_attack COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/scene_daemon_attack.py
+        $<TARGET_FILE:anis-paperd> $<TARGET_FILE:anis-paper-scene-engine>)
+    set_tests_properties(scene_daemon_attack PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
   endif()
   add_executable(anispaper-isolated-renderer-cleanup-test
       tests/isolated_renderer_cleanup_test.cpp

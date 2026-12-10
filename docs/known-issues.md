@@ -59,7 +59,11 @@ Work: `init` and `update` returning a number, boolean, text or vector;
 effect constants and a particle's `colorn` override; media events (without a
 player they report "stopped, no artwork" once). A call that runs
 over 200 ms is interrupted; after three such calls the script or timer is not
-run again. A failing script logs one line.
+run again. All scripts and timers of a frame share those 200 ms, so many runaway
+ones are given up on within three frames. Scripts get 256 MiB of memory and at
+most 1000 timers. A failing script logs one line.
+`tests/scene_attack_test.py` and `tests/scene_daemon_attack.py` try to break this
+with made-up projects.
 
 Missing:
 
@@ -71,6 +75,11 @@ Missing:
 - A layer's scripted colour and alpha reach the GPU only in shaders that read
   `g_Color4` (solid layers); `CPass.cpp` copies the others once at setup.
 - Text-layer scripts only get `engine.frametime` and `time`, and no imports.
+- A script that starts a new runaway `setTimeout` every frame costs 200 ms per
+  frame for good: each timeout is new, and its overruns are not charged to the
+  script that set it.
+- `thisScene.getLayer` with an unknown name throws without an error, logged as
+  `[uninitialized]`.
 
 ### Still on purpose (false alarms)
 
@@ -81,10 +90,15 @@ Missing:
 - 3725344451: the dot effect draws nothing without the mouse
   (`Default Circle Size` -1, `Map Influence` 0).
 
+Also `static`, not counted above: 2640587477 (preset of the web audio visualiser
+793573691) turns the idle animation off, and web pages only receive silence;
+its frames change when the page is fed a test signal.
+
 ### Also seen
 
 Placement was checked on two virtual screens. Video wallpapers obey Fill, Fit,
-Stretch, Centre and position. Web pages are drawn at the screen's size, so those
+Stretch, Centre and position, and so do web pages of a fixed size
+([layout.md](layout.md)). Other web pages are drawn at the screen's size, so those
 have nothing to change and the Screens sheet disables them, except in "Same on
 all" across screens of different sizes.
 

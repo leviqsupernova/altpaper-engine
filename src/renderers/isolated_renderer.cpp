@@ -15,6 +15,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcessEnvironment>
@@ -23,6 +24,7 @@
 #include <QStandardPaths>
 #include <QThread>
 #include <QIODevice>
+#include <QTimer>
 
 #include <algorithm>
 #include <csignal>
@@ -512,6 +514,36 @@ bool IsolatedRenderer::hasFrame() const {
   return (relay_ && relay_->hasFrame()) || Renderer::hasFrame();
 }
 
+QSize IsolatedRenderer::fixedPageSize() const {
+  const auto *header = sceneTransportView_.header;
+  if (spec_.type != QStringLiteral("web") || !header) return {};
+  const QSize size(static_cast<int>(header->width), static_cast<int>(header->height));
+  return size == QSize(spec_.width, spec_.height) ? QSize() : size;
+}
+
+bool IsolatedRenderer::setProperties(const RendererSpec &next, const QStringList &changed) {
+  if (spec_.type != QStringLiteral("web") || !running_) return false;
+  // shortcut: a page is told a folder's files once, so a new folder restarts;
+  // send userDirectoryFiles* here if that restart ever bothers someone.
+  for (const QString &name : changed) {
+    if (next.properties.value(name).toObject().value(QStringLiteral("type")).toString() ==
+        QStringLiteral("directory")) {
+      return false;
+    }
+  }
+  spec_.properties = next.properties;
+  sendJson({{QStringLiteral("command"), QStringLiteral("properties")},
+            {QStringLiteral("properties"), next.properties},
+            {QStringLiteral("changed"), QJsonArray::fromStringList(changed)}});
+  return true;
+}
+
+void IsolatedRenderer::dropPlaceholders() {
+  dropPlaceholders_ = true;
+  // A page that never gets a picture must show its fallback after all.
+  QTimer::singleShot(8000, this, [this] { dropPlaceholders_ = false; });
+}
+
 void IsolatedRenderer::refreshCpuFrame() {
   const auto *header = sceneTransportView_.header;
   if (!header || !relay_->requestSnapshot()) return;
@@ -640,9 +672,16 @@ void IsolatedRenderer::parseLine(const QByteArray &line) {
     }
     return;
   }
+  if (event == QStringLiteral("restart-needed")) {
+    emit restartNeeded();
+    return;
+  }
   if (event != QStringLiteral("frame")) {
     return;
   }
+  const bool placeholder = message.value(QStringLiteral("fallback")).toBool(false);
+  if (dropPlaceholders_ && placeholder) return;
+  dropPlaceholders_ = false;
   const QString jpegPayload = message.value(QStringLiteral("jpeg")).toString();
   bool directPublished = false;
   if (jpegPayload.isEmpty()) {
@@ -674,7 +713,7 @@ void IsolatedRenderer::parseLine(const QByteArray &line) {
       g_parentProfiler.maybeReport();
     }
   }
-  fallback_ = message.value(QStringLiteral("fallback")).toBool(false);
+  fallback_ = placeholder;
   countFrame();
   if (!directPublished) emit frameReady(frame_);
 }

@@ -88,8 +88,9 @@ def pixel(shm, x, y):
     return tuple(data[offset:offset + 3])
 
 
-def check(binary, kind, source, size, animated=True, expect=()):
-    child = Child(binary, kind, source, (640, 360) if kind == "video" else size)
+def check(binary, kind, source, size, animated=True, expect=(), window=None):
+    """`size` is the picture the child must publish; `window` what it is asked for."""
+    child = Child(binary, kind, source, (640, 360) if kind == "video" else window or size)
     try:
         transport = announced = ready = False
         for event in child.events(20):
@@ -132,7 +133,8 @@ def check(binary, kind, source, size, animated=True, expect=()):
                 count += 1
             return count
 
-        drain(1.0)
+        # On radeonsi before GFX9 a page repaints for 2 s after loading.
+        drain(1.0 if animated else 2.5)
         list(child.events(0.2))
         published = drain(1.5)
         cpu = [e for e in child.events(0.2) if e.get("event") == "frame"]
@@ -221,6 +223,18 @@ def main():
               expect=((1280, 720, (111, 133, 255)), (80, 80, (0, 255, 0)),
                       (80, 1360, (111, 133, 255))))
         print("dmabuf_child: web background ok")
+        # A page of its own size is published at that size, cut out of the view
+        # (docs/layout.md): flat colours with a mark in each corner.
+        # The default body margin puts it at 8,8: the cut must follow.
+        page.write_text("<body style='background:#000'><canvas id=c style='display:block'>"
+                        "</canvas><script>c.width=1200;c.height=900;const g=c.getContext('2d');"
+                        "g.fillStyle='rgb(32,64,128)';g.fillRect(0,0,1200,900);"
+                        "[['#f00',0,0],['#0f0',1100,0],['#00f',0,800],['#ff0',1100,800]].forEach("
+                        "m=>{g.fillStyle=m[0];g.fillRect(m[1],m[2],100,100)})</script>")
+        check(sys.argv[1], "web", page, (1200, 900), animated=False, window=(1280, 720),
+              expect=((20, 20, (255, 0, 0)), (1180, 20, (0, 255, 0)), (20, 880, (0, 0, 255)),
+                      (1180, 880, (255, 255, 0)), (600, 450, (32, 64, 128))))
+        print("dmabuf_child: fixed-size web ok")
     return 0
 
 

@@ -5,9 +5,11 @@ f2_renderer_child forces --disable-gpu, so it cannot see a GPU-process abort
 (seen on radeonsi before GFX9: QtWebEngine's GBM buffer allocation fails).
 """
 
+import base64
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -114,6 +116,69 @@ def real_frames_for(binary, html):
         return real_frames, code
 
 
+LISTENER = ("<!doctype html><body style='background:#000;margin:0'><div id=d style='width:100vw;height:100vh;background:#333'></div>"
+            "<script>window.wallpaperPropertyListener={applyUserProperties:function(p){"
+            "if(p.tone.value==='on')d.style.background='#fff'}}</script>")
+
+
+def change_property(binary, html, while_loading=False):
+    """Sends a running page a new property value: "repainted" or "restart-needed".
+    `while_loading`: sent as soon as the child is up, before the page has loaded."""
+    with tempfile.TemporaryDirectory(prefix="anispaper-web-") as temporary:
+        page = pathlib.Path(temporary) / "index.html"
+        page.write_text(html, encoding="utf-8")
+        schema = {"tone": {"type": "textinput", "value": "off"}}
+        properties = pathlib.Path(temporary) / "properties.json"
+        properties.write_text(json.dumps(schema))
+        env = dict(os.environ, ANISPAPER_CHILD_SHM_TRANSPORT="0")
+        env.pop("QTWEBENGINE_CHROMIUM_FLAGS", None)
+        child = subprocess.Popen(
+            [binary, "--renderer-child", "--type", "web", "--file", str(page),
+             "--width", "1280", "--height", "720", "--fps", "10", "--volume", "0",
+             "--speed", "1", "--loop", "1", "--output", "TEST-NONE",
+             "--properties-file", str(properties)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+        watchdog = threading.Timer(30, child.kill)
+        watchdog.start()
+        real = 0
+
+        def send():
+            schema["tone"]["value"] = "on"
+            child.stdin.write(json.dumps({"command": "properties", "properties": schema,
+                                          "changed": ["tone"]}).encode() + b"\n")
+            child.stdin.flush()
+        try:
+            for line in child.stdout:
+                message = json.loads(line)
+                if message.get("event") == "ready" and while_loading:
+                    send()
+                if message.get("event") == "restart-needed":
+                    return "restart-needed"
+                if message.get("event") != "frame" or message.get("fallback"):
+                    continue
+                real += 1
+                if real == 30 and not while_loading:  # loaded and still
+                    send()
+                if real > 30:
+                    jpeg = base64.b64decode(message["jpeg"])
+                    if brightness(jpeg) > 200:
+                        return "repainted"
+                    if real > 100:
+                        return "unchanged"
+        finally:
+            watchdog.cancel()
+            child.kill()
+            child.wait()
+        return "no frames"
+
+
+def brightness(jpeg):
+    """Mean grey level, through ffmpeg."""
+    pixels = subprocess.run(["ffmpeg", "-v", "error", "-i", "-", "-vf", "scale=8:8", "-f", "rawvideo",
+                             "-pix_fmt", "gray", "-"], input=jpeg, capture_output=True, check=True).stdout
+    return sum(pixels) / len(pixels)
+
+
 def main():
     if len(sys.argv) != 2:
         print("usage: web_child.py /path/to/anis-paperd", file=sys.stderr)
@@ -131,6 +196,19 @@ def main():
             failed = 1
         else:
             print(f"web_child: {name} rendered")
+    if shutil.which("ffmpeg"):
+        # Still loading, the page has read the old values (and one that never
+        # loads must not swallow every change): it is restarted.
+        # It has a listener, so only "not loaded yet" can ask for the restart.
+        loading = LISTENER.replace("<script>", "<script>var t=Date.now();while(Date.now()-t<3000);", 1)
+        for name, html, want, early in (("listener", LISTENER, "repainted", False),
+                                        ("no listener", PAGES["plain"], "restart-needed", False),
+                                        ("still loading", loading, "restart-needed", True)):
+            got = change_property(binary=sys.argv[1], html=html, while_loading=early)
+            print(f"web_child: property change, {name}: {got}")
+            if got != want:
+                print(f"web_child: FAIL property change, {name}: want {want}", file=sys.stderr)
+                failed = 1
     return failed
 
 

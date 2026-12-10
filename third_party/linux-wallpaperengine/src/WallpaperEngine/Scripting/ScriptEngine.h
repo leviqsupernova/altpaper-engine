@@ -189,6 +189,8 @@ private:
     LoadedModule* m_runningModule = nullptr;
     std::map<ScriptLayerHandle, int> m_textOverruns;
     std::chrono::steady_clock::time_point m_deadline = std::chrono::steady_clock::time_point::max ();
+    // AnisPaper: one budget per frame for every script and timer together
+    std::chrono::steady_clock::time_point m_frameEnd = std::chrono::steady_clock::time_point::max ();
 
     ScriptLayerHandle m_nextLayerId = 1;
     bool m_layerRegistryReady = false;

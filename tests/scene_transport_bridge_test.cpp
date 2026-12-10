@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QImage>
+#include <QTemporaryDir>
 
 #include <atomic>
 #include <cstddef>
@@ -89,6 +90,26 @@ bool isSolid(const QImage &image, QRgb pixel) {
 int main(int argc, char **argv) {
   QCoreApplication app(argc, argv);
   bool ok = true;
+  // /dev/shm is machine-wide: only the session's own runtime dir has the plain
+  // names, so test daemons in parallel checkouts cannot replace each other's.
+  qputenv("XDG_RUNTIME_DIR", "/run/user/" + QByteArray::number(::getuid()));
+  ok = require(bridgeShmName(QStringLiteral("DP 1")) == QStringLiteral("/anispaper-DP_1"),
+               "the session's bridge name changed") && ok;
+  qputenv("XDG_RUNTIME_DIR", "/run/user/" + QByteArray::number(::getuid()) + "/");
+  ok = require(bridgeShmName(QStringLiteral("DP 1")) == QStringLiteral("/anispaper-DP_1"),
+               "a trailing '/' changes the session's bridge name") && ok;
+  QTemporaryDir runtime;
+  qputenv("XDG_RUNTIME_DIR", runtime.path().toUtf8());
+  const QString scoped = bridgeShmName(QStringLiteral("DP 1"));
+  ok = require(scoped.size() == QStringLiteral("/anispaper-01234567-DP_1").size() &&
+                   scoped.startsWith(QStringLiteral("/anispaper-")) &&
+                   scoped.endsWith(QStringLiteral("-DP_1")),
+               "a private runtime dir does not scope the bridge name") && ok;
+  QTemporaryDir other;
+  qputenv("XDG_RUNTIME_DIR", other.path().toUtf8());
+  ok = require(bridgeShmName(QStringLiteral("DP 1")) != scoped,
+               "two runtime dirs share a bridge name") && ok;
+  qputenv("XDG_RUNTIME_DIR", runtime.path().toUtf8());  // the bridges below stay private
   ok = require(sizeof(FrameHeader) == 32, "public FrameHeader size changed") && ok;
   ok = require(offsetof(FrameHeader, frameNo) == 12, "public FrameHeader frameNo offset changed") && ok;
 

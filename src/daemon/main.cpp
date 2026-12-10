@@ -1987,6 +1987,12 @@ class Daemon : public QObject {
         return;
       }
       propertyOverrides_ = next;
+      const QJsonObject updated = catalogItem(idValue);
+      const QJsonObject values = updated.value("properties").toObject();
+      QStringList changed;
+      for (auto it = values.begin(); it != values.end(); ++it) {
+        if (it.value() != schema.value(it.key())) changed << it.key();
+      }
       RendererOptions options{qBound(1, settings_.fpsCap, 60), settings_.defaultVolume,
                               settings_.wallpaperScaleMode};
       QJsonArray applied;
@@ -1996,12 +2002,10 @@ class Daemon : public QObject {
         if (outputRow.value("wallpaperId").toString() != idValue) continue;
         const QString output = outputRow.value("output").toString();
         if (output.isEmpty()) continue;
-        QString applyError;
-        int applyCode = -32001;
-        if (renderers_->apply(catalogItem(idValue), output, options, &applyError, &applyCode)) {
+        if (changed.isEmpty() || renderers_->setProperties(updated, output, options, changed)) {
           applied.append(output);
         } else {
-          qWarning().noquote() << "property re-apply failed" << output << applyError;
+          qWarning().noquote() << "property change not applied" << output;
         }
       }
       reply(QJsonObject{{"id", idValue}, {"applied", applied}});

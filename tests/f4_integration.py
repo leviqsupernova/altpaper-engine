@@ -2,6 +2,7 @@
 """F4 fallback integration for hosts without libwallpaperengine."""
 
 import base64
+import hashlib
 import json
 import os
 import pathlib
@@ -379,10 +380,12 @@ def main():
             require(dp_entry["wallpaperId"] == "steam:403" and
                     hdmi_entry["wallpaperId"] == "steam:403",
                     f"wallpapers crossed output maps: DP={dp_entry}, HDMI={hdmi_entry}")
+            # A private runtime dir scopes the machine-wide /dev/shm name (bridgeShmName()).
+            scope = hashlib.md5(str(runtime).encode()).hexdigest()[:8]
             require(dp_entry["bridge"]["active"] is True and
-                    dp_entry["bridge"]["name"] == "/anispaper-DP-2" and
+                    dp_entry["bridge"]["name"] == f"/anispaper-{scope}-DP-2" and
                     hdmi_entry["bridge"]["active"] is True and
-                    hdmi_entry["bridge"]["name"] == "/anispaper-HDMI-A-1",
+                    hdmi_entry["bridge"]["name"] == f"/anispaper-{scope}-HDMI-A-1",
                     f"independent bridges were not retained: DP={dp_entry}, HDMI={hdmi_entry}")
             require(rpc.call("wallpaper.stop", {"output": target_output})["stopped"] is True,
                     "DP-2 renderer did not stop")

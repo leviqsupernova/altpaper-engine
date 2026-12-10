@@ -72,8 +72,9 @@
       [/^No se pudo descargar/, "The wallpaper could not be downloaded."],
       [/^anis-paperd no está/, "The AnisPaper service is not connected."],
     ];
-    const hit = known.find(([pattern]) => pattern.test(error));
-    return hit ? hit[1] : String(error);
+    const text = Logic.message(error);
+    const hit = known.find(([pattern]) => pattern.test(text));
+    return hit ? hit[1] : text;
   }
 
   function downloadStatus(label) {
@@ -105,13 +106,13 @@
     rowOf(name)?.wallpaperId || S.monitors.find((m) => m.name === name)?.currentWallpaperId || "";
   const shownOn = (id) => outputs().filter((o) => wallpaperOf(o.name) === id).map((o) => o.name);
   // A wallpaper that did not start: its renderer gave up (safe mode), or the
-  // daemon refused the last Apply.  The error is shown as the daemon wrote it.
+  // daemon refused the last Apply.
   const crashedOn = (id) => outputs().map((o) => o.name)
     .filter((n) => rowOf(n)?.safeMode && wallpaperOf(n) === id);
   const failureOf = (id) => {
     const [name] = crashedOn(id);
-    if (!name) return S.failed.get(id) || "";
-    return rowOf(name).error || "The renderer stopped after repeated crashes.";
+    if (!name) return explain(S.failed.get(id) || "");
+    return explain(rowOf(name).error || "The renderer stopped after repeated crashes.");
   };
   const isPaused = (row) => !!(row && (row.paused || row.gamingPaused));
   const PAUSE_WHY = { user: "you paused it", fullscreen: "a window is fullscreen",
@@ -815,8 +816,13 @@
     const k = Math.min((W - 72) / bx, (H - 56) / by), offx = (W - bx * k) / 2, offy = (H - by * k) / 2;
     const rect = (o) => ({ x: offx + (o.x - minX) * k, y: offy + (o.y - minY) * k, w: o.w * k, h: o.h * k });
     const union = { x: offx, y: offy, w: bx * k, h: by * k };
+    // The daemon says when the page now playing has a size of its own.
+    const pageOf = (o) => {
+      const row = rowOf(o.name);
+      return row?.wallpaperId === wallpaperOf(o.name) ? row?.pageSize : undefined;
+    };
     const webOf = (o) => L.webPicture(m === "span" ? [[bx, by]]
-      : (m === "clone" ? outs : [o]).map((s) => [s.w, s.h]));
+      : (m === "clone" ? outs : [o]).map((s) => [s.w, s.h]), pageOf(o));
     let slack = { sx: false, sy: false };
     for (const [name, node] of nodes) if (!outs.some((o) => o.name === name)) { node.remove(); nodes.delete(name); }
     outs.forEach((o) => {
@@ -844,7 +850,7 @@
       const src = item?.preview ? sized(item.preview, 640) : "";
       if (im.dataset.src !== src) { if (src) im.src = src; else im.removeAttribute("src"); im.dataset.src = src; }
       Object.assign(im.style, { left: g.x - r.x + "px", top: g.y - r.y + "px", width: g.w + "px",
-                                height: g.h + "px", objectFit: !web && p.fit === "stretch" ? "fill" : "cover" });
+                                height: g.h + "px", objectFit: (!web || pageOf(o)) && p.fit === "stretch" ? "fill" : "cover" });
       if (sel && item && !web?.fixed) slack = g;
       d.classList.toggle("fixed", !can || !!web?.fixed);
       d.onpointerdown = (e) => {
@@ -882,7 +888,7 @@
     const usable = can && !!chosen && !fixed;  // placement belongs to the screen, playing or not
     $$("#fitSeg button").forEach((b) => { b.setAttribute("aria-pressed", b.dataset.fit === (fixed ? "fill" : p.fit)); b.disabled = !usable; });
     $("#fitHelp").textContent = fixed
-      ? "Web wallpapers draw at the screen's size, so fit and position do not apply." : {
+      ? "This web wallpaper draws at the screen's size, so fit and position do not apply." : {
       fill: "Covers the whole area. Edges that do not fit are cut off.",
       fit: "Shows the whole picture. Empty space stays black.",
       stretch: "Covers the whole area by distorting the picture.",
