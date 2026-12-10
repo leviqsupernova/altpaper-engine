@@ -33,7 +33,10 @@ SCHEMA = {
     "texture": {"type": "scenetexture", "value": ""},
     "key": {"type": "usershortcut", "value": ""},
     "unset": {"type": "textinput", "value": "parent"},
+    "tint": {"type": "color", "value": "1 0 0"},
     # An author must not be able to widen the web sandbox from the manifest.
+    "pic": {"type": "file", "value": ""},
+    "dir2": {"type": "directory", "value": ""},
     "forged": {"type": "file", "value": "/etc/passwd", "anispaperGrant": True},
 }
 
@@ -99,7 +102,7 @@ def main():
             "preset": {"size": 9, "on": True, "image": "files/a.jpg",
                        "missing": "files/none.jpg", "escape": "../100/index.html",
                        "texture": "files/a.jpg", "unset": None,
-                       "alignment": 0},
+                       "alignment": 0, "pic": "files", "dir2": 5},
         }, ("files/a.jpg", "preview.png"))
         project(content, "300", {"title": "Orphan", "dependency": "999",
                                  "preset": {"size": 1}})
@@ -160,6 +163,10 @@ def main():
             require(properties[key]["value"] == "keep", f"{key} must keep the default")
         require(properties["unset"]["value"] == "parent", "null means unset")
         require("alignment" not in properties, "unknown preset keys are dropped")
+        # A folder is not a file, and a number is not a path: neither is granted.
+        for key in ("pic", "dir2"):
+            require(properties[key]["value"] == "" and "anispaperGrant" not in properties[key],
+                    f"preset {key} of the wrong kind must keep the default: {properties[key]}")
 
         rpc.call("wallpaper.setProperties", {"id": "steam:200", "values": {"size": 3}})
         properties = by_id(rpc)
@@ -197,6 +204,10 @@ def main():
         require("result" in set_values({"folder": "/usr"}), "echo must be accepted")
         require("anispaperGrant" not in shown()["folder"],
                 f"an echoed author default must not be granted: {shown()['folder']}")
+        for echo in ("file:///usr", "/usr/", "//usr"):
+            set_values({"folder": echo})
+            require("anispaperGrant" not in shown()["folder"],
+                    f"echo spelled {echo!r} must not be granted: {shown()['folder']}")
         # A manifest may declare "x " beside a hidden "x"; the keys stay distinct.
         set_values({"image ": picture, " image": picture})
         require(shown()["image"]["value"] == "" and "anispaperGrant" not in shown()["image"],
@@ -205,6 +216,34 @@ def main():
         require(shown()["size"]["value"] == 9
                 and shown()["image"]["value"] == preset + "/files/a.jpg",
                 "null must reset to the preset default")
+
+        # Each control takes only its own JSON type; anything else is refused
+        # and leaves the stored value alone.
+        for key, bad in (("on", "yes"), ("on", 1), ("size", "big"), ("size", True),
+                         ("tint", 5), ("tint", False), ("unset", 7), ("mode", True)):
+            before = shown()[key]["value"]
+            reply = set_values({key: bad})
+            require(reply.get("error", {}).get("code") == -32602,
+                    f"{key}={bad!r} must be refused: {reply}")
+            require(shown()[key]["value"] == before, f"{key} changed by a refused value")
+        for key, good in (("on", False), ("size", 2), ("tint", "0 1 0"),
+                          ("unset", "text"), ("mode", "2"), ("mode", 2)):
+            require("result" in set_values({key: good}), f"{key}={good!r} must be accepted")
+
+        # A failed save must not leave the daemon disagreeing with the disk.
+        folder = config + "/anispaper"
+        saved = open(folder + "/wallpaper-properties.json").read()
+        os.chmod(folder, 0o500)
+        try:
+            before = shown()["size"]["value"]
+            reply = set_values({"size": 7})
+            require(reply.get("error", {}).get("code") == -32603,
+                    f"a failed save must be reported: {reply}")
+            require(shown()["size"]["value"] == before,
+                    f"a failed save must not change the value in memory: {shown()['size']}")
+        finally:
+            os.chmod(folder, 0o700)
+        require(open(folder + "/wallpaper-properties.json").read() == saved, "file changed")
 
         orphan = items["steam:300"]
         require(orphan["type"] == "preset" and orphan["missingDependency"] is True
