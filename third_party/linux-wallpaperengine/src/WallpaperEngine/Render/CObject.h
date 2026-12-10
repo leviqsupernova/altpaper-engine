@@ -1,6 +1,8 @@
 #pragma once
 
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "WallpaperEngine/Render/Helpers/ContextAware.h"
 
@@ -29,5 +31,6 @@ public:
 private:
     Wallpapers::CScene& m_scene;
     const Object& m_object;
+    mutable std::optional<std::vector<const Object*>> m_ancestors;
 };
 } // namespace WallpaperEngine::Render

@@ -172,6 +172,7 @@ def case_untextured_particle(root):
     project(root, objects=[image(1), {"id": 2, "name": "p", "particle": "particles/p.json",
                                       "origin": "128 128 0", "visible": True}],
             files={"particles/p.json": particle, "materials/p.json": untextured})
+    return lambda log: log.count("Skipping render pass") <= 1
 
 
 def case_trailing_comma(root):

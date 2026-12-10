@@ -237,7 +237,7 @@ std::shared_ptr<const TextureProvider> CPass::resolveTexture0 () {
 	return texture0;
     }
 
-    auto& chain = it->second;
+    auto chain = it->second; // AnisPaper: a copy, the walk must not rewrite m_textures
 
     do {
 	texture0 = chain->texture;
@@ -511,13 +511,15 @@ void CPass::render () {
 	}
     }
 
-    if (this->m_drawTo == nullptr) {
-	sLog.error ("Skipping render pass for object ", this->m_renderable.getId (), ": no destination FBO set");
-	return;
-    }
-
-    if (this->m_input == nullptr) {
-	sLog.error ("Skipping render pass for object ", this->m_renderable.getId (), ": no input texture set");
+    if (this->m_drawTo == nullptr || this->m_input == nullptr) {
+	// AnisPaper: once per pass, not once per frame.
+	if (!this->m_reportedSkip) {
+	    this->m_reportedSkip = true;
+	    sLog.error (
+		"Skipping render pass for object ", this->m_renderable.getId (),
+		this->m_drawTo == nullptr ? ": no destination FBO set" : ": no input texture set"
+	    );
+	}
 	return;
     }
 
@@ -589,8 +591,8 @@ GLuint CPass::compileShader (const char* shader, GLuint type, const std::string&
     glGetShaderiv (shaderID, GL_INFO_LOG_LENGTH, &infoLogLength);
 
     // AnisPaper: one line per failed shader; the log and source only when debugging.
-    if (infoLogLength > 0 && (result == GL_FALSE || Shaders::shaderDebug ())) {
-	std::string message (infoLogLength, '\0');
+    if (result == GL_FALSE || (infoLogLength > 0 && Shaders::shaderDebug ())) {
+	std::string message (infoLogLength + 1, '\0');
 	glGetShaderInfoLog (shaderID, infoLogLength, nullptr, message.data ());
 	const char* stage = type == GL_VERTEX_SHADER ? " (vertex)" : " (fragment)";
 	if (Shaders::shaderDebug ()) {
@@ -680,7 +682,7 @@ void CPass::setupShaders () {
 	int infoLogLength = 0;
 	glGetProgramiv (this->m_programID, GL_LINK_STATUS, &result);
 	glGetProgramiv (this->m_programID, GL_INFO_LOG_LENGTH, &infoLogLength);
-	if (infoLogLength > 0) {
+	if (result == GL_FALSE || infoLogLength > 0) {
 	    const auto logBuffer = new char[infoLogLength + 1];
 	    memset (logBuffer, 0, infoLogLength + 1);
 	    glGetProgramInfoLog (this->m_programID, infoLogLength, nullptr, logBuffer);

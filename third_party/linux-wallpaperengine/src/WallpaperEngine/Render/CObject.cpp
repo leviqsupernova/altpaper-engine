@@ -1,5 +1,6 @@
 #include "CObject.h"
 
+#include <algorithm>
 #include <utility>
 
 using namespace WallpaperEngine;
@@ -21,17 +22,22 @@ int CObject::getId () const { return this->m_object.id; }
 const Object& CObject::getObject () const { return this->m_object; }
 
 bool CObject::isHiddenByParent () const {
-    auto parent = this->m_object.parent;
-    // bounded like CImage::resolveTransform, against parent cycles
-    for (int depth = 0; parent.has_value () && depth < 32; depth++) {
-	const CObject* object = this->getScene ().getObject (*parent);
-	if (object == nullptr) {
-	    break;
+    if (!this->m_ancestors.has_value ()) {
+	// looked up once, in the scene data: a parent that failed to build still hides
+	const auto& objects = this->getScene ().getScene ().objects;
+	auto parent = this->m_object.parent;
+	this->m_ancestors.emplace ();
+	// bounded like CImage::resolveTransform, against parent cycles
+	while (parent.has_value () && this->m_ancestors->size () < 32) {
+	    const auto it = std::ranges::find_if (objects, [&parent] (const auto& cur) { return cur->id == *parent; });
+	    if (it == objects.end ()) {
+		break;
+	    }
+	    this->m_ancestors->push_back (it->get ());
+	    parent = (*it)->parent;
 	}
-	if (!object->getObject ().groupVisible->value->getBool ()) {
-	    return true;
-	}
-	parent = object->getObject ().parent;
     }
-    return false;
+    return std::ranges::any_of (*this->m_ancestors, [] (const Object* ancestor) {
+	return !ancestor->groupVisible->value->getBool ();
+    });
 }
