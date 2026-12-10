@@ -731,15 +731,12 @@ void stdinCommandLoop (ApplicationContext* context) {
             const double volumeValue = extractNumber ("\"volume\"");
             if (fpsValue >= 1.0) {
                 const int fps = ::std::clamp (static_cast<int> (::std::lround (fpsValue)), 1, 60);
-                g_targetFps = fps;
-                context->settings.render.maximumFPS = fps;
+                g_targetFps = fps;  // the render thread copies it into the settings
             }
             if (volumeValue >= 0.0) {
                 const int volume = volumeValue <= 1.0
                     ? ::std::clamp (static_cast<int> (::std::lround (volumeValue * 128.0)), 0, 128)
                     : ::std::clamp (static_cast<int> (::std::lround (volumeValue)), 0, 128);
-                context->settings.audio.volume = volume;
-                context->settings.audio.enabled = volume > 0;
                 // Held back while paused, applied on resume.
                 if (heldVolume >= 0) heldVolume = volume;
                 else context->state.audio.volume = volume;
@@ -908,6 +905,8 @@ int main (int argc, char* argv []) {
         bool heldInShm = false;
         app.setFrameCallback ([&] (WallpaperApplication& application) {
             g_loaded = true;
+            // Here and not on the stdin thread: this thread is the one that reads it.
+            context.settings.render.maximumFPS = g_targetFps.load ();
             g_profiler.begin (StageProfiler::Clock::now ());
             constexpr int kWarmupFrames = 10;
             ++frameNo;

@@ -150,6 +150,12 @@ More of it (`tests/scene_audio_attack.py`):
   frame leaves at once (`_exit(0)`): loading never looks at `keepRunning`, and a
   large scene loads for longer than the daemon waits. The end of stdin also stops
   a running engine: an engine whose daemon was killed played on for good.
+- `ApplicationState.h`, `AudioStream.h`: the stop flag, volume, sound on/off, the
+  packet queue's counters and the repeat flag are atomic. Several threads use
+  them (ThreadSanitizer).
+- `src/scene_engine/main.cpp`: a changed frame rate reaches the engine's settings
+  on the render thread, and a changed volume no longer rewrites them: muting while
+  a scene loaded left its sounds unloaded for good.
 
 Known gaps (not fixed):
 

@@ -109,13 +109,11 @@ than the one the desktop shows. The placement is the same. Cause not looked into
 A very short looping sound could in theory play only once, if its reader reaches
 the end before it is told to loop. Seen in the code, never observed.
 
-ThreadSanitizer reports data races on plain fields in the scene engine's sound
-code. Nothing it reports frees memory in use or deadlocks. `keepRunning`, the volume and
-`audio.enabled` are plain fields written by the stdin thread or a signal and read
-by the render, reader and audio threads. The reader thread reads the packet
-queue's counters without its lock. The stop does not depend on any of them being
-seen at once: the render loop checks `keepRunning` every frame. Making them atomic
-touches upstream's `ApplicationState`.
+Under ThreadSanitizer (`scene_audio_attack.py` with the engine built with
+`-fsanitize=thread`) every data race reported in the scene engine pairs our code
+with the graphics driver, which is not instrumented. It also reports unjoined
+sound threads when a stop arrives during loading: the engine leaves with `_exit`
+there on purpose.
 
 ---
 
