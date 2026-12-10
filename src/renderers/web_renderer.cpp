@@ -893,7 +893,12 @@ void WebRenderer::onComposite() {
       gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, draw);
       gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
       gl->glDisable(GL_SCISSOR_TEST);
-      const QRect page = page_.isEmpty() ? QRect(QPoint(0, 0), source) : page_;
+      // page_ is in view coordinates, the framebuffer in device pixels.
+      const qreal ratio = window_->effectiveDevicePixelRatio();
+      const QRect page = page_.isEmpty()
+                             ? QRect(QPoint(0, 0), source)
+                             : QRectF(QPointF(page_.topLeft()) * ratio, QSizeF(page_.size()) * ratio)
+                                   .toRect();
       // The view is bottom-up; a shared buffer holds the top row first.
       gl->glBlitFramebuffer(page.x(), source.height() - page.y() - page.height(),
                             page.x() + page.width(), source.height() - page.y(), 0,
