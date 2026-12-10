@@ -15,6 +15,7 @@
 #include "WallpaperEngine/Render/Wallpapers/CScene.h"
 #include "WallpaperEngine/Scripting/Builtins.generated.h"
 #include "quickjs.h"
+#include <glm/gtc/constants.hpp>
 
 #include <algorithm>
 #include <array>
@@ -106,74 +107,79 @@ JSValue ScriptEngine::dynamicToJs (DynamicValue& value) const {
     }
 }
 
-static void jsToDynamicValue (JSContext* ctx, JSValue val, DynamicValue& source) {
-    if (JS_IsException (val)) {
-	return;
-    }
-
-    // scalar types returned directly
-    int tag = JS_VALUE_GET_TAG (val);
-
-    // AnisPaper: nothing returned (or no update() found) keeps the authored value. Writing
-    // null here turned every script-driven color black and left such scenes blank.
-    if (tag == JS_TAG_UNDEFINED || tag == JS_TAG_UNINITIALIZED || tag == JS_TAG_NULL) {
-	return;
-    }
-
-    if (tag == JS_TAG_INT) {
-	source.update (JS_VALUE_GET_INT (val), DynamicValue::UpdateSource::Script);
-	return;
-    }
-
-    if (tag == JS_TAG_BOOL) {
-	source.update (static_cast<bool> (JS_VALUE_GET_BOOL (val)), DynamicValue::UpdateSource::Script);
-    }
-
-    if (JS_TAG_IS_FLOAT64 (tag)) {
-	source.update (static_cast<float> (JS_VALUE_GET_FLOAT64 (val)), DynamicValue::UpdateSource::Script);
-	return;
-    }
-
-    if (tag == JS_TAG_STRING) {
-	const char* str = JS_ToCString (ctx, val);
-	source.update (str == nullptr ? "" : str, DynamicValue::UpdateSource::Script);
-	JS_FreeCString (ctx, str);
-	return;
-    }
-
-    // look into the object and extract x/y/z/w properties
-    if (tag == JS_TAG_OBJECT) {
-	JSValue x = JS_GetPropertyStr (ctx, val, "x");
-	JSValue y = JS_GetPropertyStr (ctx, val, "y");
-	JSValue z = JS_GetPropertyStr (ctx, val, "z");
-	JSValue w = JS_GetPropertyStr (ctx, val, "w");
-	ScopeGuard guard ([=] {
-	    JS_FreeValue (ctx, x);
-	    JS_FreeValue (ctx, y);
-	    JS_FreeValue (ctx, z);
-	    JS_FreeValue (ctx, w);
-	});
-
-	if (!JS_IsNumber (x) || JS_IsNumber (y)) {
-	    sLog.exception ("Vector's x and y components must be numbers");
+// AnisPaper: a script's result is applied only when it fits the property's own
+// type; anything else keeps the value the layer already has.
+static void applyScriptResult (JSContext* ctx, JSValueConst result, DynamicValue& target, float degrees) {
+    constexpr auto source = DynamicValue::UpdateSource::Script;
+    const auto number = [ctx, degrees] (JSValueConst value, float& out) {
+	if (!JS_IsNumber (value) && !JS_IsBool (value)) {
+	    return false;
 	}
+	double read = 0.0;
+	JS_ToFloat64 (ctx, &read, value);
+	out = static_cast<float> (read) / degrees;
+	return std::isfinite (out);
+    };
 
-	double xVal = 0.0f, yVal = 0.0f, zVal = 0.0f, wVal = 0.0f;
+    float scalar = 0.0f;
+    int components = 0;
 
-	JS_ToFloat64 (ctx, &xVal, x);
-	JS_ToFloat64 (ctx, &yVal, y);
-
-	if (!JS_IsNumber (z)) {
-	    source.update (glm::vec2 (xVal, yVal), DynamicValue::UpdateSource::Script);
+    switch (target.getType ()) {
+	case DynamicValue::String:
+	    if (JS_IsString (result)) {
+		const char* text = JS_ToCString (ctx, result);
+		target.update (std::string (text == nullptr ? "" : text), source);
+		JS_FreeCString (ctx, text);
+	    }
 	    return;
-	}
-
-	if (!JS_IsNumber (w)) {
-	    source.update (glm::vec3 (xVal, yVal, zVal), DynamicValue::UpdateSource::Script);
+	case DynamicValue::Boolean:
+	    if (number (result, scalar)) {
+		target.update (scalar != 0.0f, source);
+	    }
 	    return;
-	}
+	case DynamicValue::Int:
+	case DynamicValue::Float:
+	    if (number (result, scalar)) {
+		target.update (scalar, source);
+	    }
+	    return;
+	case DynamicValue::Vec2:
+	    components = 2;
+	    break;
+	case DynamicValue::Vec3:
+	    components = 3;
+	    break;
+	case DynamicValue::Vec4:
+	    components = 4;
+	    break;
+	default:
+	    return;
+    }
 
-	source.update (glm::vec4 (xVal, yVal, zVal, wVal), DynamicValue::UpdateSource::Script);
+    glm::vec4 vector = target.getVec4 ();
+
+    if (number (result, scalar)) {
+	vector = glm::vec4 (scalar);
+    } else if (JS_IsObject (result)) {
+	constexpr const char* names[] = { "x", "y", "z", "w" };
+	for (int i = 0; i < components; i++) {
+	    const JSValue component = JS_GetPropertyStr (ctx, result, names[i]);
+	    const bool usable = number (component, vector[i]);
+	    JS_FreeValue (ctx, component);
+	    if (!usable && i < 3) { // a Vec3 result leaves a colour's alpha alone
+		return;
+	    }
+	}
+    } else {
+	return;
+    }
+
+    if (components == 2) {
+	target.update (glm::vec2 (vector), source);
+    } else if (components == 3) {
+	target.update (glm::vec3 (vector), source);
+    } else {
+	target.update (vector, source);
     }
 }
 
@@ -195,6 +201,15 @@ ScriptEngine::ScriptEngine (Wallpapers::CScene& scene, Media::MediaSource& media
     if (!this->m_runtime) {
 	sLog.exception ("ScriptEngine: Failed to create JS runtime");
     }
+
+    // AnisPaper: a script that loops forever must not freeze the wallpaper.
+    JS_SetInterruptHandler (
+	this->m_runtime,
+	[] (JSRuntime*, void* opaque) -> int {
+	    return std::chrono::steady_clock::now () > static_cast<ScriptEngine*> (opaque)->m_deadline ? 1 : 0;
+	},
+	this
+    );
 
     // debug leaks on termination
     JS_SetDumpFlags (this->m_runtime, JS_DUMP_LEAKS);
@@ -251,9 +266,11 @@ ScriptEngine::ScriptEngine (Wallpapers::CScene& scene, Media::MediaSource& media
 
 ScriptEngine::~ScriptEngine () {
     this->m_unregisterMediaUpdateCallback ();
+    this->m_unregisterAlbumArtUpdateCallback ();
 
     for (const auto& module : this->m_scriptModules | std::views::values) {
 	JS_FreeValue (this->m_context, module.module);
+	JS_FreeValue (this->m_context, module.layer);
     }
 
     JS_FreeValue (this->m_context, this->m_globalThis);
@@ -553,16 +570,76 @@ void ScriptEngine::destroyLayer (ScriptLayerHandle handle) {
     this->m_layerInitialized.erase (handle);
 }
 
-JSValue ScriptEngine::call (JSValue module, int argc, JSValue argv[], const char* name) {
-    // check if there's an update method and run it
-    JSValue function = JS_GetPropertyStr (this->m_context, module, name);
-    ScopeGuard guard ([&] () { JS_FreeValue (this->m_context, function); });
+void ScriptEngine::allow () { this->m_deadline = std::chrono::steady_clock::now () + std::chrono::milliseconds (200); }
 
-    if (!JS_IsFunction (this->m_context, function)) {
-	return JS_UNDEFINED;
+void ScriptEngine::report (LoadedModule& module) {
+    const JSValue exception = JS_GetException (this->m_context);
+
+    if (!module.reported) {
+	const char* text = JS_ToCString (this->m_context, exception);
+	sLog.error ("ScriptEngine [property script]: ", text == nullptr ? "unknown error" : text);
+	JS_FreeCString (this->m_context, text);
+	module.reported = true; // one line per script, not one per frame
     }
 
-    return JS_Call (this->m_context, function, module, argc, argv);
+    JS_FreeValue (this->m_context, exception);
+}
+
+// AnisPaper: calls update(value) or init(value) and applies what it returns.
+void ScriptEngine::run (LoadedModule& module, const char* hook) {
+    JSContext* ctx = this->m_context;
+    const JSValue function = JS_GetPropertyStr (ctx, module.module, hook);
+
+    if (!JS_IsFunction (ctx, function)) {
+	JS_FreeValue (ctx, function);
+	return;
+    }
+
+    this->m_runningModule = &module;
+    JS_SetPropertyStr (ctx, this->m_globalThis, "thisLayer", JS_DupValue (ctx, module.layer));
+
+    // vectors are handed over as copies, so writing to one changes nothing
+    // until the script returns it
+    DynamicValue input (*module.value);
+    JSValue arg;
+
+    switch (input.getType ()) {
+	case DynamicValue::Vec2:
+	    input.update (input.getVec2 () * module.degrees, DynamicValue::UpdateSource::Script);
+	    arg = this->m_adapters.vec2->instantiate (input, true);
+	    break;
+	case DynamicValue::Vec3:
+	    input.update (input.getVec3 () * module.degrees, DynamicValue::UpdateSource::Script);
+	    arg = this->m_adapters.vec3->instantiate (input, true);
+	    break;
+	case DynamicValue::Vec4: { // colours: scripts know them as Vec3, alpha stays
+	    DynamicValue colour (input.getVec3 ());
+	    arg = this->m_adapters.vec3->instantiate (colour, true);
+	    break;
+	}
+	case DynamicValue::Float:
+	    arg = JS_NewFloat64 (ctx, input.getFloat () * module.degrees);
+	    break;
+	default:
+	    arg = this->dynamicToJs (input);
+	    break;
+    }
+
+    this->allow ();
+    const JSValue result = JS_Call (ctx, function, module.module, 1, &arg);
+
+    if (JS_IsException (result)) {
+	this->report (module);
+    } else {
+	applyScriptResult (ctx, result, *module.value, module.degrees);
+	for (DynamicValue* mirror : module.mirrors) {
+	    applyScriptResult (ctx, result, *mirror, module.degrees);
+	}
+    }
+
+    JS_FreeValue (ctx, result);
+    JS_FreeValue (ctx, arg);
+    JS_FreeValue (ctx, function);
 }
 
 void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentValue, ScriptableObject& object) {
@@ -572,70 +649,86 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 	return;
     }
 
-    auto it = this->m_scriptModules.find (key);
-
-    if (it != this->m_scriptModules.end ()) {
-	return;
-    }
-
-    // load the script and store it
-    JSValue module = JS_Eval (this->m_context, source->c_str (), source->size (), key.c_str (), JS_EVAL_TYPE_MODULE);
-
-    auto inserted = this->m_scriptModules.emplace (
-	key,
-	LoadedModule {
-	    .value = currentValue,
-	    .module = module,
+    if (const auto it = this->m_scriptModules.find (key); it != this->m_scriptModules.end ()) {
+	// a layer keeps its own copy of what its base class registered first
+	if (it->second.value != &currentValue && std::ranges::find (it->second.mirrors, &currentValue) == it->second.mirrors.end ()) {
+	    it->second.mirrors.push_back (it->second.value);
+	    it->second.value = &currentValue;
 	}
+	return;
+    }
+
+    JSContext* ctx = this->m_context;
+    // AnisPaper: set here, not in the constructor: the scene has no size yet there
+    if (this->m_scriptModules.empty ()) {
+	const std::string size = std::to_string (this->m_scene.getWidth ()) + ", " + std::to_string (this->m_scene.getHeight ());
+	const std::string setup = "engine.isScreensaver = () => false;"
+				  "engine.canvasSize = new Vec2(" + size + ");"
+				  "engine.screenResolution = new Vec2(" + size + ");";
+	JS_FreeValue (ctx, JS_Eval (ctx, setup.c_str (), setup.size (), "<scene-size>", JS_EVAL_TYPE_GLOBAL));
+    }
+
+    // AnisPaper: evaluating a module yields a promise, not its exports, so
+    // compile first and take the namespace of the module itself.
+    const JSValue compiled = JS_Eval (
+	ctx, source->c_str (), source->size (), key.c_str (), JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY
     );
+    LoadedModule module {
+	.value = &currentValue,
+	.degrees = key.starts_with ("angles_") ? 180.0f / glm::pi<float> () : 1.0f,
+    };
 
-    if (!inserted.second) {
+    if (JS_IsException (compiled)) {
+	this->report (module);
 	return;
     }
 
-    JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisLayer", this->m_adapters.object->instantiate (object));
+    auto* definition = static_cast<JSModuleDef*> (JS_VALUE_GET_PTR (compiled));
+    module.layer = this->m_adapters.object->instantiate (object);
+    auto& loaded = this->m_scriptModules.emplace (key, std::move (module)).first->second;
 
-    // script properties do not need update as they're connected directly to the source data
-    this->m_runningModule = &inserted.first->second;
+    // createScriptProperties() reads the running module while the body runs
+    this->m_runningModule = &loaded;
+    JS_SetPropertyStr (ctx, this->m_globalThis, "thisLayer", JS_DupValue (ctx, loaded.layer));
+    this->allow ();
+    const JSValue promise = JS_EvalFunction (ctx, compiled); // consumes compiled
 
-    // check if there's an update method and run it
-    JSValue args[] = { this->dynamicToJs (currentValue) };
-    JSValue result = this->call (module, 1, args, "update");
+    JSContext* job = nullptr;
+    while (JS_ExecutePendingJob (this->m_runtime, &job) > 0) { }
 
-    ScopeGuard guard2 ([this, args, result] () {
-	JS_FreeValue (this->m_context, result);
-	JS_FreeValue (this->m_context, args[0]);
-    });
-
-    if (JS_IsException (result)) {
+    if (JS_IsException (promise) || JS_PromiseState (ctx, promise) == JS_PROMISE_REJECTED) {
+	if (!JS_IsException (promise)) {
+	    JS_Throw (ctx, JS_PromiseResult (ctx, promise));
+	}
+	this->report (loaded);
+	JS_FreeValue (ctx, promise);
+	JS_FreeValue (ctx, loaded.layer);
+	this->m_runningModule = nullptr;
+	this->m_scriptModules.erase (key);
 	return;
     }
 
-    jsToDynamicValue (this->m_context, result, currentValue);
+    JS_FreeValue (ctx, promise);
+    loaded.module = JS_GetModuleNamespace (ctx, definition);
 }
 
 void ScriptEngine::tick () {
     // run intervals
+    this->allow ();
     this->m_engineObject->tick ();
 
     // run any pending notifications
 
-    // run all update methods
+    // every init() before the first update(), once all layers exist
     for (auto& module : this->m_scriptModules | std::views::values) {
-	this->m_runningModule = &module;
-
-	JSValue args[] = { this->dynamicToJs (module.value) };
-	JSValue result = this->call (module.module, 1, args, "update");
-	ScopeGuard guard ([result, args, this] () {
-	    JS_FreeValue (this->m_context, result);
-	    JS_FreeValue (this->m_context, args[0]);
-	});
-
-	if (JS_IsException (result)) {
-	    continue;
+	if (!module.started) {
+	    module.started = true;
+	    this->run (module, "init");
 	}
+    }
 
-	jsToDynamicValue (this->m_context, result, module.value);
+    for (auto& module : this->m_scriptModules | std::views::values) {
+	this->run (module, "update");
     }
 }
 
@@ -682,17 +775,30 @@ void ScriptEngine::notifyMediaUpdate (const Media::MediaSource::MediaInfo& media
     JSValue mediaTimelineArgs[] = { mediaTimelineEvent };
     JSValue mediaThumbnailArgs[] = { mediaThumbnailEvent };
 
-    for (auto& module : this->m_scriptModules | std::views::values) {
-	// call all methods
-	JSValue result1 = this->call (module.module, 1, propertiesArgs, "mediaPropertiesChanged");
-	JSValue result2 = this->call (module.module, 1, playbackArgs, "mediaPlaybackChanged");
-	JSValue result3 = this->call (module.module, 1, mediaTimelineArgs, "mediaTimelineChanged");
-	JSValue result4 = this->call (module.module, 1, mediaThumbnailArgs, "mediaThumbnailChanged");
+    const std::pair<const char*, JSValue*> hooks[] = {
+	{ "mediaPropertiesChanged", propertiesArgs },
+	{ "mediaPlaybackChanged", playbackArgs },
+	{ "mediaTimelineChanged", mediaTimelineArgs },
+	{ "mediaThumbnailChanged", mediaThumbnailArgs },
+    };
 
-	JS_FreeValue (ctx, result1);
-	JS_FreeValue (ctx, result2);
-	JS_FreeValue (ctx, result3);
-	JS_FreeValue (ctx, result4);
+    for (auto& module : this->m_scriptModules | std::views::values) {
+	for (const auto& [hook, args] : hooks) {
+	    const JSValue function = JS_GetPropertyStr (ctx, module.module, hook);
+
+	    if (JS_IsFunction (ctx, function)) {
+		this->m_runningModule = &module;
+		JS_SetPropertyStr (ctx, this->m_globalThis, "thisLayer", JS_DupValue (ctx, module.layer));
+		this->allow ();
+		const JSValue result = JS_Call (ctx, function, module.module, 1, args);
+		if (JS_IsException (result)) {
+		    this->report (module);
+		}
+		JS_FreeValue (ctx, result);
+	    }
+
+	    JS_FreeValue (ctx, function);
+	}
     }
 
     // free all created objects as we don't keep a ref to them anymore

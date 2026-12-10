@@ -6,6 +6,7 @@
 #include "WallpaperEngine/Render/WallpaperState.h"
 
 #include "CScene.h"
+#include "WallpaperEngine/Scripting/ScriptableObject.h"
 #include "WallpaperEngine/Logging/Log.h"
 
 #include "WallpaperEngine/Data/Model/Wallpaper.h"
@@ -257,7 +258,9 @@ Render::CObject* CScene::dispatchObjectType (const Object& object) {
 	    renderObject = new Objects::CParticle (*this, particleData);
 	} else {
 	    sLog.error ("Unknown object type, creating placeholder, empty object: ", object.id);
-	    renderObject = new CObject (*this, object);
+	    // AnisPaper: a group draws nothing, but scripts bound to it still run
+	    // and other scripts read the values they share.
+	    renderObject = new Scripting::ScriptableObject (*this, object);
 	}
     } catch (const std::exception& e) {
 	sLog.error ("Failed to create object ", object.id, ": ", e.what ());

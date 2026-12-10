@@ -24,6 +24,7 @@ namespace WallpaperEngine::Media {
 class MediaSource;
 }
 extern "C" {
+#include <vector>
 #include "quickjs.h"
 }
 
@@ -45,8 +46,13 @@ static constexpr ScriptLayerHandle kInvalidLayerHandle = 0;
 class ScriptEngine {
 public:
     struct LoadedModule {
-	DynamicValue& value;
-	JSValue module;
+	DynamicValue* value; // what the layer is drawn from
+	std::vector<DynamicValue*> mirrors = {}; // its other copies, e.g. the one children inherit
+	JSValue module = JS_UNDEFINED; // the module's namespace object
+	JSValue layer = JS_UNDEFINED; // its thisLayer
+	float degrees = 1.0f; // script units per scene unit: scripts see angles in degrees
+	bool started = false;
+	bool reported = false;
     };
     struct JSObjectAdapters {
 	std::unique_ptr<Adapters::VectorAdapter<4>> vec4;
@@ -139,7 +145,9 @@ public:
     const std::map<std::string, std::unique_ptr<Modules::ScriptModule>>& getModules () const { return m_modules; }
 
 private:
-    JSValue call (JSValue module, int argc, JSValueConst argv[], const char* name);
+    void run (LoadedModule& module, const char* hook);
+    void report (LoadedModule& module);
+    void allow (); // restarts the budget the interrupt handler enforces
 
     void installBuiltins ();
 
@@ -162,6 +170,7 @@ private:
     std::map<std::string, LoadedModule> m_scriptModules = {};
 
     LoadedModule* m_runningModule = nullptr;
+    std::chrono::steady_clock::time_point m_deadline = std::chrono::steady_clock::time_point::max ();
 
     ScriptLayerHandle m_nextLayerId = 1;
     bool m_layerRegistryReady = false;

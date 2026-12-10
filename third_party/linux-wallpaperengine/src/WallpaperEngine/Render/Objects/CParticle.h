@@ -251,6 +251,7 @@ private:
 
     // Transformed origin (screen space to centered space conversion)
     glm::vec3 m_transformedOrigin { 0.0f };
+    glm::vec3 m_lastOrigin { 0.0f };
 
     // Last known resolution for detecting changes
     float m_lastScreenWidth { 0.0f };

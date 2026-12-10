@@ -10,9 +10,7 @@ using namespace WallpaperEngine::Data::Utils;
 using namespace WallpaperEngine::Data::Model;
 using namespace WallpaperEngine::Scripting::Adapters;
 
-static uint32_t VectorInstanceId = 0;
 static uint32_t VectorAdapterInstanceId = 0;
-static constexpr int InvalidVectorInstanceId = 0;
 
 // magic value used to ensure the assigned opaque value we got back is valid
 #define VEC_OPAQUE_MAGIC 0xdeadbee0
@@ -35,7 +33,9 @@ template <int components> struct VectorOpaqueContainer {
     int magic;
     VectorAdapter<components>& adapter;
     DynamicValue& value;
-    uint32_t id;
+    // AnisPaper: set for temporaries. Owned here because script variables are
+    // finalized with the context, after the adapters are gone.
+    std::unique_ptr<DynamicValue> owned = nullptr;
 };
 
 template <int components> auto vector_new () -> decltype (auto) {
@@ -82,70 +82,30 @@ template <int components> auto vector_get (DynamicValue& value) -> decltype (aut
     }
 }
 
+// AnisPaper: lenient on purpose. This runs inside QuickJS callbacks, where a C++
+// exception would take the engine down: whatever is not a number counts as 0.
 template <int components> auto vector_get (JSContext* ctx, JSValue source) -> decltype (auto) {
     static_assert (components >= 2 && components <= 4, "Unsupported vector type");
 
-    int tag = JS_VALUE_GET_TAG (source);
+    const auto number = [ctx] (JSValueConst value) {
+	double read = 0.0;
+	return JS_IsNumber (value) && JS_ToFloat64 (ctx, &read, value) == 0 ? static_cast<float> (read) : 0.0f;
+    };
 
-    if (tag == JS_TAG_INT) {
-	int32_t value = 0;
-
-	JS_ToInt32 (ctx, &value, source);
-
-	return vector_new<components> (value);
+    if (!JS_IsObject (source)) {
+	return vector_new<components> (number (source));
     }
 
-    if (JS_TAG_IS_FLOAT64 (tag)) {
-	double value = 0.0f;
+    auto result = vector_new<components> (0.0f);
+    constexpr const char* names[] = { "x", "y", "z", "w" };
 
-	JS_ToFloat64 (ctx, &value, source);
-
-	return vector_new<components> (static_cast<float> (value));
+    for (int i = 0; i < components; i++) {
+	const JSValue component = JS_GetPropertyStr (ctx, source, names[i]);
+	result[i] = number (component);
+	JS_FreeValue (ctx, component);
     }
 
-    if (tag == JS_TAG_OBJECT) {
-	// check components, extract x, y, z and w and create the appropriate vector
-	JSValue x = JS_GetPropertyStr (ctx, source, "x");
-	JSValue y = JS_GetPropertyStr (ctx, source, "y");
-	JSValue z = JS_GetPropertyStr (ctx, source, "z");
-	JSValue w = JS_GetPropertyStr (ctx, source, "w");
-
-	if (!JS_IsNumber (x) || !JS_IsNumber (y)) {
-	    throw std::runtime_error ("Unsupported type conversion for VectorAdapter");
-	}
-
-	// do not accept bigger vectors
-	if (components <= 2 && JS_IsNumber (z)) {
-	    throw std::runtime_error ("Unsupported type conversion for VectorAdapter");
-	}
-
-	if (components <= 3 && JS_IsNumber (w)) {
-	    throw std::runtime_error ("Unsupported type conversion for VectorAdapter");
-	}
-
-	double xVal = 0.0f, yVal = 0.0f, zVal = 0.0f, wVal = 0.0f;
-
-	JS_ToFloat64 (ctx, &xVal, x);
-	JS_ToFloat64 (ctx, &yVal, y);
-
-	if (JS_IsNumber (z)) {
-	    JS_ToFloat64 (ctx, &zVal, z);
-	}
-
-	if (JS_IsNumber (w)) {
-	    JS_ToFloat64 (ctx, &wVal, w);
-	}
-
-	if constexpr (components == 2) {
-	    return glm::vec2 (xVal, yVal);
-	} else if constexpr (components == 3) {
-	    return glm::vec3 (xVal, yVal, zVal);
-	} else if constexpr (components == 4) {
-	    return glm::vec4 (xVal, yVal, zVal, wVal);
-	}
-    }
-
-    throw std::runtime_error ("Unsupported type conversion for VectorAdapter");
+    return result;
 }
 
 template auto vector_get<2> (JSContext* ctx, JSValue source) -> decltype (auto);
@@ -190,7 +150,12 @@ JSValue vector_property_get (JSContext* ctx, JSValueConst obj_val, JSAtom atom, 
 	}
     }
 
-    return JS_EXCEPTION;
+    // AnisPaper: everything else (multiply, copy, ...) lives on the prototype
+    const JSValue prototype = JS_GetPrototype (ctx, obj_val);
+    const JSValue found = JS_GetProperty (ctx, prototype, atom);
+    JS_FreeValue (ctx, prototype);
+
+    return found;
 }
 
 template JSValue vector_property_get<2> (JSContext* ctx, JSValueConst obj_val, JSAtom atom, JSValueConst receiver);
@@ -370,10 +335,6 @@ template JSValue vector_length<4> (JSContext* ctx, JSValueConst this_val, int ar
 
 template <int components>
 JSValue vector_constructor (JSContext* ctx, JSValueConst new_target, int argc, JSValueConst* argv, int magic) {
-    if (argc == 0) {
-	return JS_EXCEPTION;
-    }
-
     auto it = vectorAdapterInstances<components>.find (magic);
 
     if (it == vectorAdapterInstances<components>.end ()) {
@@ -386,7 +347,21 @@ JSValue vector_constructor (JSContext* ctx, JSValueConst new_target, int argc, J
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
-    container->value.update (vector_get<components> (ctx, argv[0]), DynamicValue::UpdateSource::Initialization);
+    // AnisPaper: new Vec3 (), new Vec3 (s), new Vec3 (vector) and new Vec3 (x, y, z)
+    auto value = vector_new<components> (0.0f);
+
+    if (argc == 1) {
+	value = vector_get<components> (ctx, argv[0]);
+    } else {
+	for (int i = 0; i < std::min (argc, components); i++) {
+	    double read = 0.0;
+	    if (JS_IsNumber (argv[i]) && JS_ToFloat64 (ctx, &read, argv[i]) == 0) {
+		value[i] = static_cast<float> (read);
+	    }
+	}
+    }
+
+    container->value.update (value, DynamicValue::UpdateSource::Initialization);
 
     return result;
 }
@@ -401,11 +376,6 @@ template <int components> void vector_finalizer (JSRuntime* rt, JSValueConst val
 
     if (!container || container->magic != (int)(VEC_OPAQUE_MAGIC + components)) {
 	return;
-    }
-
-    // free container and the associated DynamicValue if temporal
-    if (container->id != InvalidVectorInstanceId) {
-	container->adapter.free (container->id);
     }
 
     delete container;
@@ -924,7 +894,8 @@ VectorAdapter<components>::VectorAdapter (ScriptEngine& engine) :
     );
 
     JS_SetClassProto (this->m_engine.getContext (), this->m_classId, m_prototype);
-    JS_FreeValue (this->m_engine.getContext (), ctor);
+    // AnisPaper: scripts call new Vec3 (); consumes ctor
+    JS_SetPropertyStr (this->m_engine.getContext (), this->m_engine.getGlobalThis (), this->m_name.c_str (), ctor);
 }
 
 template <int components> VectorAdapter<components>::~VectorAdapter () {
@@ -945,7 +916,6 @@ template <int components> JSValue VectorAdapter<components>::instantiate (Dynami
 	    .magic = VEC_OPAQUE_MAGIC + components,
 	    .adapter = *this,
 	    .value = value,
-	    .id = InvalidVectorInstanceId,
 	}
     );
 
@@ -954,48 +924,24 @@ template <int components> JSValue VectorAdapter<components>::instantiate (Dynami
 
 template <int components> JSValue VectorAdapter<components>::instantiate (DynamicValue& source, bool temporal) {
     auto value = std::make_unique<DynamicValue> (source);
-    uint32_t id = ++VectorInstanceId;
     JSValue result = this->ObjectAdapter::instantiate (*value);
+    DynamicValue& reference = *value;
     JS_SetOpaque (
 	result,
 	new VectorOpaqueContainer<components> {
 	    .magic = VEC_OPAQUE_MAGIC + components,
 	    .adapter = *this,
-	    .value = *value,
-	    .id = id,
+	    .value = reference,
+	    .owned = std::move (value),
 	}
     );
-
-    this->m_values.emplace (id, std::move (value));
 
     return result;
 }
 
 template <int components> JSValue VectorAdapter<components>::instantiate () {
-    auto value = std::make_unique<DynamicValue> (vector_new<components> ());
-    uint32_t id = ++VectorInstanceId;
-    JSValue result = this->ObjectAdapter::instantiate (*value);
-    JS_SetOpaque (
-	result,
-	new VectorOpaqueContainer<components> {
-	    .magic = VEC_OPAQUE_MAGIC + components,
-	    .adapter = *this,
-	    .value = *value,
-	    .id = id,
-	}
-    );
-
-    this->m_values.emplace (id, std::move (value));
-
-    return result;
-}
-
-template <int components> void VectorAdapter<components>::free (uint32_t vectorId) {
-    auto it = this->m_values.find (vectorId);
-
-    if (it != this->m_values.end ()) {
-	this->m_values.erase (it);
-    }
+    DynamicValue zero (vector_new<components> ());
+    return this->instantiate (zero, true);
 }
 
 namespace WallpaperEngine::Scripting::Adapters {

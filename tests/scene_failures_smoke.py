@@ -193,6 +193,31 @@ def case_scripted_value(root):
     project(root, objects=[image(1, color={"script": script, "value": "1.0 1.0 1.0"})])
 
 
+def case_property_scripts(root):
+    # The authored position is off screen: only scripts that run, with their
+    # declared default, bring the layer back. One that never returns must not
+    # freeze the wallpaper, and says so once.
+    origin = """
+import * as WEMath from 'WEMath';
+export var scriptProperties = createScriptProperties()
+    .addSlider({name: 'gain', value: 1}).addText({name: 'tag', value: ''})
+    .addText({name: 'layer', value: ''}).finish();
+let base;
+export function init(value) { base = new Vec3(WEMath.mix(0, 256, 0.5), 128, 0); }
+export function update(value) {
+    // Text stays text, even when it looks like a list.
+    if (scriptProperties.tag !== '0, 0, 0' || scriptProperties.layer !== 'My Layer') return value;
+    return base.multiply(scriptProperties.gain);
+}
+"""
+    stuck = "export function update(value) { while (true) {} }"
+    texts = {"tag": "0, 0, 0", "layer": "My Layer"}
+    project(root, objects=[image(1, origin={"script": origin, "value": "9000 9000 0",
+                                            "scriptproperties": texts},
+                                 scale={"script": stuck, "value": "1 1 1"})])
+    return lambda log: log.count("ScriptEngine [property script]") == 1
+
+
 def case_sloppy_annotations(root):
     # Editor annotations as shipped on the Workshop: a missing quote and "01".
     # Dropping either one leaves its value unset and the picture black.
@@ -244,6 +269,7 @@ CASES = {"plain": case_plain, "missing-composite": case_missing_composite,
          "untextured-particle": case_untextured_particle,
          "trailing-comma": case_trailing_comma, "filename-case": case_filename_case,
          "scripted-value": case_scripted_value,
+         "property-scripts": case_property_scripts,
          "sloppy-annotations": case_sloppy_annotations,
          "hidden-group": case_hidden_group,
          "broken-shader": case_broken_shader,

@@ -54,31 +54,58 @@ int scriptproperties_property_set (
     return -1;
 }
 
+// AnisPaper: the creator remembers each declared default; finish() returns them
+// overridden by what the scene sets.
 JSValue scriptpropertiescreator_add (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    // no need to do anything, any add call should just return itself
-    // we'll set them either way as what comes in the DynamicValue
-    // TODO: PROPERLY IMPLEMENT THIS CHAIN AT SOME POINT
-    return this_val;
+    if (argc > 0 && JS_IsObject (argv[0])) {
+	const JSValue name = JS_GetPropertyStr (ctx, argv[0], "name");
+	JSValue value = JS_GetPropertyStr (ctx, argv[0], "value");
+
+	if (JS_IsUndefined (value)) { // a combo without a value starts at its first option
+	    const JSValue options = JS_GetPropertyStr (ctx, argv[0], "options");
+	    if (JS_IsObject (options)) {
+		const JSValue first = JS_GetPropertyUint32 (ctx, options, 0);
+		if (JS_IsObject (first)) {
+		    value = JS_GetPropertyStr (ctx, first, "value");
+		}
+		JS_FreeValue (ctx, first);
+	    }
+	    JS_FreeValue (ctx, options);
+	}
+
+	if (JS_IsString (name)) {
+	    const JSAtom atom = JS_ValueToAtom (ctx, name);
+	    JS_SetProperty (ctx, this_val, atom, value); // consumes value
+	    JS_FreeAtom (ctx, atom);
+	} else {
+	    JS_FreeValue (ctx, value);
+	}
+	JS_FreeValue (ctx, name);
+    }
+
+    return JS_DupValue (ctx, this_val);
 }
 
 JSValue scriptpropertiescreator_finish (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     JSClassID classId = 0;
     const auto container = static_cast<OpaqueScriptProperties*> (JS_GetAnyOpaque (this_val, &classId));
+    const JSValue result = JS_NewObject (ctx);
 
-    // get all the properties and set the right values
-    const auto* module = container->object.getEngine ().getRunningModule ();
+    JSPropertyEnum* own = nullptr;
+    uint32_t count = 0;
 
-    if (module == nullptr) {
-	return JS_UNDEFINED;
+    if (JS_GetOwnPropertyNames (ctx, &own, &count, this_val, JS_GPN_STRING_MASK) == 0) {
+	for (uint32_t i = 0; i < count; i++) {
+	    JS_SetProperty (ctx, result, own[i].atom, JS_GetProperty (ctx, this_val, own[i].atom));
+	}
+	JS_FreePropertyEnum (ctx, own, count);
     }
 
-    // create a new object based off the properties in the dynamic value and call it a day
-    JSValue result = JS_NewObjectClass (ctx, container->object.getPropertiesClassId ());
-    JS_SetOpaque (
-	result,
-	new OpaqueScriptPropertiesInstance { .object = container->object,
-					     .value = container->object.getEngine ().getRunningModule ()->value }
-    );
+    if (const auto* module = container->object.getEngine ().getRunningModule (); module != nullptr) {
+	for (const auto& [name, setting] : module->value->getProperties ()) {
+	    JS_SetPropertyStr (ctx, result, name.c_str (), container->object.getEngine ().dynamicToJs (*setting->value));
+	}
+    }
 
     return result;
 }
@@ -169,7 +196,7 @@ ScriptPropertiesObject::ScriptPropertiesObject (ScriptEngine& engine, Render::Wa
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_engine.getGlobalThis (), "createScriptProperties",
 	JS_NewCFunctionMagic (
-	    this->m_engine.getContext (), scriptpropertiescreator_create, "createScriptProperties", 0, JS_CFUNC_generic,
+	    this->m_engine.getContext (), scriptpropertiescreator_create, "createScriptProperties", 0, JS_CFUNC_generic_magic,
 	    m_instanceId
 	),
 	JS_PROP_ENUMERABLE

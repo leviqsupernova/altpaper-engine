@@ -10,16 +10,6 @@ using namespace WallpaperEngine::Scripting::Modules;
 static uint32_t MathModuleInstanceId = 0;
 std::map<uint32_t, MathModule&> mathModules;
 
-int wemath_init (JSContext* ctx, JSModuleDef* m) {
-
-    JS_AddModuleExport (ctx, m, "smoothStep");
-    JS_AddModuleExport (ctx, m, "mix");
-    JS_AddModuleExport (ctx, m, "deg2rad");
-    JS_AddModuleExport (ctx, m, "rad2deg");
-
-    return 0;
-}
-
 JSValue wemath_smoothstep (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic) {
     if (argc != 3) {
 	return JS_EXCEPTION;
@@ -60,31 +50,31 @@ JSValue wemath_mix (JSContext* ctx, JSValueConst this_val, int argc, JSValueCons
     return JS_NewFloat64 (ctx, glm::mix (a, b, value));
 }
 
-MathModule::MathModule (ScriptEngine& engine) : ScriptModule (engine, "WEMath", wemath_init) {
+MathModule::MathModule (ScriptEngine& engine) : ScriptModule (engine, "WEMath") {
     this->m_instanceId = ++MathModuleInstanceId;
 
-    JS_SetModuleExport (
-	this->getEngine ().getContext (), this->getDefinition (), "smoothStep",
+    this->provide (
+	"smoothStep",
 	JS_NewCFunctionMagic (
 	    this->getEngine ().getContext (), wemath_smoothstep, "smoothStep", 3, JS_CFUNC_generic_magic,
 	    this->m_instanceId
 	)
     );
 
-    JS_SetModuleExport (
-	this->getEngine ().getContext (), this->getDefinition (), "mix",
+    this->provide (
+	"mix",
 	JS_NewCFunctionMagic (
 	    this->getEngine ().getContext (), wemath_mix, "mix", 1, JS_CFUNC_generic_magic, this->m_instanceId
 	)
     );
 
-    JS_SetModuleExport (
-	this->getEngine ().getContext (), this->getDefinition (), "deg2rad",
+    this->provide (
+	"deg2rad",
 	JS_NewFloat64 (this->getEngine ().getContext (), 0.01745329251994329576923690768489)
     );
 
-    JS_SetModuleExport (
-	this->getEngine ().getContext (), this->getDefinition (), "rad2deg",
+    this->provide (
+	"rad2deg",
 	JS_NewFloat64 (this->getEngine ().getContext (), 57.295779513082320876798154814105)
     );
 
