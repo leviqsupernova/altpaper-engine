@@ -75,6 +75,7 @@ class WebRenderer final : public Renderer {
   std::function<void()> announce_;
   std::function<void()> sized_;
   bool sizeKnown_ = false;
+  bool measuring_ = false;
   QRect page_;  // the published part of the view; empty: all of it
   QQuickWindow *window_ = nullptr;  // the view's, once composites are watched
   QElapsedTimer shared_;

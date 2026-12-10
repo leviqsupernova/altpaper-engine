@@ -221,6 +221,8 @@ constexpr int kSettleChangeMs = 200;
 
 // A fixed-size page needs this long after load, and after a resize, to lay out.
 constexpr int kLayoutSettleMs = 250;
+// After the shrink that tests a box: pages often react to a resize late.
+constexpr int kResizeProbeMs = 700;
 // Published at the window's size if the page has not been measured by then.
 constexpr int kSizeDeadlineMs = 5000;
 
@@ -251,7 +253,7 @@ const char kPageBoxScript[] = R"JS(
   }
   if (e === body) return null;
   var r = e.getBoundingClientRect();
-  return [r.left + window.scrollX, r.top + window.scrollY, r.width, r.height];
+  return [r.left, r.top, r.width, r.height];
 })()
 )JS";
 
@@ -624,6 +626,7 @@ bool WebRenderer::start(QString *error) {
   settings->setAttribute(QWebEngineSettings::ErrorPageEnabled, false);
   settings->setAttribute(QWebEngineSettings::AutoLoadIconsForPage, false);
   settings->setAttribute(QWebEngineSettings::ScrollAnimatorEnabled, false);
+  settings->setAttribute(QWebEngineSettings::ShowScrollBars, false);
 
   injectScripts();
 
@@ -651,7 +654,10 @@ bool WebRenderer::start(QString *error) {
     if (staleRepaints()) {
       view_->page()->runJavaScript(QStringLiteral("window.__anispaperRepaint&&window.__anispaperRepaint()"));
     }
-    QTimer::singleShot(kLayoutSettleMs, this, &WebRenderer::measurePage);
+    if (!measuring_) {  // a page that reloads is measured once
+      measuring_ = true;
+      QTimer::singleShot(kLayoutSettleMs, this, &WebRenderer::measurePage);
+    }
   });
   view_->load(QUrl::fromLocalFile(QFileInfo(spec_.file).absoluteFilePath()));
   view_->show();
@@ -669,6 +675,7 @@ bool WebRenderer::start(QString *error) {
   fpsEpochMs_ = QDateTime::currentMSecsSinceEpoch();
   frame_ = {};
   sizeKnown_ = false;
+  measuring_ = false;
   page_ = {};
   // The page is measured and cut out with grab(), which Wayland cannot do.
   if (!grabIsComplete()) {
@@ -751,7 +758,7 @@ void WebRenderer::measurePage() {
       return;
     }
     view_->resize(window * 3 / 4);
-    QTimer::singleShot(kLayoutSettleMs, this, [this, first, window] {
+    QTimer::singleShot(kResizeProbeMs, this, [this, first, window] {
       readPageBox([this, first, window](const QRect &second) {
         const bool fixed = sameSize(first.size(), second.size());
         // A page larger than the window needs a view that holds all of it.
@@ -779,6 +786,8 @@ void WebRenderer::settleSize(const QRect &page) {
     page_ = page;
     spec_.width = page.width();
     spec_.height = page.height();
+  } else if (view_) {
+    view_->resize(spec_.width, spec_.height);  // the deadline may cut a test short
   }
   if (frame_.isNull()) frame_ = placeholderFrame(QStringLiteral("ANISPAPER WEB"));
   if (sized_) sized_();
@@ -1273,7 +1282,8 @@ void WebRenderer::injectScript(const QString &name, const QString &source) {
 
 // As in Wallpaper Engine: the running page gets the changed properties.
 bool WebRenderer::setProperties(const RendererSpec &next, const QStringList &changed) {
-  if (!running_ || paused_ || !view_ || !view_->page()) return false;
+  // A fixed page may change size with it: restarted, so it is measured again.
+  if (!running_ || paused_ || !page_.isEmpty() || !view_ || !view_->page()) return false;
   spec_.properties = next.properties;
   interceptor_->setGranted(WallpaperProperties::grantedPaths(spec_.properties));
   // For a reload, and for a page still loading.

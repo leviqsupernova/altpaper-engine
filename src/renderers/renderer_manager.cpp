@@ -263,12 +263,16 @@ bool RendererManager::setProperties(const QJsonObject &item, const QString &outp
                                     const QStringList &changed) {
   Entry *entry = byOutput_.value(output, nullptr);
   if (!entry || entry->safeMode) return false;
+  const double volume = entry->spec.volume;
   entry->spec = makeSpec(item, output, options);
   // Between two attempts of a crashing renderer the next one picks them up.
   if (!entry->renderer) return true;
   // A paused page runs no scripts: restart it to show the change.
   if (entry->pauseReason.isEmpty() && entry->renderer->setProperties(entry->spec, changed)) {
-    entry->renderer->applyPlayback(entry->spec.fps, muted_ ? 0.0 : entry->spec.volume);
+    // Only a new volume: applying one restarts media the page has paused.
+    if (entry->spec.volume != volume) {
+      entry->renderer->applyPlayback(entry->spec.fps, muted_ ? 0.0 : entry->spec.volume);
+    }
   } else {
     restartInPlace(entry);
   }
