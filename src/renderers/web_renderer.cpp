@@ -638,7 +638,7 @@ void WebRenderer::startZeroCopy(std::function<void()> announce) {
 // whether the page changed, and lets the picture be copied to a shared buffer
 // on the GPU.  Not on Wayland, where the framebuffer holds only a corner.
 void WebRenderer::watchComposites() {
-  if (window_ || !view_ || !grabIsComplete()) return;
+  if (window_ || !announce_ || !view_ || !grabIsComplete()) return;
   auto *quick = qobject_cast<QQuickWidget *>(view_->focusProxy());
   if (!quick) return;
   window_ = quick->quickWindow();
@@ -757,7 +757,8 @@ void WebRenderer::onComposite() {
 
 // CPU frames are only worth reading when someone reads them and the page moved.
 bool WebRenderer::grabWanted() const {
-  return (!publisher_.active() || publisher_.cpuNeeded()) && (!window_ || pageDirty_);
+  // Shared memory only: keep publishing at the requested rate, changed or not.
+  return !publisher_.active() || (publisher_.cpuNeeded() && pageDirty_);
 }
 
 void WebRenderer::stop() {
