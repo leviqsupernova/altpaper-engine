@@ -1045,6 +1045,10 @@ void WallpaperApplication::cleanup () {
     close_encoder ();
 #endif /* DEMOMODE */
 
+    // AnisPaper: nothing draws any more, and a video's teardown waits up to 200 ms
+    // for its queued frame. Pause them all first, so those waits run out together.
+    WallpaperEngine::VideoPlayback::MPV::GLPlayer::holdAll (true);
+
     // AnisPaper: no SDL_Quit() here. It runs before the scenes are freed, and after
     // it SDL_WaitThread() returns at once (SDL3 underneath): audio reader threads
     // outlived their streams and crashed. ~SDLAudioDriver closes audio later.

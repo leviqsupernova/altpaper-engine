@@ -112,6 +112,15 @@ upstream still does the same):
 
 What scripts can and cannot do: `docs/known-issues.md`.
 
+Stopping a scene with video textures (`video-textures` in
+`tests/scene_failures_smoke.py`): nothing draws once the loop ends, and mpv's
+video thread waits 200 ms for each queued frame. Each player was torn down in
+turn, so four videos took 0.8 s, over the daemon's kill guard.
+
+- `WallpaperApplication.cpp`: `cleanup()` pauses every player first, so the
+  waits run out together.
+- `VideoPlayback/MPV/GLPlayer.cpp`: `stop()` drops the queued frame.
+
 Sound at shutdown (`tests/scene_audio_stop_test.py`):
 
 - `WallpaperApplication.cpp`: no `SDL_Quit()` before the scenes are freed. SDL is

@@ -302,6 +302,14 @@ void GLPlayer::play () {
 void GLPlayer::stop () {
     // clean up mpv and get it ready to start again at some point
     if (this->m_renderContext) {
+	// AnisPaper: drop the queued frame, or mpv's video thread waits 200 ms for
+	// someone to draw it. WallpaperApplication::cleanup() paused every player.
+	int skip = 1;
+	int block = 0;
+	mpv_render_param drop[] { { MPV_RENDER_PARAM_SKIP_RENDERING, &skip },
+				  { MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &block },
+				  { MPV_RENDER_PARAM_INVALID, nullptr } };
+	mpv_render_context_render (this->m_renderContext, drop);
 	mpv_render_context_free (this->m_renderContext);
 	this->m_renderContext = nullptr;
     }

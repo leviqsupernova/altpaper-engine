@@ -11,6 +11,7 @@ import json
 import os
 import pathlib
 import select
+import shutil
 import struct
 import subprocess
 import sys
@@ -134,6 +135,7 @@ def run(binary, root, assets, settle=1):
                     code = child.returncode
                     break
         finally:
+            began = time.monotonic()
             if child.poll() is None:
                 child.terminate()
                 try:
@@ -141,7 +143,8 @@ def run(binary, root, assets, settle=1):
                 except subprocess.TimeoutExpired:
                     child.kill()
                     child.wait()
-    return events, code, log_path.read_text(errors="replace")
+    took = time.monotonic() - began
+    return events, code, log_path.read_text(errors="replace") + f"\nstop took {took:.2f} s\n"
 
 
 def renders(events, code):
@@ -152,6 +155,28 @@ def renders(events, code):
 
 def case_plain(root):
     project(root)
+
+
+def case_video_textures(root):
+    # Stopping must not wait out each video's player in turn, 0.2 s apiece.
+    clip = root.parent / "clip.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                    "color=red:size=256x256:rate=30:duration=2", "-c:v", "mpeg4", str(clip)],
+                   check=True)
+    data = clip.read_bytes()
+    video = (b"TEXV0005\0TEXI0001\0" + struct.pack("<6I", 0, 0, 256, 256, 256, 256) + b"\0" * 4
+             + b"TEXB0004\0" + struct.pack("<IiI", 1, -1, 1)  # one image, an MP4
+             + struct.pack("<III", 1, 1, 1) + b"\0" + struct.pack("<I", 1)  # one mipmap
+             + struct.pack("<IIIii", 256, 256, 0, len(data), len(data)) + data)
+    files, layers = {}, []
+    for number in range(8):  # eight textures, eight players
+        name = f"v{number}"
+        files[f"models/{name}.json"] = {"material": f"materials/{name}.json"}
+        files[f"materials/{name}.json"] = material(textures=[name])
+        files[f"materials/{name}.tex"] = video
+        layers.append(image(number + 1, image=f"models/{name}.json"))
+    project(root, objects=layers, files=files)
+    return lambda log: float(log.rsplit("stop took ", 1)[1].split()[0]) < 0.8  # the daemon's kill guard
 
 
 def case_missing_composite(root):
@@ -475,7 +500,8 @@ def case_empty_solid_layer(root):
                                          "void main () { out_FragColor = vec4 (g_Color, 1.0); }\n"})
 
 
-CASES = {"plain": case_plain, "missing-composite": case_missing_composite,
+CASES = {"plain": case_plain, "video-textures": case_video_textures,
+         "missing-composite": case_missing_composite,
          "untextured-particle": case_untextured_particle,
          "trailing-comma": case_trailing_comma, "filename-case": case_filename_case,
          "scripted-value": case_scripted_value,
@@ -498,6 +524,9 @@ CASES = {"plain": case_plain, "missing-composite": case_missing_composite,
 
 def main():
     binary, names = sys.argv[1], sys.argv[2:] or list(CASES)
+    if not shutil.which("ffmpeg"):
+        print("no ffmpeg, video-textures skipped")
+        names = [name for name in names if name != "video-textures"]
     if not os.environ.get("DISPLAY"):
         print("no display, skipped")
         return 77
