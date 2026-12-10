@@ -8,7 +8,7 @@
   function plain(text) {
     return String(text ?? "")
       .replace(/<br\s*\/?>/gi, " ")
-      .replace(/<\/?[A-Za-z!][^<>]*>?/g, "")
+      .replace(/<\/?[A-Za-z!](?:"[^"]*"|'[^']*'|[^<>"'])*>?/g, "")
       .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, name) => {
         if (name[0] !== "#") return ENTITIES[name.toLowerCase()] ?? whole;
         const code = name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : Number(name.slice(1));
@@ -77,13 +77,14 @@
         throw new Error("unknown name");
       return values[name];
     }
+    // "!" binds tighter than a comparison: !a.value == 1 is (!a.value) == 1.
+    const unary = () => (take("!") ? !unary() : operand());
     function comparison() {
-      if (take("!")) return !comparison();
-      const left = operand();
+      const left = unary();
       const op = tokens[at];
       if (!["==", "===", "!=", "!==", ">=", "<=", ">", "<"].includes(op)) return left;
       at++;
-      return compare(left, op, operand());
+      return compare(left, op, unary());
     }
     function and() {
       let value = comparison();
@@ -129,7 +130,7 @@
     for (const [key, p] of sorted) {
       const type = String(p.type ?? "").toLowerCase();
       if (type === "group") {
-        out.push({ title: plain(p.text) || "More", condition: p.condition, rows: [] });
+        out.push({ title: (/^ui_/.test(p.text) ? label(p.text).name : plain(p.text)) || "More", condition: p.condition, rows: [] });
         continue;
       }
       const isNote = type === "" || type === "text";
@@ -179,12 +180,13 @@
 
   function size(resolution) {
     const match = /(\d+) x (\d+)\s*$/.exec(resolution || "");
-    return match ? [Number(match[1]), Number(match[2])] : null;
+    return match && +match[1] > 0 && +match[2] > 0 ? [Number(match[1]), Number(match[2])] : null;
   }
 
   // The picture's rectangle on a screen (`frame`), as the daemon places it.
   // `k` is canvas pixels per screen pixel; sx/sy say which way there is slack.
   function place(frame, [iw, ih], p, k) {
+    const offset = (v) => (Number.isFinite(+v) ? Math.max(-1, Math.min(1, +v)) : 0);
     let w, h;
     if (p.fit === "stretch") { w = frame.w; h = frame.h; }
     else if (p.fit === "centre") { w = iw * k; h = ih * k; }
@@ -194,8 +196,8 @@
     }
     return {
       w, h,
-      x: frame.x + (frame.w - w) * (0.5 + p.ox / 2),
-      y: frame.y + (frame.h - h) * (0.5 + p.oy / 2),
+      x: frame.x + (frame.w - w) * (0.5 + offset(p.ox) / 2),
+      y: frame.y + (frame.h - h) * (0.5 + offset(p.oy) / 2),
       sx: Math.abs(frame.w - w) > 1, sy: Math.abs(frame.h - h) > 1,
     };
   }

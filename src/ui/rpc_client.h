@@ -81,6 +81,8 @@ class RpcClient : public QObject {
    ~RpcClient() override;
 
   bool online() const { return online_; }
+  // For tests; the page cannot reach it.
+  void setPageCallTimeout(int ms) { pageCallTimeoutMs_ = ms; }
   bool applying() const { return applying_; }
   QString statusLine() const { return statusLine_; }
   QString toast() const { return toast_; }
@@ -238,6 +240,8 @@ class RpcClient : public QObject {
   QByteArray buffer_;
   QHash<qint64, Reply> pending_;
   QSet<int> pageCalls_;  // daemonCall tokens still unanswered
+  // wallpaper.apply can wait about 25 s on D-Bus to Plasma.
+  int pageCallTimeoutMs_ = 45000;
   qint64 nextId_ = 1;
   bool online_ = false;
   bool applying_ = false;

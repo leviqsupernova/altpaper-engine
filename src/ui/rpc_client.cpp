@@ -792,6 +792,17 @@ void RpcClient::pushSettings() {
 }
 
 void RpcClient::pollStatus() {
+  // The daemon sends no event when a screen is plugged in or removed.
+  send("monitor.list", {}, [this](const QJsonValue &result, const QString &) {
+    if (!result.isArray()) return;
+    QVariantList monitors;
+    QStringList names;
+    fillMonitors(result, &monitors, &names);
+    if (monitors == monitors_) return;
+    monitors_ = monitors;
+    monitorNames_ = names;
+    emit monitorsChanged();
+  });
   send("status.get", {}, [this](const QJsonValue &result, const QString &) {
     if (!result.isObject()) return;
     const auto object = result.toObject();
@@ -1196,7 +1207,7 @@ void RpcClient::daemonCall(int token, const QString &method, const QVariantMap &
   pageCalls_.insert(token);
   const auto answer = [this, token](const QVariant &result, int code, const QString &error) {
     QTimer::singleShot(0, this, [this, token, result, code, error] {
-      pageCalls_.remove(token);
+      if (!pageCalls_.remove(token)) return;  // already timed out or dropped
       emit daemonReply(token, result, code, error);
     });
   };
@@ -1208,6 +1219,10 @@ void RpcClient::daemonCall(int token, const QString &method, const QVariantMap &
        [this, answer](const QJsonValue &result, const QString &error) {
          answer(result.toVariant(), lastErrorCode_, error);
        });
+  // A hung daemon must not leave the page's control disabled.
+  QTimer::singleShot(pageCallTimeoutMs_, this, [answer] {
+    answer({}, 0, QStringLiteral("The wallpaper service did not answer"));
+  });
 }
 
 QVariantMap RpcClient::authorDefaults(const QString &id) const {

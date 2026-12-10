@@ -140,12 +140,12 @@
     const where = targetText();
     S.applying = true;
     renderDetail();
-    const { error } = await call("wallpaper.apply", { id: item.id, output });
+    const { error, code } = await call("wallpaper.apply", { id: item.id, output });
     S.applying = false;
-    // "safe mode active" repeats what the status row already says; a lost
-    // connection says nothing about the wallpaper.
+    // Only the daemon's refusals describe the wallpaper: a lost or silent
+    // service has no code, and -32002 repeats the safe mode on the status row.
     if (!error) S.failed.delete(item.id);
-    else if (client.online && !/^safe mode active/.test(error)) S.failed.set(item.id, String(error));
+    else if (code && code !== -32002) S.failed.set(item.id, String(error));
     if (error) {
       renderDetail();
       toast("Could not apply", explain(error));
@@ -172,15 +172,21 @@
     const on = $("#nav button.on"), ink = $("#ink");
     if (on) { ink.style.left = on.offsetLeft + "px"; ink.style.width = on.offsetWidth + "px"; }
   }
+  let sheetOpener = null;  // focus goes back to it when the sheets close
   function open(name) {
     name = name || "home";
     if (S.page === "options" && name !== "options") flushOptions();
+    if (S.page === "home" && name !== "home") sheetOpener = document.activeElement;
     S.page = name;
     [...FULL, ...SIDE].forEach((n) => $("#" + n).classList.toggle("open", n === name));
     $("#home").inert = FULL.includes(name);
     const navName = name === "options" ? "home" : name;
     $$("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.open === navName));
     moveInk();
+    if (name === "home" && sheetOpener) {
+      if (sheetOpener.isConnected && sheetOpener !== document.body) sheetOpener.focus();
+      sheetOpener = null;
+    }
     if (!client) return;
     if (name === "workshop" && !S.ws.asked) search(1);
     if (name === "screens") { loadScreens(); requestAnimationFrame(() => drawScreens()); }
@@ -670,7 +676,7 @@
 
   /* ---------- Steam login ---------- */
   const loginOpen = () => $("#login").classList.contains("open");
-  let countdown;
+  let countdown, loginOpener = null;
 
   function drawQr(rows) {
     const svg = $("#qrSvg");
@@ -726,7 +732,7 @@
     $("#veil").classList.add("on");
     $("#login").classList.add("open");
     setLogin(state);
-    if (!was) $("#loginCancel").focus();
+    if (!was) { loginOpener = document.activeElement; $("#loginCancel").focus(); }
   }
 
   function closeLogin() {
@@ -736,6 +742,12 @@
     $("#login").classList.remove("open");
     clearInterval(countdown);
     if (waitingForPhone) client.cancelDownload();
+    // Back to what opened it.  Get disables itself, so focus may already be lost:
+    // then the Workshop search.
+    const opener = loginOpener;
+    const back = opener?.isConnected && !opener.disabled && opener !== document.body ? opener : $("#wsQ");
+    loginOpener = null;
+    back.focus();
   }
 
   function retryLogin() {
@@ -1259,7 +1271,9 @@
     client.catalogChanged.connect(pull);
     client.monitorsChanged.connect(() => {
       S.monitors = client.monitors || [];
-      renderDetail();
+      // The layout names the screens too: ask again, or it keeps the old ones.
+      if (S.layout) loadScreens();
+      else renderDetail();
     });
     client.liveRenderersChanged.connect(() => {
       S.renderers = client.liveRenderers || [];

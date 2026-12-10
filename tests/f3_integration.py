@@ -177,8 +177,10 @@ def main():
                                    stderr=open(root / "daemon.log", "w"))
         daemon_log = root / "daemon.log"
         rpc = None
-        output = "F3/Bridge: Test"
-        shm_path = pathlib.Path("/dev/shm") / "anispaper-F3_Bridge__Test"
+        # /dev/shm is machine-wide: a run in another checkout must not share it.
+        output = f"F3/Bridge: Test {os.getpid()}"
+        shm_name = f"anispaper-F3_Bridge__Test_{os.getpid()}"
+        shm_path = pathlib.Path("/dev/shm") / shm_name
         try:
             wait_for("daemon socket", lambda: runtime.joinpath("anispaper.sock")
                      if runtime.joinpath("anispaper.sock").exists() else None, timeout=6)
@@ -234,7 +236,7 @@ def main():
             status = rpc.call("status.get")
             entry = next((x for x in status["renderers"] if x["output"] == output), None)
             require(entry and entry["bridge"]["active"] is True and
-                    entry["bridge"]["name"] == "/anispaper-F3_Bridge__Test" and
+                    entry["bridge"]["name"] == "/" + shm_name and
                     entry["bridge"]["frameNo"] >= 100,
                     f"bridge status is invalid: {entry}")
             stopped = rpc.call("wallpaper.stop", {"output": output})
