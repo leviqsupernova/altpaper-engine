@@ -59,7 +59,11 @@ WallpaperEngine::Data::Builders::ColorBuilder::parse (const std::string& value, 
 	const auto final = vectorSize == 3 ? glm::ivec4 (VectorBuilder::parse<glm::ivec3> (copy), alpha * 255)
 					   : VectorBuilder::parse<glm::ivec4> (copy);
 
-	return { final.r / 255.0f, final.g / 255.0f, final.b / 255.0f, final.a / 255.0f };
+	// "1 0 0" is a 0..1 colour written without decimals (Wallpaper Engine
+	// property values), not an 8-bit one.
+	if (std::max ({ final.r, final.g, final.b, vectorSize == 4 ? final.a : 0 }) > 1) {
+	    return { final.r / 255.0f, final.g / 255.0f, final.b / 255.0f, final.a / 255.0f };
+	}
     }
 
     return Model::Color (

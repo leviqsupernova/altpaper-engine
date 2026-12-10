@@ -447,6 +447,11 @@ if(BUILD_TESTING)
   set_tests_properties(web_child PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME zero_copy_preview COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/zero_copy_preview_test.py $<TARGET_FILE:anis-paperd>)
   set_tests_properties(zero_copy_preview PROPERTIES SKIP_RETURN_CODE 77)
+  add_executable(anispaper-color-builder-test tests/color_builder_test.cpp
+    third_party/linux-wallpaperengine/src/WallpaperEngine/Data/Builders/ColorBuilder.cpp
+    third_party/linux-wallpaperengine/src/WallpaperEngine/Logging/Log.cpp)
+  target_include_directories(anispaper-color-builder-test PRIVATE third_party/linux-wallpaperengine/src)
+  add_test(NAME color_builder COMMAND anispaper-color-builder-test)
   add_test(NAME audio_fps_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/audio_fps_contract.py)
   add_test(NAME web_sandbox_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_sandbox_contract.py)
   add_test(NAME ui_preview_cards_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_preview_cards_contract.py)
