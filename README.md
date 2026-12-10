@@ -120,7 +120,8 @@ sudo pacman -S --needed \
   mpv libjpeg-turbo \
   mesa glew freeglut \
   sdl2 lz4 ffmpeg libpulse freetype2 dbus \
-  libx11 libxrandr libxinerama libxcursor libxi libxxf86vm
+  libx11 libxrandr libxinerama libxcursor libxi libxxf86vm \
+  noto-fonts-cjk
 
 git clone https://github.com/NixaXI/AnisPaper.git
 cd AnisPaper

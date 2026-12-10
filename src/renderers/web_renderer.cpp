@@ -7,6 +7,7 @@
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QImageReader>
 #include <QJsonDocument>
 #include <QPainter>
@@ -15,6 +16,7 @@
 #include <QTextStream>
 #include <QtGlobal>
 
+#include <algorithm>
 #include <memory>
 #include <QUrl>
 #include <QWebChannel>
@@ -33,6 +35,12 @@
 #include <QWebEngineUrlRequestInfo>
 #include <QWebEngineUrlRequestInterceptor>
 #include <QWebEngineView>
+#include <QOpenGLContext>
+#include <QOpenGLExtraFunctions>
+#include <QOpenGLShaderProgram>
+#include <QOpenGLVertexArrayObject>
+#include <QQuickWidget>
+#include <QQuickWindow>
 
 namespace {
 
@@ -56,18 +64,24 @@ QString canonicalDirPrefix(const QString &filePath) {
   return root;
 }
 
-bool allowedLocalFile(const QUrl &url, const QString &rootPrefix) {
+bool allowedLocalFile(const QUrl &url, const QString &rootPrefix,
+                      const QStringList &granted) {
   if (!url.isLocalFile()) return false;
   QString path = QFileInfo(url.toLocalFile()).canonicalFilePath();
   if (path.isEmpty()) path = QFileInfo(url.toLocalFile()).absoluteFilePath();
   if (path.isEmpty() || rootPrefix.isEmpty()) return false;
-  return path.startsWith(rootPrefix);
+  if (path.startsWith(rootPrefix)) return true;
+  // A granted file, or anything inside a granted folder.
+  return std::any_of(granted.begin(), granted.end(), [&path](const QString &grant) {
+    return path == grant || path.startsWith(grant + QLatin1Char('/'));
+  });
 }
 
 class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
  public:
-  explicit SandboxInterceptor(QString rootPrefix, QObject *parent = nullptr)
-      : QWebEngineUrlRequestInterceptor(parent), rootPrefix_(std::move(rootPrefix)) {}
+  SandboxInterceptor(QString rootPrefix, QStringList granted, QObject *parent)
+      : QWebEngineUrlRequestInterceptor(parent), rootPrefix_(std::move(rootPrefix)),
+        granted_(std::move(granted)) {}
 
   void interceptRequest(QWebEngineUrlRequestInfo &info) override {
     const QUrl url = info.requestUrl();
@@ -76,7 +90,7 @@ class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
         scheme == QLatin1String("qrc") || scheme == QLatin1String("about")) {
       return;
     }
-    if (scheme == QLatin1String("file") && allowedLocalFile(url, rootPrefix_)) {
+    if (scheme == QLatin1String("file") && allowedLocalFile(url, rootPrefix_, granted_)) {
       return;
     }
     // Spine/CDN wallpapers fetch JS/atlas over https.  Keep the main document
@@ -96,6 +110,7 @@ class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
 
  private:
   QString rootPrefix_;
+  QStringList granted_;
 };
 
 // QWebEnginePage that mirrors page console output to a file when
@@ -123,6 +138,30 @@ class LoggingPage final : public QWebEnginePage {
   }
 };
 
+// After this long a dim frame is what the page really draws, not a boot screen.
+constexpr qint64 kBootGraceMs = 3000;
+
+// grab() of the hidden view is complete under xcb; the Wayland platform can
+// paint a corner only, and then frames come from the canvas readback.
+bool grabIsComplete() {
+  return QGuiApplication::platformName() == QStringLiteral("xcb");
+}
+
+bool isLit(QRgb pixel) { return qRed(pixel) + qGreen(pixel) + qBlue(pixel) > 12; }
+
+// True when a dense grid finds no lit pixel at all.
+bool imageIsBlank(const QImage &image) {
+  if (image.isNull()) return true;
+  const int stepX = qMax(1, image.width() / 320);
+  const int stepY = qMax(1, image.height() / 180);
+  for (int y = 0; y < image.height(); y += stepY) {
+    for (int x = 0; x < image.width(); x += stepX) {
+      if (isLit(image.pixel(x, y))) return false;
+    }
+  }
+  return true;
+}
+
 bool imageHasContent(const QImage &image) {
   if (image.isNull() || image.width() < 2 || image.height() < 2) return false;
   const int stepX = qMax(1, image.width() / 12);
@@ -131,11 +170,10 @@ bool imageHasContent(const QImage &image) {
   int samples = 0;
   for (int y = 1; y < image.height(); y += stepY) {
     for (int x = 1; x < image.width(); x += stepX) {
-      const QRgb pixel = image.pixel(x, y);
       // Dark Spine/night scenes are mostly near-black with a lit character in
       // the middle.  The old >25% lit test rejected them as "empty" and pinned
       // the wallpaper on its static preview.  >10% barely-lit pixels counts.
-      if (qRed(pixel) + qGreen(pixel) + qBlue(pixel) > 12) ++lit;
+      if (isLit(image.pixel(x, y))) ++lit;
       ++samples;
     }
   }
@@ -167,13 +205,12 @@ QImage decodeDataUrl(const QString &dataUrl) {
   return image.convertToFormat(QImage::Format_RGBA8888);
 }
 
-const char kBootstrapScript[] = R"JS(
+// The canvas readback fallback needs the WebGL buffer kept between frames.
+// That changes what pages draw, so it is only forced where the fallback is used.
+// shortcut: a Wayland-platform child still forces it, so auto-clearing pages
+// draw wrong there; capturing inside the page's own frame would lift that.
+const char kKeepBufferScript[] = R"JS(
 (function(){
-  // The hidden child runs at Wayland DPR 2 while the wallpaper is displayed
-  // at CSS pixels: wallpaper libs (Spine) size their canvas by
-  // window.devicePixelRatio, burning 4x raster for pixels that are
-  // downscaled away.  Pin it to 1 before any page script runs.
-  try{ Object.defineProperty(window, 'devicePixelRatio', {value: 1}); }catch(e){}
   function wrap(proto){
     if(!proto || proto.__anispaperWrapped) return;
     const orig = proto.getContext;
@@ -189,6 +226,16 @@ const char kBootstrapScript[] = R"JS(
   }
   wrap(window.HTMLCanvasElement && HTMLCanvasElement.prototype);
   try{ wrap(window.OffscreenCanvas && OffscreenCanvas.prototype); }catch(e){}
+})();
+)JS";
+
+const char kBootstrapScript[] = R"JS(
+(function(){
+  // The hidden child runs at Wayland DPR 2 while the wallpaper is displayed
+  // at CSS pixels: wallpaper libs (Spine) size their canvas by
+  // window.devicePixelRatio, burning 4x raster for pixels that are
+  // downscaled away.  Pin it to 1 before any page script runs.
+  try{ Object.defineProperty(window, 'devicePixelRatio', {value: 1}); }catch(e){}
   function fixBg(){
     try{
       if(!document.body) return;
@@ -216,6 +263,20 @@ const char kBootstrapScript[] = R"JS(
   } else {
     fixBg();
   }
+  // Wallpaper Engine host API.  Pages call these at load and stop dead when
+  // they are missing.  No audio is captured, so listeners receive silence, which
+  // is what Wallpaper Engine sends while nothing plays.
+  // Like Wallpaper Engine, keep one listener: a new one replaces the last.
+  let audioListener = null;
+  window.wallpaperRegisterAudioListener = function(cb){
+    if(typeof cb !== 'function') return;
+    if(!audioListener){
+      setInterval(function(){
+        if(!window.__anispaperPaused) audioListener(new Array(128).fill(0));
+      }, 33);
+    }
+    audioListener = cb;
+  };
   window.wallpaperRequestAnimationFrame = window.wallpaperRequestAnimationFrame
       || function(cb){ return window.requestAnimationFrame(cb); };
   window.wallpaperCancelAnimationFrame = window.wallpaperCancelAnimationFrame
@@ -433,8 +494,9 @@ bool WebRenderer::start(QString *error) {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
   profile_->setPushServiceEnabled(false);
 #endif
-  auto *interceptor =
-      new SandboxInterceptor(canonicalDirPrefix(spec_.file), profile_.get());
+  auto *interceptor = new SandboxInterceptor(
+      canonicalDirPrefix(spec_.file),
+      WallpaperProperties::grantedPaths(spec_.properties), profile_.get());
   profile_->setUrlRequestInterceptor(interceptor);
   QObject::connect(profile_.get(), &QWebEngineProfile::downloadRequested, this,
                    [](QWebEngineDownloadRequest *download) {
@@ -496,6 +558,7 @@ bool WebRenderer::start(QString *error) {
 
   connect(view_.get(), &QWebEngineView::loadFinished, this, [this](bool ok) {
     loaded_ = ok;
+    loadClock_.start();
     if (g_webProfiler.enabled) {
       QFile log(profileLogPath());
       if (log.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
@@ -509,10 +572,8 @@ bool WebRenderer::start(QString *error) {
       return;
     }
     applyMediaVolume();
-    const QString late =
-        WallpaperProperties::applyUserPropertiesScript(spec_.properties);
-    if (view_ && view_->page() && !late.isEmpty()) {
-      view_->page()->runJavaScript(late);
+    if (view_ && view_->page() && !propertiesScript_.isEmpty()) {
+      view_->page()->runJavaScript(propertiesScript_);
     }
   });
   view_->load(QUrl::fromLocalFile(QFileInfo(spec_.file).absoluteFilePath()));
@@ -569,6 +630,130 @@ bool WebRenderer::start(QString *error) {
   return true;
 }
 
+void WebRenderer::startZeroCopy(std::function<void()> announce) {
+  announce_ = std::move(announce);
+}
+
+// Chromium composites into the view's own framebuffer.  Watching that tells
+// whether the page changed, and lets the picture be copied to a shared buffer
+// on the GPU.  Not on Wayland, where the framebuffer holds only a corner.
+void WebRenderer::watchComposites() {
+  if (window_ || !announce_ || !view_ || !grabIsComplete()) return;
+  auto *quick = qobject_cast<QQuickWidget *>(view_->focusProxy());
+  if (!quick) return;
+  window_ = quick->quickWindow();
+  connect(window_, &QQuickWindow::afterRendering, this, &WebRenderer::onComposite,
+          Qt::DirectConnection);
+  window_->update();  // a still page has no other composite coming
+}
+
+// Chromium may leave the page background to the host, as transparent pixels:
+// slide the colour under the picture (premultiplied "destination over").
+void WebRenderer::paintUnder(unsigned int framebuffer, const QColor &color) {
+  if (color.alpha() != 255 || color.rgb() == qRgb(0, 0, 0)) return;  // black already
+  auto *gl = QOpenGLContext::currentContext()->extraFunctions();
+  if (!underlay_) {
+    underlay_ = std::make_unique<QOpenGLShaderProgram>();
+    underlay_->addShaderFromSourceCode(
+        QOpenGLShader::Vertex,
+        "#version 130\nvoid main() { gl_Position = vec4("
+        "vec2(gl_VertexID % 2, gl_VertexID / 2) * 4.0 - 1.0, 0.0, 1.0); }");
+    underlay_->addShaderFromSourceCode(
+        QOpenGLShader::Fragment,
+        "#version 130\nuniform vec4 color; out vec4 o; void main() { o = color; }");
+    underlay_->link();
+    underlayVao_ = std::make_unique<QOpenGLVertexArrayObject>();
+    underlayVao_->create();
+  }
+  gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
+  gl->glViewport(0, 0, spec_.width, spec_.height);
+  gl->glDisable(GL_DEPTH_TEST);
+  gl->glDisable(GL_STENCIL_TEST);
+  gl->glDisable(GL_CULL_FACE);
+  gl->glEnable(GL_BLEND);
+  gl->glBlendEquation(GL_FUNC_ADD);
+  gl->glBlendFunc(GL_ONE_MINUS_DST_ALPHA, GL_ONE);
+  underlay_->bind();
+  underlay_->setUniformValue("color", color);
+  underlayVao_->bind();
+  gl->glDrawArrays(GL_TRIANGLES, 0, 3);
+  underlayVao_->release();
+  underlay_->release();
+  gl->glDisable(GL_BLEND);
+}
+
+// Runs inside the scene graph's frame, with its context current.
+void WebRenderer::onComposite() {
+  if (!announce_ || paused_) return;
+  const int interval = 1000 / qBound(1, spec_.fps, 60);
+  const qint64 wait = shared_.isValid() ? interval - 3 - shared_.elapsed() : 0;
+  const auto retry = [this](int after) {
+    if (retryPending_) return;
+    retryPending_ = true;
+    QTimer::singleShot(after, window_, [this] {
+      retryPending_ = false;
+      window_->update();
+    });
+  };
+  if (wait > 0) {
+    retry(static_cast<int>(wait));
+    return;
+  }
+  auto *context = QOpenGLContext::currentContext();
+  if (!context) return;
+  window_->beginExternalCommands();
+  auto *gl = context->extraFunctions();
+  GLint draw = 0, read = 0;
+  gl->glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+  gl->glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+  bool announce = false;
+  QImage snapshot;
+  if (!publisher_.active()) {
+    // preview.frame / sddm.snapshot: read back what consumers are shown.
+    publisher_.onSnapshot = [this] {
+      snapshotPending_ = true;
+      window_->update();
+    };
+    announce = publisher_.start(spec_.width, spec_.height);
+    if (!announce) announce_ = {};  // shared memory only
+  }
+  if (publisher_.active()) {
+    if (const unsigned int target = publisher_.beginFrame()) {
+      const QSize source = window_->size() * window_->effectiveDevicePixelRatio();
+      gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, draw);
+      gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
+      gl->glDisable(GL_SCISSOR_TEST);
+      // The view is bottom-up; a shared buffer holds the top row first.
+      gl->glBlitFramebuffer(0, 0, source.width(), source.height(), 0, spec_.height,
+                            spec_.width, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+      paintUnder(target, window_->color());
+      publisher_.endFrame();
+      shared_.start();
+    } else {
+      retry(interval);  // every buffer is held: do not lose the last change
+    }
+  }
+  const unsigned int latest = publisher_.latestFramebuffer();
+  if ((snapshotPending_ || publisher_.cpuNeeded()) && latest != 0) {
+    snapshotPending_ = false;
+    snapshot = QImage(spec_.width, spec_.height, QImage::Format_RGBA8888);
+    gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, latest);
+    gl->glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    gl->glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+    // GL row 0 is the top row of a shared buffer: already upright.
+    gl->glReadPixels(0, 0, spec_.width, spec_.height, GL_RGBA, GL_UNSIGNED_BYTE,
+                     snapshot.bits());
+  }
+  gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
+  gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+  window_->endExternalCommands();
+  if (announce) announce_();
+  if (!snapshot.isNull()) {
+    frame_ = snapshot;
+    emit frameReady(frame_);
+  }
+}
+
 void WebRenderer::stop() {
   frameTimer_.stop();
   running_ = false;
@@ -577,6 +762,11 @@ void WebRenderer::stop() {
   grabWorks_ = false;
   jsInFlight_ = false;
   lastPushMs_ = 0;
+  publisher_.stop();
+  underlayVao_.reset();
+  underlay_.reset();
+  window_ = nullptr;
+  announce_ = {};
   if (view_) {
     view_->close();
     view_.reset();
@@ -643,6 +833,15 @@ void WebRenderer::captureFrame() {
     emit frameReady(frame_);
     return;
   }
+  // Once buffers are shared, onComposite reads CPU frames from them: grab()
+  // then returns a shared buffer with red and blue swapped.  A page that has
+  // stopped changing needs one composite when a CPU reader appears.
+  if (publisher_.active()) {
+    const bool needed = publisher_.cpuNeeded();
+    if (needed && !cpuWasNeeded_) window_->update();
+    cpuWasNeeded_ = needed;
+    return;
+  }
   // Hidden QWebEngineView::grab() at 1080p only paints a corner on Wayland.
   // Compose CSS/bg.png + Spine in-page at native innerWidth/innerHeight so
   // HDMI matches the preview tab.  The ceiling is the requested fps, not a
@@ -660,6 +859,10 @@ void WebRenderer::captureFrame() {
   // (the old Wayland corner-only symptom), so its Chromium-side cost stays
   // off the hot path.
   if (tryGrab()) {
+    return;
+  }
+  if (grabIsComplete()) {
+    emit frameReady(frame_);  // the readback could not see more than grab did
     return;
   }
   if (jsInFlight_) {
@@ -693,6 +896,12 @@ void WebRenderer::advancePushGrid(qint64 now) {
   }
 }
 
+bool WebRenderer::frameUsable(const QImage &image) const {
+  return imageHasContent(image) ||
+         (loadClock_.isValid() && loadClock_.elapsed() > kBootGraceMs &&
+          !imageIsBlank(image));
+}
+
 // Synchronous compositor snapshot.  Returns true when a usable frame was
 // published (throttle grid updated too).
 bool WebRenderer::tryGrab() {
@@ -715,13 +924,15 @@ bool WebRenderer::tryGrab() {
     g_webProfiler.convMs += tConv.elapsed();
     tCheck.start();
   }
-  const bool ok = imageHasContent(grabbed);
+  // A partial grab must not pass as a dim page, or the readback never runs.
+  const bool ok = grabIsComplete() ? frameUsable(grabbed) : imageHasContent(grabbed);
   if (g_webProfiler.enabled) g_webProfiler.checkMs += tCheck.elapsed();
   if (!ok) {
     return false;
   }
   grabWorks_ = true;
   ++g_webProfiler.grabN;
+  watchComposites();
   advancePushGrid(QDateTime::currentMSecsSinceEpoch());
   acceptFrame(grabbed);
   return true;
@@ -733,7 +944,7 @@ void WebRenderer::ingestCapturedFrame(const QString &dataUrl) {
   // back-to-back duplicate seqs at ~7 unique fps).  Share the slot grid.
   // Grab-first here too: the pushed dataURL is only decoded when the live
   // compositor snapshot fails.
-  if (!running_ || paused_ || dataUrl.isEmpty()) {
+  if (!running_ || paused_ || dataUrl.isEmpty() || publisher_.active()) {
     return;
   }
   const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -751,7 +962,7 @@ void WebRenderer::ingestCapturedFrame(const QString &dataUrl) {
 }
 
 void WebRenderer::onJsCapture(const QVariant &result) {
-  if (!running_ || paused_) {
+  if (!running_ || paused_ || publisher_.active()) {
     return;
   }
   // Grab-first: full-page lossless snapshot; canvas readback below is the
@@ -769,7 +980,7 @@ void WebRenderer::onJsCapture(const QVariant &result) {
     if (!decoded.isNull()) ++g_webProfiler.jpgN;
   }
   if (g_webProfiler.enabled) g_webProfiler.decMs += decClock.elapsed();
-  if (imageHasContent(decoded)) {
+  if (frameUsable(decoded)) {
     advancePushGrid(QDateTime::currentMSecsSinceEpoch());
     acceptFrame(decoded);
     return;
@@ -842,6 +1053,9 @@ void WebRenderer::injectScripts() {
     script.setSourceCode(source);
     view_->page()->scripts().insert(script);
   };
+  if (!grabIsComplete()) {
+    insert(QStringLiteral("anispaper-keep-buffer"), QString::fromUtf8(kKeepBufferScript));
+  }
   insert(QStringLiteral("anispaper-we-bootstrap"),
          QString::fromUtf8(kBootstrapScript));
   QFile channelFile(QStringLiteral(":/qtwebchannel/qwebchannel.js"));
@@ -851,8 +1065,9 @@ void WebRenderer::injectScripts() {
   }
   insert(QStringLiteral("anispaper-we-pump"),
          QString::fromUtf8(kChannelPumpScript));
-  insert(QStringLiteral("anispaper-we-properties"),
-         WallpaperProperties::applyUserPropertiesScript(spec_.properties));
+  // Built once: it lists the picked folders.
+  propertiesScript_ = WallpaperProperties::applyUserPropertiesScript(spec_.properties);
+  insert(QStringLiteral("anispaper-we-properties"), propertiesScript_);
 }
 
 void WebRenderer::applyMediaVolume() {

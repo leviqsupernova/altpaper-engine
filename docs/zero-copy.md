@@ -1,6 +1,6 @@
-# Zero-copy scene frames
+# Zero-copy frames
 
-Scene frames stay in GPU memory: the engine child draws into three dmabufs,
+Frames stay in GPU memory: the renderer child draws into three dmabufs,
 Plasma samples the same memory as textures. Only a buffer index travels per
 frame.
 
@@ -25,6 +25,15 @@ so stopped views all hold the same single buffer and cannot starve the others
 (`src/plasma/view_frames.h`).
 
 Plasma on this setup uses Qt Quick's OpenGL RHI over EGL (Wayland).
+
+## Video
+
+The video child does the same (`src/renderers/dmabuf_publisher.cpp` drives the
+scene engine's ring and server): libmpv renders straight into a shared buffer,
+VAAPI decoding stays on, and nothing is read back unless a consumer needs it.
+Its buffers and shared-memory frames have the video's own size (at most
+3840x2160), so the viewer does all the framing. `ANISPAPER_NO_DMABUF=1` forces
+shared memory.
 
 ## Fallback to shared memory
 

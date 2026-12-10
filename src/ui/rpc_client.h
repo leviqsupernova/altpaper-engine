@@ -3,6 +3,7 @@
 #include "catalog_model.h"
 
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QLocalSocket>
@@ -13,16 +14,28 @@
 #include <QSet>
 #include <QStringList>
 #include <QTimer>
+#include <QUrl>
 #include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
 #include <functional>
 
-class QDialog;
-class QLabel;
-class QLineEdit;
 class QProcess;
-class QPushButton;
+
+// Workshop browse page helpers (free so the tests can call them offline).
+QUrl workshopBrowseUrl(const QString &query, int page, const QSet<QString> &ratings,
+                       const QStringList &tags, const QString &sort, int days);
+bool parseWorkshopBrowse(const QString &html, QJsonArray *results, int *totalPages);
+// DepotDownloader helpers: the login challenge in its QR art, and the account
+// name in its account.config.  Both return an empty string when there is none.
+QString decodeSteamQr(const QString &output);
+// The QR's module rows ('1' dark, '0' light) so the page can redraw it; empty
+// when there is no complete QR.
+QStringList steamQrModules(const QString &output);
+
+// Whether a /proc/<pid>/cmdline is a running Steam client.
+bool isSteamCommandLine(const QByteArray &cmdline);
+QString steamAccountFromConfig(const QByteArray &config);
 
 class RpcClient : public QObject {
   Q_OBJECT
@@ -31,6 +44,11 @@ class RpcClient : public QObject {
   Q_PROPERTY(QString statusLine READ statusLine NOTIFY statusLineChanged)
   Q_PROPERTY(QString toast READ toast NOTIFY toastChanged)
   Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY filterChanged)
+  Q_PROPERTY(QString typeFilter READ typeFilter WRITE setTypeFilter NOTIFY filterChanged)
+  Q_PROPERTY(QStringList tagFilter READ tagFilter WRITE setTagFilter NOTIFY filterChanged)
+  Q_PROPERTY(QString resolutionFilter READ resolutionFilter WRITE setResolutionFilter NOTIFY
+                 filterChanged)
+  Q_PROPERTY(QString sortMode READ sortMode WRITE setSortMode NOTIFY filterChanged)
   Q_PROPERTY(QString selectedId READ selectedId WRITE setSelectedId NOTIFY selectedIdChanged)
   Q_PROPERTY(QString selectedOutput READ selectedOutput WRITE setSelectedOutput NOTIFY
                  selectedOutputChanged)
@@ -49,26 +67,30 @@ class RpcClient : public QObject {
   Q_PROPERTY(QVariantList workshopItems READ workshopItems NOTIFY workshopItemsChanged)
   Q_PROPERTY(int workshopPage READ workshopPage NOTIFY workshopPageChanged)
   Q_PROPERTY(int workshopPageCount READ workshopPageCount NOTIFY workshopPageChanged)
+  Q_PROPERTY(QVariantList workshopTagGroups READ workshopTagGroups CONSTANT)
+  Q_PROPERTY(QVariantList workshopSortOptions READ workshopSortOptions CONSTANT)
   Q_PROPERTY(bool downloadActive READ downloadActive NOTIFY downloadChanged)
   Q_PROPERTY(int downloadPercent READ downloadPercent NOTIFY downloadChanged)
   Q_PROPERTY(QString downloadLabel READ downloadLabel NOTIFY downloadChanged)
-  Q_PROPERTY(bool steamAuthNeeded READ steamAuthNeeded NOTIFY steamAuthNeededChanged)
-  Q_PROPERTY(bool steamGuardNeeded READ steamGuardNeeded NOTIFY steamAuthNeededChanged)
-  Q_PROPERTY(QString steamAuthUser READ steamAuthUser NOTIFY steamAuthNeededChanged)
-  Q_PROPERTY(QString steamAuthQr READ steamAuthQr NOTIFY steamAuthNeededChanged)
-  Q_PROPERTY(QString steamAuthQrUrl READ steamAuthQrUrl NOTIFY steamAuthNeededChanged)
-  Q_PROPERTY(QString steamAuthQrLink READ steamAuthQrLink NOTIFY steamAuthNeededChanged)
-  Q_PROPERTY(bool steamUseClient READ steamUseClient NOTIFY steamAuthNeededChanged)
+  Q_PROPERTY(QString steamLoginUrl READ steamLoginUrl NOTIFY steamLoginUrlChanged)
+  Q_PROPERTY(QStringList steamLoginQr READ steamLoginQr NOTIFY steamLoginUrlChanged)
+  Q_PROPERTY(bool signedIn READ signedIn NOTIFY signedInChanged)
 
   public:
    explicit RpcClient(QObject *parent = nullptr);
    ~RpcClient() override;
 
   bool online() const { return online_; }
+  // For tests; the page cannot reach it.
+  void setPageCallTimeout(int ms) { pageCallTimeoutMs_ = ms; }
   bool applying() const { return applying_; }
   QString statusLine() const { return statusLine_; }
   QString toast() const { return toast_; }
-  QString filter() const { return filter_; }
+  QString filter() const { return catalog_.filter(); }
+  QString typeFilter() const { return catalog_.typeFilter(); }
+  QStringList tagFilter() const { return catalog_.tagFilter(); }
+  QString resolutionFilter() const { return catalog_.resolutionFilter(); }
+  QString sortMode() const { return catalog_.sortMode(); }
   QString selectedId() const { return selectedId_; }
   QString selectedOutput() const { return selectedOutput_; }
   QVariantList monitors() const { return monitors_; }
@@ -86,18 +108,20 @@ class RpcClient : public QObject {
   QVariantList workshopItems() const { return workshopItems_; }
   int workshopPage() const { return workshopPage_; }
   int workshopPageCount() const { return workshopPageCount_; }
+  QVariantList workshopTagGroups() const;
+  QVariantList workshopSortOptions() const;
   bool downloadActive() const { return downloadActive_; }
   int downloadPercent() const { return downloadPercent_; }
   QString downloadLabel() const { return downloadLabel_; }
-  bool steamAuthNeeded() const { return steamAuthNeeded_; }
-  bool steamGuardNeeded() const { return steamGuardNeeded_; }
-  QString steamAuthUser() const { return steamAuthUser_; }
-  QString steamAuthQr() const { return steamAuthQr_; }
-  QString steamAuthQrUrl() const { return steamAuthQrUrl_; }
-  QString steamAuthQrLink() const { return steamAuthQrLink_; }
-  bool steamUseClient() const { return steamUseClient_; }
+  QString steamLoginUrl() const { return steamLoginUrl_; }
+  QStringList steamLoginQr() const { return steamLoginUrl_.isEmpty() ? QStringList() : loginQr_; }
+  bool signedIn() const;  // a Steam login is remembered on this computer
 
   void setFilter(const QString &filter);
+  void setTypeFilter(const QString &type);
+  void setTagFilter(const QStringList &tags);
+  void setResolutionFilter(const QString &resolution);
+  void setSortMode(const QString &mode);
   void setSelectedId(const QString &id);
   void setSelectedOutput(const QString &output);
   void setVolumePercent(int percent);
@@ -108,6 +132,7 @@ class RpcClient : public QObject {
   Q_INVOKABLE void refreshCatalog();
   Q_INVOKABLE void dismissToast();
   Q_INVOKABLE QVariantList catalogItems() const;
+  Q_INVOKABLE QVariantList visibleCatalogItems() const;
   Q_INVOKABLE QVariantMap itemProperties(const QString &id) const;
   Q_INVOKABLE void applyWallpaper(const QString &id, const QString &output);
   Q_INVOKABLE void stopWallpaper(const QString &output);
@@ -118,13 +143,20 @@ class RpcClient : public QObject {
                                         const QVariant &value);
   Q_INVOKABLE QVariantList wallpaperPropertyRows(const QString &id) const;
   Q_INVOKABLE void openExternal(const QString &url);
-  Q_INVOKABLE void searchWorkshop(const QString &query, int page, const QString &ratings);
+  Q_INVOKABLE void searchWorkshop(const QString &query, int page, const QString &ratings,
+                                  const QStringList &tags = {}, const QString &sort = {},
+                                  int days = 7);
   Q_INVOKABLE void subscribeWorkshop(const QString &publishedFileId);
-  Q_INVOKABLE void submitSteamAuth(const QString &user, const QString &password,
-                                   const QString &guard);
-  Q_INVOKABLE void cancelSteamAuth();
-  Q_INVOKABLE void startSteamQr();
-  Q_INVOKABLE void openSteamForWorkshop();
+  Q_INVOKABLE void cancelDownload();
+  Q_INVOKABLE void signOut();
+  Q_INVOKABLE void reconnect() { connectDaemon(); }
+  // A daemon method the page may use, answered by daemonReply(token, ...);
+  // `code` is the JSON-RPC error code, -32601 when the daemon lacks the method.
+  Q_INVOKABLE void daemonCall(int token, const QString &method, const QVariantMap &params);
+  // Property values as the wallpaper's author shipped them (project.json).
+  Q_INVOKABLE QVariantMap authorDefaults(const QString &id) const;
+  // Native file or folder picker, answered by pathChosen(token, path).
+  Q_INVOKABLE void choosePath(int token, bool directory);
 
  signals:
   void onlineChanged();
@@ -148,7 +180,20 @@ class RpcClient : public QObject {
   void workshopItemsChanged();
   void workshopPageChanged();
   void downloadChanged();
-  void steamAuthNeededChanged();
+  void steamLoginUrlChanged();
+  // Show `url` as a QR code for the Steam Mobile app.  Sent again whenever Steam
+  // rotates it; the download continues by itself once the phone approves.
+  void steamLoginRequired(const QString &url);
+  void downloadSucceeded(const QString &id);
+  void downloadFailed(const QString &id, const QString &error);
+  void signedInChanged();
+  // The daemon refused a settings.set made through a property or setter.
+  void settingsRejected(const QString &error);
+  void steamLoginApproved();
+  // "expired", "notowned" or "offline"; sent before the matching downloadFailed.
+  void steamLoginFailed(const QString &kind);
+  void daemonReply(int token, const QVariant &result, int code, const QString &error);
+  void pathChosen(int token, const QString &path);
 
  private:
   using Reply = std::function<void(const QJsonValue &result, const QString &error)>;
@@ -167,26 +212,25 @@ class RpcClient : public QObject {
   void pollStatus();
   void setWorkshopBusy(bool busy);
   void setWorkshopError(const QString &error);
-  void fetchWorkshopDetails(const QStringList &ids, int gen);
-  void ensureSteamcmdThenInstall(const QString &id);
-  void runSteamcmdInstall(const QString &id);
-  void runLicensedSteamcmd(const QString &id);
-  void runDepotDownloader(const QString &id);
-  void requestSteamAuth(const QString &id);
-  void startQrDownload(const QString &id);
-  void stopQrProcess();
+  void showWorkshopResults(const QJsonArray &results);
+  void startDepotDownload(const QString &id, bool forceQr);
+  void readDepotOutput();
+  void finishDepotDownload(const QString &id, const QString &dest, bool usedQr, bool exitedOk);
+  void stopDepot();
+  void forgetSteamLogin();
+  void setSteamLoginUrl(const QString &url);
+  void openSteamForWorkshop();
   void startUgcDownload(const QString &id);
   void stopUgcProcess();
-  void finishWorkshopInstall(const QString &id, bool ok, const QString &detail);
+  // `id` by value: callers pass downloadId_, which this clears.
+  void finishWorkshopInstall(QString id, bool ok, const QString &detail);
   void setDownload(bool active, int percent, const QString &label);
-  void setSteamAuthNeeded(bool needed, bool guard);
-  void syncNativeSteamAuth();
   void pollDownloadProgress();
-  void startSteamClientWait(const QString &id, const QString &steamcmdError);
-  void resumePendingWorkshop();
+  void startSteamClientWait(const QString &id);
   void fetchDownloadSize(const QString &id);
+  void fetchCatalogTags();
+  QNetworkReply *requestFileDetails(const QStringList &ids);
   qint64 expectedDownloadBytes(const QString &id) const;
-  void wipeSteamSecrets();
 
   CatalogModel catalog_;
   QLocalSocket socket_;
@@ -195,13 +239,15 @@ class RpcClient : public QObject {
   QTimer statusPoll_;
   QByteArray buffer_;
   QHash<qint64, Reply> pending_;
+  QSet<int> pageCalls_;  // daemonCall tokens still unanswered
+  // wallpaper.apply can wait about 25 s on D-Bus to Plasma.
+  int pageCallTimeoutMs_ = 45000;
   qint64 nextId_ = 1;
   bool online_ = false;
   bool applying_ = false;
   bool bootstrapping_ = false;
   QString statusLine_ = QStringLiteral("Buscando anis-paperd…");
   QString toast_;
-  QString filter_;
   QString selectedId_;
   QString selectedOutput_;
   QVariantList monitors_;
@@ -221,7 +267,7 @@ class RpcClient : public QObject {
   int workshopPageCount_ = 1;
   int workshopSearchGen_ = 0;
   QPointer<QNetworkReply> workshopBrowseReply_;
-  QPointer<QNetworkReply> workshopDetailsReply_;
+  QPointer<QNetworkReply> tagsReply_;
   bool workshopInstallBusy_ = false;
   QSet<QString> workshopRatings_{QStringLiteral("everyone"), QStringLiteral("questionable")};
   bool downloadActive_ = false;
@@ -229,37 +275,16 @@ class RpcClient : public QObject {
   QString downloadLabel_;
   QString downloadId_;
   qint64 downloadExpectedBytes_ = 0;
-  int downloadAttempt_ = 0;
   qint64 downloadWaitUntilMs_ = 0;
   qint64 downloadLastBytes_ = 0;
-  qint64 downloadBeganMs_ = 0;
-  QString downloadError_;
-  QByteArray downloadLog_;
   QTimer downloadPoll_;
-  bool steamAuthNeeded_ = false;
-  bool steamGuardNeeded_ = false;
-  QString steamAuthUser_;
-  QString steamAuthPassword_;
-  QString steamAuthGuard_;
-  bool licensedAttempted_ = false;
-  bool depotAttempted_ = false;
-  int qrRestarts_ = 0;
-  QString steamAuthQr_;
-  QString steamAuthQrUrl_;
-  QString steamAuthQrLink_;
-  QPointer<QProcess> qrProcess_;
+  QPointer<QProcess> depotProcess_;
+  QByteArray depotOutput_;  // memory only: it holds the login challenge
+  bool depotLoggedIn_ = false;
+  QString steamLoginUrl_;
+  QStringList loginQr_;
+  int lastErrorCode_ = 0;  // of the reply being delivered
+  QTimer loginTimeout_;
   QPointer<QProcess> ugcProcess_;
-  QPointer<QDialog> steamAuthDialog_;
-  QPointer<QLabel> steamAuthQrLabel_;
-  QPointer<QLineEdit> steamAuthUserEdit_;
-  QPointer<QLineEdit> steamAuthPassEdit_;
-  QPointer<QLineEdit> steamAuthGuardEdit_;
-  QPointer<QPushButton> steamAuthQrOpenBtn_;
-  QPointer<QLabel> steamAuthHintLabel_;
-  QPointer<QPushButton> steamAuthGoBtn_;
-  bool qrPromptOpened_ = false;
-  QString lastOpenedQrLink_;
-  bool qrWanted_ = false;
-  bool steamUseClient_ = false;
   qint64 lastSteamPokeMs_ = 0;
 };

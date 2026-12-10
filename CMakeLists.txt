@@ -47,11 +47,13 @@ target_include_directories(anispaper-layer-shell-probe PRIVATE ${PROBE_GENERATED
 target_link_libraries(anispaper-layer-shell-probe PRIVATE PkgConfig::WAYLAND_CLIENT)
 target_compile_options(anispaper-layer-shell-probe PRIVATE -Wall -Wextra -Wpedantic)
 
-find_package(Qt6 6.2 REQUIRED COMPONENTS Core Network Gui OpenGL Widgets WebEngineCore WebEngineWidgets WebChannel Quick Qml QuickControls2 DBus)
+find_package(Qt6 6.2 REQUIRED COMPONENTS Core Network Gui OpenGL Widgets WebEngineCore WebEngineWidgets WebChannel Quick QuickWidgets Qml QuickControls2 DBus)
 find_package(KF6Auth 6.0 QUIET)
 pkg_check_modules(MPV REQUIRED IMPORTED_TARGET mpv)
 pkg_check_modules(JPEG REQUIRED IMPORTED_TARGET libjpeg)
+find_package(ZLIB REQUIRED)
 pkg_check_modules(EGL REQUIRED IMPORTED_TARGET egl)
+find_package(OpenGL REQUIRED)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
@@ -121,6 +123,8 @@ add_executable(anis-paperd
     src/renderers/renderer_manager.cpp
     src/renderers/renderer_child.h
     src/renderers/renderer_child.cpp
+    src/renderers/dmabuf_publisher.h
+    src/renderers/dmabuf_publisher.cpp
 )
 target_compile_features(anis-paperd PRIVATE cxx_std_20)
 target_link_libraries(anis-paperd PRIVATE
@@ -132,12 +136,16 @@ target_link_libraries(anis-paperd PRIVATE
     Qt6::Widgets
     Qt6::WebEngineCore
     Qt6::WebEngineWidgets
+    Qt6::QuickWidgets
+    Qt6::Quick
     Qt6::WebChannel
     anispaper-bridge
     PkgConfig::WAYLAND_CLIENT
     PkgConfig::XRANDR
     PkgConfig::X11
     PkgConfig::MPV
+    PkgConfig::EGL
+    OpenGL::GL
 )
 if(KF6Auth_FOUND)
   target_link_libraries(anis-paperd PRIVATE KF6::AuthCore)
@@ -174,6 +182,7 @@ target_link_libraries(anis-paper-ui PRIVATE
     Qt6::Widgets
     Qt6::WebEngineWidgets
     Qt6::WebChannel
+    ZLIB::ZLIB
 )
 target_compile_options(anis-paper-ui PRIVATE -Wall -Wextra -Wpedantic)
 target_compile_definitions(anis-paper-ui PRIVATE
@@ -435,6 +444,7 @@ if(BUILD_TESTING)
   add_test(NAME f1_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f1_integration.py $<TARGET_FILE:anis-paperd>)
   set_tests_properties(f1_integration PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME layout_rpc COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/layout_rpc_test.py $<TARGET_FILE:anis-paperd>)
+  add_test(NAME layout_attack COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/layout_attack_test.py $<TARGET_FILE:anis-paperd>)
   add_test(NAME f2_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f2_integration.py $<TARGET_FILE:anis-paperd>)
   set_tests_properties(f2_integration PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME f2_renderer_child COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f2_renderer_child.py $<TARGET_FILE:anis-paperd>)
@@ -461,14 +471,51 @@ if(BUILD_TESTING)
   target_compile_definitions(anispaper-dmabuf-proof-viewer PRIVATE
       ANISPAPER_FRAME_QML_IMPORT_PATH="${CMAKE_CURRENT_BINARY_DIR}/qml")
   add_dependencies(anispaper-dmabuf-proof-viewer anispaperframeprovider)
-  add_test(NAME f4_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f4_integration.py $<TARGET_FILE:anis-paperd>)
+  add_test(NAME f4_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f4_integration.py $<TARGET_FILE:anis-paperd> $<TARGET_FILE:anispaper-ui-backend-test>)
   set_tests_properties(f4_integration PROPERTIES SKIP_RETURN_CODE 77)
+  add_test(NAME web_child COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_child.py $<TARGET_FILE:anis-paperd>)
+  add_test(NAME dmabuf_child COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dmabuf_child.py $<TARGET_FILE:anis-paperd>)
+  set_tests_properties(dmabuf_child PROPERTIES SKIP_RETURN_CODE 77)
+  add_test(NAME preset_catalog COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/preset_catalog.py $<TARGET_FILE:anis-paperd>)
+  set_tests_properties(web_child PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME zero_copy_preview COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/zero_copy_preview_test.py $<TARGET_FILE:anis-paperd>)
   set_tests_properties(zero_copy_preview PROPERTIES SKIP_RETURN_CODE 77)
+  add_executable(anispaper-color-builder-test tests/color_builder_test.cpp
+    third_party/linux-wallpaperengine/src/WallpaperEngine/Data/Builders/ColorBuilder.cpp
+    third_party/linux-wallpaperengine/src/WallpaperEngine/Logging/Log.cpp)
+  target_include_directories(anispaper-color-builder-test PRIVATE third_party/linux-wallpaperengine/src)
+  add_test(NAME color_builder COMMAND anispaper-color-builder-test)
   add_test(NAME audio_fps_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/audio_fps_contract.py)
   add_test(NAME web_sandbox_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_sandbox_contract.py)
   add_test(NAME ui_preview_cards_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_preview_cards_contract.py)
   add_test(NAME game_pause_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/game_pause_contract.py)
   add_test(NAME gaming_blacklist_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/gaming_blacklist_contract.py)
+  add_executable(anispaper-ui-backend-test
+      tests/ui_backend_test.cpp
+      src/ui/rpc_client.h src/ui/rpc_client.cpp
+      src/ui/catalog_model.h src/ui/catalog_model.cpp)
+  target_compile_features(anispaper-ui-backend-test PRIVATE cxx_std_20)
+  target_include_directories(anispaper-ui-backend-test PRIVATE src/ui)
+  target_link_libraries(anispaper-ui-backend-test PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Widgets ZLIB::ZLIB)
+  target_compile_definitions(anispaper-ui-backend-test PRIVATE
+      DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+  add_test(NAME ui_backend COMMAND anispaper-ui-backend-test)
+  add_executable(anispaper-ui-page-test
+      tests/ui_page_test.cpp
+      src/ui/rpc_client.h src/ui/rpc_client.cpp
+      src/ui/catalog_model.h src/ui/catalog_model.cpp
+      src/ui/anispaper-ui.qrc)
+  target_compile_definitions(anispaper-ui-page-test PRIVATE
+      DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+  target_compile_features(anispaper-ui-page-test PRIVATE cxx_std_20)
+  target_include_directories(anispaper-ui-page-test PRIVATE src/ui)
+  target_link_libraries(anispaper-ui-page-test PRIVATE
+      Qt6::Core Qt6::Gui Qt6::Network Qt6::Widgets Qt6::WebChannel Qt6::WebEngineWidgets ZLIB::ZLIB)
+  add_test(NAME ui_page COMMAND anispaper-ui-page-test)
+  set_tests_properties(ui_page PROPERTIES TIMEOUT 180)
+  find_program(NODE_EXECUTABLE NAMES node nodejs)
+  if(NODE_EXECUTABLE)
+    add_test(NAME ui_logic COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_logic_test.js)
+  endif()
   add_test(NAME signal_shutdown_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/signal_shutdown_contract.py)
 endif()

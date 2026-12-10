@@ -1,5 +1,7 @@
 #include "static_image_renderer.h"
 
+#include "../common/picture_size.h"
+
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -10,7 +12,10 @@
 namespace {
 
 QSize targetSize(int width, int height) {
-  return {qBound(64, width, 3840), qBound(64, height, 2160)};
+  // Shrunk in the same shape, as the scene picture is: a span stays a span.
+  const anispaper::PictureSize size =
+      anispaper::pictureSize(qMax(64, width), qMax(64, height), 0, 0);
+  return {qMax(64, size.width), qMax(64, size.height)};
 }
 
 QString normalizedScaleModeSpec(const QString &value) {
@@ -42,10 +47,19 @@ QImage scaledImage(const QImage &source, int width, int height,
     return result;
   }
 
-  const Qt::AspectRatioMode aspect =
-      mode == QStringLiteral("fit") ? Qt::KeepAspectRatio
-                                    : Qt::KeepAspectRatioByExpanding;
-  const QImage scaled = source.scaled(target, aspect, Qt::SmoothTransformation);
+  if (mode != QStringLiteral("fit")) {
+    // Crop first, then scale: scaling first would allocate far more than the
+    // target for a square preview on a wide span.
+    const QSize crop = target.scaled(source.size(), Qt::KeepAspectRatio)
+                           .expandedTo(QSize(1, 1));
+    return source
+        .copy((source.width() - crop.width()) / 2,
+              (source.height() - crop.height()) / 2, crop.width(), crop.height())
+        .scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+        .convertToFormat(QImage::Format_RGBA8888);
+  }
+  const QImage scaled =
+      source.scaled(target, Qt::KeepAspectRatio, Qt::SmoothTransformation);
   QPainter painter(&result);
   painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
   painter.drawImage((target.width() - scaled.width()) / 2,

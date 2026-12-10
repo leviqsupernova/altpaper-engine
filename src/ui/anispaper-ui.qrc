@@ -1,7 +1,7 @@
 <RCC>
   <qresource prefix="/ui">
-    <file alias="Main.qml">qml/Main.qml</file>
     <file alias="index.html">web/index.html</file>
+    <file alias="logic.js">web/logic.js</file>
     <file alias="bridge.js">web/bridge.js</file>
   </qresource>
   <qresource prefix="/">

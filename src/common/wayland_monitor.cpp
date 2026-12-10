@@ -241,11 +241,16 @@ QString graphicalSessionType() {
 }
 
 // ANISPAPER_TEST_OUTPUTS="NAME:WxH+X+Y,..." replaces the real screens in a
-// disposable daemon.
+// disposable daemon.  "@/path" reads that list from a file on every call, so a
+// test can plug and unplug screens.
 static QJsonArray testOutputs() {
   QJsonArray result;
-  const QStringList entries = qEnvironmentVariable("ANISPAPER_TEST_OUTPUTS")
-                                  .split(QLatin1Char(','), Qt::SkipEmptyParts);
+  QString spec = qEnvironmentVariable("ANISPAPER_TEST_OUTPUTS");
+  if (spec.startsWith(QLatin1Char('@'))) {
+    QFile file(spec.mid(1));
+    spec = file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).trimmed() : QString();
+  }
+  const QStringList entries = spec.split(QLatin1Char(','), Qt::SkipEmptyParts);
   for (const QString &entry : entries) {
     const qsizetype colon = entry.indexOf(QLatin1Char(':'));
     int w = 0, h = 0, x = 0, y = 0;

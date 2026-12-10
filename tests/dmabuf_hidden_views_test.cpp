@@ -9,6 +9,10 @@
 #include <QTemporaryDir>
 
 #include <sys/mman.h>
+#include <unistd.h>
+
+#include <string>
+#include <vector>
 
 #include <cstdio>
 
@@ -75,23 +79,20 @@ struct View {
     ++drawn;
   }
 };
-}  // namespace
-
-int main(int argc, char **argv) {
-  QTemporaryDir runtime;
-  qputenv("XDG_RUNTIME_DIR", runtime.path().toLocal8Bit());
-  QCoreApplication app(argc, argv);
-
-  const std::string childPath = dmabuf::socketPath("producer-1");
+// `count` views of one output; all but the last stop drawing, one refresh
+// apart, so each stopped one last drew a different buffer.
+int run(int count) {
+  const QString name = QStringLiteral("TEST-%1").arg(count);
+  const std::string childPath = dmabuf::socketPath("producer-" + std::to_string(count));
   dmabuf::Server child;
   CHECK(child.listen(childPath));
   child.setBuffers(fakeBuffers());
-  DmabufRelay relay(QStringLiteral("TEST-1"));
+  DmabufRelay relay(name);
   CHECK(relay.setProducer(QString::fromStdString(childPath)));
 
-  View views[3];
+  std::vector<View> views(count);
   for (View &view : views) {
-    view.socket = dmabuf::connectTo(dmabuf::socketPath("TEST-1"));
+    view.socket = dmabuf::connectTo(dmabuf::socketPath(name.toStdString()));
     CHECK(view.socket >= 0);
     dmabuf::signal(view.socket, dmabuf::kNeedCpu, 0);
   }
@@ -111,18 +112,38 @@ int main(int argc, char **argv) {
   };
 
   for (int i = 0; i < 10; ++i) tick();
-  CHECK(views[2].drawn >= 8);
+  CHECK(views.back().drawn >= 8);
 
-  // Two views stop drawing one refresh apart, so they keep different buffers.
-  views[0].drawing = false;
-  tick();
-  views[1].drawing = false;
+  for (int i = 0; i + 1 < count; ++i) {
+    views[i].drawing = false;
+    tick();
+  }
   for (int i = 0; i < 10; ++i) tick();
 
-  const int before = views[2].drawn;
+  const int before = views.back().drawn;
   for (int i = 0; i < 30; ++i) tick();
-  std::fprintf(stderr, "visible view drew %d of 30 frames with two stopped views\n",
-               views[2].drawn - before);
-  CHECK(views[2].drawn - before >= 25);
+  std::fprintf(stderr, "visible view drew %d of 30 frames with %d stopped views\n",
+               views.back().drawn - before, count - 1);
+  CHECK(views.back().drawn - before >= 25);
+
+  // Every view comes back: all of them draw again.
+  for (View &view : views) view.drawing = true;
+  for (int i = 0; i < 5; ++i) tick();
+  std::vector<int> again;
+  for (const View &view : views) again.push_back(view.drawn);
+  for (int i = 0; i < 10; ++i) tick();
+  for (int i = 0; i < count; ++i) CHECK(views[i].drawn - again[i] >= 8);
+  for (View &view : views) ::close(view.socket);
+  return 0;
+}
+}  // namespace
+
+int main(int argc, char **argv) {
+  QTemporaryDir runtime;
+  qputenv("XDG_RUNTIME_DIR", runtime.path().toLocal8Bit());
+  QCoreApplication app(argc, argv);
+  for (int count = 3; count <= 4; ++count) {
+    if (const int failed = run(count)) return failed;
+  }
   return 0;
 }

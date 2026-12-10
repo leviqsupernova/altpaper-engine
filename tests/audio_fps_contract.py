@@ -42,7 +42,9 @@ require('applyPlayback' in RENDERER,
         "renderer contract is missing live volume/FPS applyPlayback")
 require('setPlaybackOptions' in DAEMON,
         "daemon settings.set does not push live volume/FPS to renderers")
-MAIN = (ROOT / "src/ui/qml/Main.qml").read_text(encoding="utf-8")
-require('volumePercent' in MAIN and 'fpsCap' in MAIN,
+BRIDGE = (ROOT / "src/ui/web/bridge.js").read_text(encoding="utf-8")
+INDEX = (ROOT / "src/ui/web/index.html").read_text(encoding="utf-8")
+require('client.volumePercent = ' in BRIDGE and 'client.fpsCap = ' in BRIDGE and
+        'id="volR"' in INDEX and 'id="fpsR"' in INDEX,
         "Qt UI does not expose volume and FPS controls")
 print("audio_fps_contract: audio enabled, scene volume, web autoplay and 60 FPS defaults present")
