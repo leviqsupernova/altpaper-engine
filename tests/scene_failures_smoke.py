@@ -218,11 +218,20 @@ void main () {
     return renders, None
 
 
+def case_hidden_group(root):
+    # A green layer, which turns the red texture black, inside a hidden group.
+    group = {"id": 5, "name": "group", "visible": False}
+    child = image(2, parent=5, color="0.0 1.0 0.0", origin="0 0 0")
+    project(root, objects=[image(1), {**group, "origin": "128 128 0"}, child])
+    return renders, None
+
+
 CASES = {"plain": case_plain, "missing-composite": case_missing_composite,
          "untextured-particle": case_untextured_particle,
          "trailing-comma": case_trailing_comma, "filename-case": case_filename_case,
          "scripted-value": case_scripted_value,
-         "sloppy-annotations": case_sloppy_annotations}
+         "sloppy-annotations": case_sloppy_annotations,
+         "hidden-group": case_hidden_group}
 
 
 def main():
