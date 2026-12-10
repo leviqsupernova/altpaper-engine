@@ -55,6 +55,8 @@ upstream fix as of upstream `a0ddce5` (2026-10-29):
   value instead of writing null (black layers).
 - `CObject.{h,cpp}`, `CScene.cpp`: a hidden group
   hides its children.
+- `Object.h`, `ObjectParser.cpp`, `CImage.cpp`: a solid layer authored with
+  `"size": "0 0"` draws nothing instead of filling the scene.
 - `CPass.{h,cpp}`, `GLSLContext.cpp`, new `Shaders/ShaderLog.h`: one log line
   per failed shader; the full log and source only with `ANISPAPER_SCENE_DEBUG`.
 
@@ -70,6 +72,8 @@ Known gaps (not fixed):
   A layer whose authored value is off screen stays there: 3440956853 (particle
   positions come from scripts) is black. The earlier null write happened to put
   such layers in a corner.
+  For the same reason placeholders that scripts would move or hide show where
+  the editor left them (2938612768 album art and bar).
 - Perspective (3D) scenes are not supported; `wallpaper.apply` refuses them.
 - Text: `CText.cpp` draws one glyph per byte, so non-ASCII text is garbled
   (3640636861, where most panel text is also missing).

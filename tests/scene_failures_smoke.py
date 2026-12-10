@@ -226,13 +226,28 @@ def case_broken_shader(root):
                         and log.count("Shader flat (fragment) failed to compile:") == 1)
 
 
+def case_empty_solid_layer(root):
+    # A script holder: a solid layer sized "0 0" has no area, so it draws nothing.
+    solid = {"passes": [{"shader": "solid", "textures": [], "blending": "normal",
+                         "cullmode": "nocull", "depthtest": "disabled",
+                         "depthwrite": "disabled"}]}
+    holder = image(2, image="models/solid.json", size="0 0", color="0.0 1.0 0.0")
+    project(root, objects=[image(1), holder],
+            files={"models/solid.json": {"material": "materials/solid.json", "solidlayer": True},
+                   "materials/solid.json": solid,
+                   "shaders/solid.vert": VERT,
+                   "shaders/solid.frag": "uniform vec3 g_Color;\n"
+                                         "void main () { out_FragColor = vec4 (g_Color, 1.0); }\n"})
+
+
 CASES = {"plain": case_plain, "missing-composite": case_missing_composite,
          "untextured-particle": case_untextured_particle,
          "trailing-comma": case_trailing_comma, "filename-case": case_filename_case,
          "scripted-value": case_scripted_value,
          "sloppy-annotations": case_sloppy_annotations,
          "hidden-group": case_hidden_group,
-         "broken-shader": case_broken_shader}
+         "broken-shader": case_broken_shader,
+         "empty-solid-layer": case_empty_solid_layer}
 
 
 def main():
