@@ -72,8 +72,9 @@ SVG = ("<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'>"
 
 
 @contextlib.contextmanager
-def web_child(binary, page, env, size=(640, 360), properties=None, stderr=subprocess.DEVNULL):
-    """A renderer child showing `page`, killed after 30 s whatever happens."""
+def web_child(binary, page, env, size=(640, 360), properties=None, stderr=subprocess.DEVNULL,
+              seconds=30):
+    """A renderer child showing `page`, killed after `seconds` whatever happens."""
     command = [binary, "--renderer-child", "--type", "web", "--file", str(page),
                "--width", str(size[0]), "--height", str(size[1]), "--fps", "10", "--volume", "0",
                "--speed", "1", "--loop", "1", "--output", "TEST-NONE"]
@@ -81,7 +82,7 @@ def web_child(binary, page, env, size=(640, 360), properties=None, stderr=subpro
         command += ["--properties-file", str(properties)]
     child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=stderr, env=env)
-    watchdog = threading.Timer(30, child.kill)
+    watchdog = threading.Timer(seconds, child.kill)
     watchdog.start()
     try:
         yield child
