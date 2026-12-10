@@ -8,7 +8,7 @@ wallpaper): a disposable daemon with made-up screens that a test can unplug.
 Mode switches with a wallpaper running (leaked fds, /dev/shm objects, child
 processes), a renderer crash in span, screens unplugged and plugged back, apply
 and stop with "*" and a real name, a failed shared start, daemon restart."""
-import base64, glob, io, json, os, shutil, signal, socket, subprocess, sys, tempfile, time
+import base64, glob, hashlib, io, json, os, shutil, signal, socket, subprocess, sys, tempfile, time
 from PIL import Image, ImageStat
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -29,6 +29,8 @@ LIVE = os.environ["STRESS_LIVE"]
 WALL = sys.argv[1] if len(sys.argv) > 1 else "steam:1087876683"
 rt = tempfile.mkdtemp(prefix="anis-stress-", dir="/tmp"); os.chmod(rt, 0o700)
 cfg = rt + "/config"; os.makedirs(cfg)
+# bridgeShmName(): a private runtime dir gets its own names in machine-wide /dev/shm.
+BRIDGES = "anispaper-" + hashlib.md5(rt.encode()).hexdigest()[:8] + "-"
 screens_file = rt + "/screens"
 TWO = "STRESS-A:2560x1440+0+0,STRESS-B:1920x1080+2560+0"
 env = dict(os.environ, XDG_RUNTIME_DIR=rt, XDG_CONFIG_HOME=cfg, QT_QPA_PLATFORM="offscreen",
@@ -98,7 +100,7 @@ def descendants(pid):
 
 def snapshot():
     kids = descendants(daemon.pid)
-    shm = sorted(n for n in os.listdir("/dev/shm") if n.startswith("anispaper-STRESS") or n == "anispaper-_"
+    shm = sorted(n for n in os.listdir("/dev/shm") if n.startswith(BRIDGES)
                  or any(n == f"anispaper-scene-{pid}" for pid, _ in kids))
     return {"children": len(kids), "zombies": sum(s == "Z" for _, s in kids),
             "fds": len(os.listdir(f"/proc/{daemon.pid}/fd")), "shm": shm}

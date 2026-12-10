@@ -2,6 +2,7 @@
 """F3 bridge integration: daemon producer plus the real QML image provider."""
 
 import base64
+import hashlib
 import json
 import os
 import pathlib
@@ -140,8 +141,11 @@ def main():
         shutil.copy2(DAEMON, daemon_binary)
         smoke_binary.chmod(0o700)
         daemon_binary.chmod(0o700)
-        smoke = subprocess.run([str(smoke_binary)], check=False,
-                               capture_output=True, text=True)
+        # Its bridge names are fixed: a private runtime dir keeps them apart
+        # from a run in another checkout (bridgeShmName()).
+        (root / "smoke-runtime").mkdir(mode=0o700)
+        smoke = subprocess.run([str(smoke_binary)], check=False, capture_output=True, text=True,
+                               env=dict(os.environ, XDG_RUNTIME_DIR=str(root / "smoke-runtime")))
         require(smoke.returncode == 0,
                 "QQuickView plugin smoke failed:\n" + smoke.stdout + smoke.stderr)
         vdf = write_fixture(root)
@@ -177,9 +181,9 @@ def main():
                                    stderr=open(root / "daemon.log", "w"))
         daemon_log = root / "daemon.log"
         rpc = None
-        # /dev/shm is machine-wide: a run in another checkout must not share it.
-        output = f"F3/Bridge: Test {os.getpid()}"
-        shm_name = f"anispaper-F3_Bridge__Test_{os.getpid()}"
+        # /dev/shm is machine-wide: the daemon's private runtime dir scopes it.
+        output = "F3/Bridge: Test"
+        shm_name = f"anispaper-{hashlib.md5(str(runtime).encode()).hexdigest()[:8]}-F3_Bridge__Test"
         shm_path = pathlib.Path("/dev/shm") / shm_name
         try:
             wait_for("daemon socket", lambda: runtime.joinpath("anispaper.sock")

@@ -10,7 +10,7 @@ proof viewers in a private virtual KWin, checked pixel by pixel.
 The wallpaper must be a 1920x1080 scene, or one of two web pages made here:
 web-fixed (a 1200x900 page) and web-window (a page that sizes itself to the
 window).  Pictures are left in <picture-dir>."""
-import base64, io, json, os, shutil, socket, subprocess, sys, tempfile, time
+import base64, hashlib, io, json, os, shutil, socket, subprocess, sys, tempfile, time
 from PIL import Image, ImageChops, ImageStat
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -45,6 +45,8 @@ rt = tempfile.mkdtemp(prefix="anis-e2e-", dir="/tmp"); os.chmod(rt, 0o700)
 cfg = rt + "/config"; os.makedirs(cfg)
 os.makedirs(OUT, exist_ok=True)
 base = dict(os.environ, XDG_RUNTIME_DIR=rt, XDG_CONFIG_HOME=cfg)
+# bridgeShmName(): a private runtime dir gets its own names in machine-wide /dev/shm.
+BRIDGE = "/dev/shm/anispaper-" + hashlib.md5(rt.encode()).hexdigest()[:8] + "-"
 base.pop("WAYLAND_DISPLAY", None)
 if WEB:
     os.makedirs(rt + "/walls/page"); os.makedirs(cfg + "/anispaper")
@@ -175,10 +177,10 @@ try:
                     failed.append(f"{tag} {name} placeholder"); print("FAIL", tag, name, "no picture of", size, status["width"], status["height"], status["frameNo"], flush=True)
                 if WEB and renderers(r)[source].get("pageSize") != (list(FIXED) if WEB == "web-fixed" else None):
                     failed.append(f"{tag} pageSize"); print("FAIL", tag, "pageSize", renderers(r)[source].get("pageSize"), flush=True)
-                shm = open("/dev/shm/anispaper-" + ("_" if source == "*" else source), "rb").read()
+                shm = open(BRIDGE + ("_" if source == "*" else source), "rb").read()
                 w, h = status["width"], status["height"]
                 preview(r, name)  # forces a CPU readback of the frozen frame
-                shm = open("/dev/shm/anispaper-" + ("_" if source == "*" else source), "rb").read()
+                shm = open(BRIDGE + ("_" if source == "*" else source), "rb").read()
                 picture = Image.frombytes("RGBA", (w, h), shm[32:32 + w * h * 4]).convert("RGB")
                 native = (w, h)
                 if WEB: check_marks(f"{tag} {name}", picture)

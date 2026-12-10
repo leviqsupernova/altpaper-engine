@@ -12,6 +12,7 @@
 #include <cstring>
 #include <limits>
 
+#include <QCryptographicHash>
 #include <QPainter>
 
 namespace {
@@ -92,7 +93,15 @@ QString sanitizeBridgeOutput(const QString &output) {
 }
 
 QString bridgeShmName(const QString &output) {
-  return QStringLiteral("/anispaper-") + sanitizeBridgeOutput(output);
+  // Test daemons in parallel checkouts replaced each other's bridges.
+  const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
+  QString scope;
+  if (!runtime.isEmpty() && runtime != QStringLiteral("/run/user/%1").arg(::getuid())) {
+    scope = QString::fromLatin1(
+                QCryptographicHash::hash(runtime.toUtf8(), QCryptographicHash::Md5).toHex().left(8)) +
+            QLatin1Char('-');
+  }
+  return QStringLiteral("/anispaper-") + scope + sanitizeBridgeOutput(output);
 }
 
 FrameBridge::~FrameBridge() { close(); }
