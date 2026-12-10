@@ -121,6 +121,12 @@ class LoggingPage final : public QWebEnginePage {
   using QWebEnginePage::QWebEnginePage;
 
  protected:
+  // Nobody can answer a dialog on a wallpaper, and a modal one stops the page.
+  void javaScriptAlert(const QUrl &, const QString &) override {}
+  bool javaScriptConfirm(const QUrl &, const QString &) override { return false; }
+  bool javaScriptPrompt(const QUrl &, const QString &, const QString &, QString *) override {
+    return false;
+  }
   void javaScriptConsoleMessage(JavaScriptConsoleMessageLevel level,
                                 const QString &message, int lineNumber,
                                 const QString &sourceID) override {
