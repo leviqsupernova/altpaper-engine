@@ -156,6 +156,10 @@ def check(binary, measure, dbus):
         (root / "rt").chmod(0o700)
         dpms = root / "drm" / ("card0-" + OUTPUT) / "dpms"
         dpms.write_text("On\n")
+        unplugged = root / "drm" / ("card1-" + OUTPUT)
+        unplugged.mkdir()
+        (unplugged / "status").write_text("disconnected\n")
+        (unplugged / "dpms").write_text("Off\n")
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
                         "testsrc=size=1280x720:rate=30:duration=4", "-pix_fmt", "yuv420p",
                         str(root / "walls/video/clip.mp4")], check=True)
@@ -234,6 +238,15 @@ def check(binary, measure, dbus):
                         and s.get("hasFrame") and s.get("pauseReason") == "user")
             time.sleep(2)
             require(cpu_percent(daemon.status()["pid"]) < 3, "applied while paused but still running")
+            daemon.set(paused=False)
+
+            # A web page applied while paused still gets its picture first.
+            daemon.set(paused=True)
+            daemon.call("wallpaper.apply", {"id": ids["pause web"], "output": OUTPUT})
+            daemon.wait("paused web apply", lambda s: s.get("wallpaperId") == ids["pause web"]
+                        and s.get("hasFrame") and not s.get("fallback"), 20)
+            time.sleep(5)
+            require(cpu_percent(daemon.status()["pid"]) < 1.0, "web applied while paused still runs")
             daemon.set(paused=False)
 
             bus_call("setCoveredOutputs", "SOME-OTHER")

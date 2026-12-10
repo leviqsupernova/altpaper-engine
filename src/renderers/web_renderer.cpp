@@ -781,13 +781,19 @@ void WebRenderer::pause() {
   if (!running_ || paused_) {
     return;
   }
-  if (fallback_ && loadClock_.isValid() && loadClock_.elapsed() <= kBootGraceMs) {
+  // The clock starts when the page has loaded.
+  if (fallback_ && (!loadClock_.isValid() || loadClock_.elapsed() <= kBootGraceMs)) {
     pausePending_ = true;
     return;
   }
   pausePending_ = false;
   paused_ = true;
   frameTimer_.stop();
+  // Leave the held picture in shared memory too, for a reader that falls back.
+  if (publisher_.active()) {
+    snapshotPending_ = true;
+    window_->update();
+  }
   if (!view_ || !view_->page()) return;
   // Freezing stops the page's timers, rAF and compositing; it needs the page
   // hidden first.  The script runs before the freeze takes hold.
@@ -817,7 +823,8 @@ void WebRenderer::resume() {
         "document.querySelectorAll('audio,video').forEach(e=>{"
         "if(e.__anispaperHeld){e.__anispaperHeld=false;e.play().catch(()=>{})}})"));
   }
-  applyMediaVolume();
+  // Volume may have changed meanwhile; only what pause() stopped plays again.
+  applyMediaVolume(false);
   frameTimer_.start(qMax(1, 1000 / qBound(1, spec_.fps, 60)));
   if (window_) window_->update();
 }
@@ -1094,13 +1101,14 @@ void WebRenderer::injectScripts() {
   insert(QStringLiteral("anispaper-we-properties"), propertiesScript_);
 }
 
-void WebRenderer::applyMediaVolume() {
+void WebRenderer::applyMediaVolume(bool play) {
   if (!view_ || !view_->page()) return;
   view_->page()->setAudioMuted(spec_.volume <= 0.0);
   if (spec_.volume > 0.0 && !paused_) {
     view_->page()->runJavaScript(
         QStringLiteral("document.querySelectorAll('audio,video').forEach(e=>{"
-                       "e.volume=%1;e.muted=false;e.play().catch(()=>{})})")
-            .arg(QString::number(spec_.volume, 'f', 3)));
+                       "e.volume=%1;e.muted=false;%2})")
+            .arg(QString::number(spec_.volume, 'f', 3),
+                 play ? QStringLiteral("e.play().catch(()=>{})") : QString()));
   }
 }

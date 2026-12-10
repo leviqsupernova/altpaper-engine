@@ -320,6 +320,8 @@ void VideoRenderer::pause() {
   // mpv freezes on its pause property; the frame timer stays armed so the
   // watchdog still observes renderer liveness while nothing is decoded.
   mpv_set_property_string(mpv_, "pause", "yes");
+  // Leave the held picture in shared memory too, for a reader that falls back.
+  if (publisher_.active()) snapshotFrame();
 }
 
 void VideoRenderer::resume() {

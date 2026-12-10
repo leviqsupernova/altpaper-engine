@@ -866,6 +866,7 @@ int main (int argc, char* argv []) {
 
         // A paused scene still needs its first picture.
         const auto held = [&] { return g_paused.load () && submitSeq >= 3; };
+        bool heldInShm = false;
         app.setFrameCallback ([&] (WallpaperApplication& application) {
             g_profiler.begin (StageProfiler::Clock::now ());
             constexpr int kWarmupFrames = 10;
@@ -919,8 +920,12 @@ int main (int argc, char* argv []) {
                 }
             }
             if (held ()) {
+                // Leave the held picture in shared memory too, once.
+                if (useDmabuf && !heldInShm) readbackNow (application, width, height, ++submitSeq);
+                heldInShm = true;
                 return;
             }
+            heldInShm = false;
             const int targetFps = ::std::clamp (g_targetFps.load (), 1, 60);
             static auto lastCapture = StageProfiler::Clock::time_point {};
             const auto now = StageProfiler::Clock::now ();

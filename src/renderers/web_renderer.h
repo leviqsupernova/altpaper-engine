@@ -52,7 +52,7 @@ class WebRenderer final : public Renderer {
   void activateFallback(const QString &reason);
   QImage placeholderFrame(const QString &reason) const;
   void injectScripts();
-  void applyMediaVolume();
+  void applyMediaVolume(bool play = true);
 
   std::unique_ptr<QWebEngineProfile> profile_;
   std::unique_ptr<QWebEngineView> view_;

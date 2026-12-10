@@ -101,4 +101,5 @@ same build with and without `ANISPAPER_SCENE_NO_DMABUF=1`, viewer in a private
 `status.get` reports `paused`, `pauseReason` and `framePath` per output.  A
 paused video stops decoding, a scene stops drawing, a web page is frozen; the
 last picture stays and `preview.frame` still answers.  The KWin script must be
-updated together with the daemon to report maximised windows.
+updated together with the daemon to report maximised windows; its old
+`IncludeMaximized` option is gone, use `pauseOnMaximized`.

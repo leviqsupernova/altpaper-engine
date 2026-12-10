@@ -448,6 +448,9 @@ bool screenOff(const QString &output) {
                                             QStringLiteral("/sys/class/drm"));
   for (const QString &connector :
        QDir(root).entryList({QStringLiteral("card*-") + output}, QDir::Dirs)) {
+    // A second GPU has a connector of the same name, unplugged and "Off".
+    QFile plugged(root + QLatin1Char('/') + connector + QStringLiteral("/status"));
+    if (plugged.open(QIODevice::ReadOnly) && plugged.readAll().trimmed() != "connected") continue;
     QFile dpms(root + QLatin1Char('/') + connector + QStringLiteral("/dpms"));
     if (dpms.open(QIODevice::ReadOnly) && dpms.readAll().trimmed() == "Off") return true;
   }
