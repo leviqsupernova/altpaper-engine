@@ -10,78 +10,62 @@ cmake --build build-live -j"$(nproc)"
 ARCHIVE="$(tools/live-upgrade.sh backup build-live)" && echo "$ARCHIVE" &&
 tools/live-upgrade.sh install "$ARCHIVE" build-live &&
 systemctl --user daemon-reload &&
-systemctl --user restart anispaper.service plasma-plasmashell.service
+systemctl --user restart anispaper.service &&
+systemctl --user restart plasma-plasmashell.service
 ```
 
-## Rollback
-
-`backup` leaves a copy of the script next to the archive, so this works without
-the checkout. Replace `<timestamp>` with the directory `backup` printed:
-
-```sh
-systemctl --user stop anispaper.service; d=~/.local/share/anispaper/backups/<timestamp>; "$d/live-upgrade.sh" rollback "$d/backup.tar" && systemctl --user daemon-reload && systemctl --user start anispaper.service && systemctl --user restart plasma-plasmashell.service
-```
-
-The config goes back too: the upgraded daemon rewrites `wallpapers.json` as
-version 3, which the older daemon ignores. The version 3 copy is kept in
-`<timestamp>/config-replaced.*/`.
-
-`tools/live-upgrade-test.sh build-live` runs backup, install and rollback in a
-temporary HOME copied from the real install.
+`backup` prints the archive path, `~/.local/share/anispaper/backups/<time>.XXXX/backup.tar`.
+`install` refuses, and changes nothing, when anything in the backup changed
+or appeared since (the running daemon may rewrite `wallpapers.json`): run
+`backup` again. If the install itself fails part way (a full disk, a killed
+cmake), it restores the backup before it exits with an error, so the chain
+stops with the old version in place.
 
 ## After the install
 
 What a Plasma 6 Wayland desktop still needs once the files are in place. The
 script does none of this.
 
-### 1. Reload and restart, in this order
+### 1. The restarts in the block above
+
+plasmashell must restart: it still has the old `libanispaperframeprovider.so`
+loaded. The daemon is restarted first, as the script prints it; a view that
+starts earlier still picks up the layout file
+(`$XDG_RUNTIME_DIR/anispaper-layout.json`) when it appears. KWin is not
+restarted. `anispaper.service` needs no `enable`: the unit stays at
+`~/.local/share/systemd/user/anispaper.service`, where the enabled link in
+`~/.config/systemd/user/graphical-session.target.wants/` points. Close a running
+`anis-paper-ui` and open it again.
+
+### 2. The KWin script
+
+`anispaper-fullscreen` reports fullscreen and maximized windows so wallpapers can
+pause. `cmake --install` copies it to `~/.local/share/kwin/scripts/` but does not
+enable it, and neither does the daemon. Check, after the daemon is up:
 
 ```sh
-systemctl --user daemon-reload
-systemctl --user restart anispaper.service
-systemctl --user restart plasma-plasmashell.service
+qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded anispaper-fullscreen
 ```
 
-The daemon goes first so the new view finds the new layout file
-(`$XDG_RUNTIME_DIR/anispaper-layout.json`). plasmashell must restart: it still
-has the old `libanispaperframeprovider.so` loaded. KWin is not restarted.
-`anispaper.service` needs no `enable`: it is enabled through
-`~/.config/systemd/user/graphical-session.target.wants/`, which the install does
-not change. Close a running `anis-paper-ui` and open it again.
-
-### 2. Enable the KWin script
-
-`cmake --install` copies `anispaper-fullscreen` to
-`~/.local/share/kwin/scripts/` but does not enable it, and neither does the
-daemon. Check with:
+On this desktop, with the old version installed, it prints `false` and nothing in
+`kwinrc` enables it. If it prints `false`, enable it:
 
 ```sh
-kreadconfig6 --file kwinrc --group Plugins --key anispaper-fullscreenEnabled
-busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting isScriptLoaded s anispaper-fullscreen
+kwriteconfig6 --file kwinrc --group Plugins --key anispaper-fullscreenEnabled true && qdbus6 org.kde.KWin /KWin reconfigure
 ```
 
-On this desktop, with the old version installed, the key is unset and the script
-is not loaded (`b false`). Without it nothing pauses under fullscreen or
-maximised windows. To enable it, after the daemon is up:
+If it prints `true`, KWin still runs the old `main.js` until it is reloaded:
 
 ```sh
-kwriteconfig6 --file kwinrc --group Plugins --key anispaper-fullscreenEnabled true
-qdbus6 org.kde.KWin /KWin reconfigure
+qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript anispaper-fullscreen && qdbus6 org.kde.KWin /KWin reconfigure
 ```
 
-KWin rereads `kwinrc` on reconfigure and loads newly enabled scripts. A script
-that is already loaded keeps its old code, so on a later upgrade unload it first:
+Neither `rollback` nor a failed install touches `kwinrc`. After a rollback, if the
+script was enabled before the upgrade, reload it with the last command. If you
+enabled it for this upgrade, disable it again:
 
 ```sh
-busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting unloadScript s anispaper-fullscreen
-qdbus6 org.kde.KWin /KWin reconfigure
-```
-
-`rollback` does not touch `kwinrc`. If you enabled the script, disable it again:
-
-```sh
-kwriteconfig6 --file kwinrc --group Plugins --key anispaper-fullscreenEnabled --delete
-qdbus6 org.kde.KWin /KWin reconfigure
+kwriteconfig6 --file kwinrc --group Plugins --key anispaper-fullscreenEnabled --delete && qdbus6 org.kde.KWin /KWin reconfigure
 ```
 
 ### 3. The desktop keeps pointing at the plugin
@@ -94,8 +78,8 @@ no `ScaleMode` stored), so nothing has to be reselected. The new QML reads only
 ### 4. QML cache
 
 No clearing needed. Qt recompiles a QML file whose modification time differs from
-the one in the cache, the install keeps the source file's time (different for
-every changed file here), and
+the one in the cache (`~/.cache/plasmashell/qmlcache`). The install gives each
+file its source's modification time (whole seconds), which differs for every changed file, and
 plasmashell is restarted.
 
 ### 5. Check that the wallpaper plays
@@ -135,3 +119,24 @@ status says the daemon produces frames, not that plasmashell draws them.
   default, including `pauseOnFullscreen: true` and `pauseOnMaximized: false`.
   Both pause rules need the KWin script above. The file is written only when a
   setting is changed.
+
+## Rollback
+
+`backup` leaves a copy of the script next to the archive, so this works without
+the checkout. Set `a` to the path `backup` printed (the newest is
+`ls -d ~/.local/share/anispaper/backups/*/ | tail -1`). Stop the daemon first:
+on exit it writes any pending state, as version 3, over the restored file.
+
+```sh
+a=~/.local/share/anispaper/backups/<time>.XXXX/backup.tar
+systemctl --user stop anispaper.service; "${a%/*}/live-upgrade.sh" rollback "$a" && systemctl --user daemon-reload && systemctl --user start anispaper.service && systemctl --user restart plasma-plasmashell.service
+```
+
+The config goes back too: the upgraded daemon rewrites `wallpapers.json` as
+version 3, which the older daemon ignores. The version 3 copy is kept in
+`<time>.XXXX/config-replaced.*/`. A backup whose files do not match the
+checksums taken at backup time is refused before anything is touched. For the
+KWin script see above.
+
+`tools/live-upgrade-test.sh build-live` runs backup, install and rollback in a
+temporary HOME copied from the real install, then tries to break them.
