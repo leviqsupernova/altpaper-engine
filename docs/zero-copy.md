@@ -19,7 +19,11 @@ the newest one is never handed back, so a late view can be given it. The engine
 announces a buffer only after a GPU fence says it is complete, which also keeps
 a scene heavier than the GPU from piling up unfinished work. A view in turn
 waits on a fence for its previous draw before releasing a buffer, so neither
-direction depends on the driver's implicit sync.
+direction depends on the driver's implicit sync. A view that gets a newer frame
+before drawing the last one (hidden, screen off, locked, or slower than the
+producer) releases its drawn buffer too, without a fence, so stopped views all
+hold the same single buffer and cannot starve the others
+(`src/plasma/view_frames.h`).
 
 Plasma on this setup uses Qt Quick's OpenGL RHI over EGL (Wayland).
 

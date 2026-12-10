@@ -217,8 +217,7 @@ void DmabufFrameItem::disconnectFromProducer() {
 void DmabufFrameItem::drop() {
   next_.reset();
   ring_.reset();
-  pending_ = {};
-  shown_ = {};
+  frames_ = {};
   setActive(false);
   update();
 }
@@ -244,8 +243,7 @@ void DmabufFrameItem::readSocket() {
       // The old picture stays up until the first frame of a new buffer set.
       if (next_ && next_->front().info.generation == info.generation) {
         ring_ = std::move(next_);
-        pending_ = {};
-        shown_ = {};
+        frames_ = {};
         const int width = static_cast<int>(ring_->front().info.width);
         const int height = static_cast<int>(ring_->front().info.height);
         if (width != width_ || height != height_) {
@@ -258,9 +256,8 @@ void DmabufFrameItem::readSocket() {
           info.index >= ring_->size()) {
         continue;
       }
-      // A frame that was never drawn is free again right away.
-      if (pending_.valid && pending_.index != info.index) reply(dmabuf::kRelease, pending_);
-      pending_ = {true, info.generation, info.index};
+      frames_.receive({true, info.generation, info.index},
+                      [this](const Frame &frame) { reply(dmabuf::kRelease, frame); });
       update();
     } else if (info.type == dmabuf::kEnd) {
       drop();
@@ -294,7 +291,7 @@ void DmabufFrameItem::fail() {
 
 QSGNode *DmabufFrameItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) {
   auto *node = static_cast<RingNode *>(oldNode);
-  if (!ring_ || (!pending_.valid && !shown_.valid)) {
+  if (!ring_ || (!frames_.pending.valid && !frames_.shown.valid)) {
     delete node;
     return nullptr;
   }
@@ -310,19 +307,17 @@ QSGNode *DmabufFrameItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
     node->source = ring_;
   }
 
-  if (pending_.valid) {
-    if (shown_.valid && shown_.index != pending_.index) {
+  if (frames_.pending.valid) {
+    frames_.draw([this](const Frame &frame) {
       waitForDraws();
-      reply(dmabuf::kRelease, shown_);
-    }
-    shown_ = pending_;
-    pending_ = {};
+      reply(dmabuf::kRelease, frame);
+    });
     if (!active_) {
       QMetaObject::invokeMethod(this, [this] { setActive(ring_ != nullptr); },
                                 Qt::QueuedConnection);
     }
   }
-  node->show(shown_.index);
+  node->show(frames_.shown.index);
   node->setRect(boundingRect());
   node->setSourceRect(QRectF(0, 0, width_, height_));
   node->setFiltering(QSGTexture::Linear);
