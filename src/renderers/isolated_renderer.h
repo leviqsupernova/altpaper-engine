@@ -32,6 +32,11 @@ class IsolatedRenderer final : public Renderer {
   qint64 processId() const override;
   double frameRate() const override;
   bool hasFrame() const override;
+  QSize fixedPageSize() const override;
+  bool setProperties(const RendererSpec &next, const QStringList &changed) override;
+  // For a replacement of a running renderer: its placeholders are dropped, so
+  // the picture on screen stays until it has a real one.
+  void dropPlaceholders();
   bool zeroCopy() const override { return relay_ && relay_->hasProducer(); }
   void applyPlayback(int fps, double volume) override;
 
@@ -93,6 +98,7 @@ class IsolatedRenderer final : public Renderer {
   bool running_ = false;
   bool stopRequested_ = false;
   bool fallback_ = false;
+  bool dropPlaceholders_ = false;
   bool fatalReported_ = false;
   bool waitingForSession_ = false;
   QString childFailure_;

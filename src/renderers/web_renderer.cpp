@@ -77,6 +77,8 @@ bool allowedLocalFile(const QUrl &url, const QString &rootPrefix,
   });
 }
 
+}  // namespace
+
 class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
  public:
   SandboxInterceptor(QString rootPrefix, QStringList granted, QObject *parent)
@@ -108,10 +110,15 @@ class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
     info.block(true);
   }
 
+  // Called on the UI thread, which is also where requests are intercepted.
+  void setGranted(const QStringList &granted) { granted_ = granted; }
+
  private:
   QString rootPrefix_;
   QStringList granted_;
 };
+
+namespace {
 
 // QWebEnginePage that mirrors page console output to a file when
 // ANISPAPER_WEB_CONSOLE=1.  Spina/boot failures otherwise die silently (the
@@ -213,6 +220,60 @@ QImage decodeDataUrl(const QString &dataUrl) {
   return image.convertToFormat(QImage::Format_RGBA8888);
 }
 
+// Without GBM (radeonsi before GFX9) a repaint after a still period can show an
+// old or unfinished buffer; animation does not, so a change repaints the whole
+// window for a while.
+bool staleRepaints() { return qgetenv("QTWEBENGINE_FORCE_USE_GBM") == "0"; }
+// Empty where no repaint is needed.
+QString repaintScript() {
+  return staleRepaints()
+             ? QStringLiteral("window.__anispaperRepaint&&window.__anispaperRepaint();")
+             : QString();
+}
+constexpr int kSettleChangeMs = 200;
+
+// A fixed-size page needs this long after load, and after a resize, to lay out.
+constexpr int kLayoutSettleMs = 250;
+// After the shrink that tests a box: pages often react to a resize late.
+constexpr int kResizeProbeMs = 700;
+// Published at the window's size if the page has not been measured by then.
+constexpr int kSizeDeadlineMs = 5000;
+
+// The box of a page that is one canvas, video, picture or painted block, as
+// [x, y, width, height]; null for anything else, which follows the window.
+const char kPageBoxScript[] = R"JS(
+(function(){
+  var body = document.body;
+  if (!body || getComputedStyle(document.documentElement).backgroundImage !== 'none'
+      || getComputedStyle(body).backgroundImage !== 'none') return null;
+  function media(n){ return /^(canvas|video|img|svg|object|embed|iframe)$/i.test(n.nodeName); }
+  function paints(n){
+    var s = getComputedStyle(n);
+    return s.backgroundImage !== 'none' || s.backgroundColor !== 'rgba(0, 0, 0, 0)';
+  }
+  function shown(n){
+    var s = getComputedStyle(n), r = n.getBoundingClientRect();
+    return s.visibility !== 'hidden' && +s.opacity > 0 && r.width > 1 && r.height > 1;
+  }
+  var e = body;
+  while (!media(e) && (e === body || !paints(e))) {
+    var kids = Array.prototype.filter.call(e.children, shown);
+    var text = Array.prototype.some.call(e.childNodes, function(n){
+      return n.nodeType === 3 && n.textContent.trim() !== '';
+    });
+    if (kids.length !== 1 || text) break;
+    e = kids[0];
+  }
+  if (e === body) return null;
+  var r = e.getBoundingClientRect();
+  return [r.left, r.top, r.width, r.height];
+})()
+)JS";
+
+bool sameSize(const QSize &a, const QSize &b) {
+  return qAbs(a.width() - b.width()) <= 1 && qAbs(a.height() - b.height()) <= 1;
+}
+
 // The canvas readback fallback needs the WebGL buffer kept between frames.
 // That changes what pages draw, so it is only forced where the fallback is used.
 // shortcut: a Wayland-platform child still forces it, so auto-clearing pages
@@ -284,6 +345,22 @@ const char kBootstrapScript[] = R"JS(
       }, 33);
     }
     audioListener = cb;
+  };
+  // Repaints all of the window for two seconds (see staleRepaints()).
+  let repaintUntil = 0, veil = null;
+  window.__anispaperRepaint = function(){
+    repaintUntil = performance.now() + 2000;
+    if(veil) return;
+    veil = document.createElement('div');
+    veil.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647';
+    document.documentElement.appendChild(veil);
+    let n = 0;
+    (function step(){
+      // A colour, not opacity: only a repaint redraws the tiles below.
+      veil.style.background = (++n & 1) ? 'rgba(0,0,0,0.004)' : 'rgba(1,1,1,0.004)';
+      if(performance.now() < repaintUntil) requestAnimationFrame(step);
+      else { veil.remove(); veil = null; }
+    })();
   };
   window.wallpaperRequestAnimationFrame = window.wallpaperRequestAnimationFrame
       || function(cb){ return window.requestAnimationFrame(cb); };
@@ -502,10 +579,10 @@ bool WebRenderer::start(QString *error) {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
   profile_->setPushServiceEnabled(false);
 #endif
-  auto *interceptor = new SandboxInterceptor(
+  interceptor_ = new SandboxInterceptor(
       canonicalDirPrefix(spec_.file),
       WallpaperProperties::grantedPaths(spec_.properties), profile_.get());
-  profile_->setUrlRequestInterceptor(interceptor);
+  profile_->setUrlRequestInterceptor(interceptor_);
   QObject::connect(profile_.get(), &QWebEngineProfile::downloadRequested, this,
                    [](QWebEngineDownloadRequest *download) {
                      if (download) download->cancel();
@@ -562,6 +639,7 @@ bool WebRenderer::start(QString *error) {
   settings->setAttribute(QWebEngineSettings::ErrorPageEnabled, false);
   settings->setAttribute(QWebEngineSettings::AutoLoadIconsForPage, false);
   settings->setAttribute(QWebEngineSettings::ScrollAnimatorEnabled, false);
+  settings->setAttribute(QWebEngineSettings::ShowScrollBars, false);
 
   injectScripts();
 
@@ -578,11 +656,18 @@ bool WebRenderer::start(QString *error) {
     }
     if (!ok) {
       activateFallback(QStringLiteral("web load failed"));
+      settleSize({});
       return;
     }
     applyMediaVolume();
     if (view_ && view_->page() && !propertiesScript_.isEmpty()) {
       view_->page()->runJavaScript(propertiesScript_);
+    }
+    // A page that paints once after loading must not be caught on an old buffer.
+    if (staleRepaints()) view_->page()->runJavaScript(repaintScript());
+    if (!measuring_) {  // a page that reloads is measured once
+      measuring_ = true;
+      QTimer::singleShot(kLayoutSettleMs, this, &WebRenderer::measurePage);
     }
   });
   view_->load(QUrl::fromLocalFile(QFileInfo(spec_.file).absoluteFilePath()));
@@ -600,9 +685,16 @@ bool WebRenderer::start(QString *error) {
   lastPushMs_ = 0;
   frameCount_ = 0;
   fpsEpochMs_ = QDateTime::currentMSecsSinceEpoch();
-  frame_ = placeholderFrame(QStringLiteral("ANISPAPER WEB"));
-  QTimer::singleShot(0, this, [this] { emit frameReady(frame_); });
-  frameTimer_.start(qMax(1, 1000 / qBound(1, spec_.fps, 60)));
+  frame_ = {};
+  sizeKnown_ = false;
+  measuring_ = false;
+  page_ = {};
+  // The page is measured and cut out with grab(), which Wayland cannot do.
+  if (!grabIsComplete()) {
+    settleSize({});
+  } else {
+    QTimer::singleShot(kSizeDeadlineMs, this, [this] { settleSize({}); });
+  }
   if (g_webProfiler.enabled) {
     // Page-rate probe: reads the pump loop's rAF tick counter every 5 s.
     // Tells whether the page itself renders at 60 Hz or is throttled.
@@ -639,6 +731,81 @@ bool WebRenderer::start(QString *error) {
     rafProbe->start();
   }
   return true;
+}
+
+void WebRenderer::whenSized(std::function<void()> then) {
+  if (sizeKnown_) {
+    then();
+  } else {
+    sized_ = std::move(then);
+  }
+}
+
+void WebRenderer::readPageBox(std::function<void(const QRect &)> then) {
+  if (sizeKnown_ || !view_ || !view_->page()) return;
+  QPointer<WebRenderer> self(this);
+  view_->page()->runJavaScript(
+      QString::fromUtf8(kPageBoxScript), [self, then](const QVariant &result) {
+        if (!self || self->sizeKnown_ || !self->view_) return;
+        const QVariantList box = result.toList();
+        then(box.size() == 4
+                 ? QRectF(box[0].toDouble(), box[1].toDouble(), box[2].toDouble(),
+                          box[3].toDouble())
+                       .toRect()
+                 : QRect());
+      });
+}
+
+// A page that follows the window fills whatever area it is given, so every fit
+// shows it the same.  One whose box keeps its size when the window changes is a
+// picture of that size, which the views can place.
+void WebRenderer::measurePage() {
+  readPageBox([this](const QRect &first) {
+    const QSize window(spec_.width, spec_.height);
+    // Small boxes are widgets on a page, not the page.
+    if (first.isEmpty() || sameSize(first.size(), window) ||
+        qint64(first.width()) * first.height() * 10 <
+            qint64(window.width()) * window.height()) {
+      settleSize({});
+      return;
+    }
+    view_->resize(window * 3 / 4);
+    QTimer::singleShot(kResizeProbeMs, this, [this, first, window] {
+      readPageBox([this, first, window](const QRect &second) {
+        const bool fixed = sameSize(first.size(), second.size());
+        // A page larger than the window needs a view that holds all of it.
+        const QSize room =
+            fixed ? window.expandedTo(QSize(qMax(first.width(), first.x() + first.width()),
+                                            qMax(first.height(), first.y() + first.height())))
+                        .boundedTo(QSize(3840, 2160))
+                  : window;
+        view_->resize(room);
+        QTimer::singleShot(kLayoutSettleMs, this, [this, fixed, room] {
+          readPageBox([this, fixed, room](const QRect &box) {
+            const QRect page = box.intersected(QRect(QPoint(0, 0), room));
+            settleSize(fixed && page.width() >= 64 && page.height() >= 64 ? page : QRect());
+          });
+        });
+      });
+    });
+  });
+}
+
+void WebRenderer::settleSize(const QRect &page) {
+  if (!running_ || sizeKnown_) return;
+  sizeKnown_ = true;
+  if (!page.isEmpty()) {
+    page_ = page;
+    spec_.width = page.width();
+    spec_.height = page.height();
+  } else if (view_) {
+    view_->resize(spec_.width, spec_.height);  // the deadline may cut a test short
+  }
+  if (frame_.isNull()) frame_ = placeholderFrame(QStringLiteral("ANISPAPER WEB"));
+  if (sized_) sized_();
+  sized_ = {};
+  QTimer::singleShot(0, this, [this] { emit frameReady(frame_); });
+  if (!paused_) frameTimer_.start(qMax(1, 1000 / qBound(1, spec_.fps, 60)));
 }
 
 void WebRenderer::startZeroCopy(std::function<void()> announce) {
@@ -696,7 +863,7 @@ void WebRenderer::paintUnder(unsigned int framebuffer, const QColor &color) {
 // Runs inside the scene graph's frame, with its context current.
 void WebRenderer::onComposite() {
   // Paused: nothing new is shared, but preview.frame is still answered.
-  if (!announce_ || (paused_ && !snapshotPending_)) return;
+  if (!announce_ || (paused_ && !snapshotPending_) || settlingChange()) return;
   const int interval = 1000 / qBound(1, spec_.fps, 60);
   const qint64 wait = shared_.isValid() ? interval - 3 - shared_.elapsed() : 0;
   const auto retry = [this](int after) {
@@ -735,9 +902,16 @@ void WebRenderer::onComposite() {
       gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, draw);
       gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
       gl->glDisable(GL_SCISSOR_TEST);
+      // page_ is in view coordinates, the framebuffer in device pixels.
+      const qreal ratio = window_->effectiveDevicePixelRatio();
+      const QRect page = page_.isEmpty()
+                             ? QRect(QPoint(0, 0), source)
+                             : QRectF(QPointF(page_.topLeft()) * ratio, QSizeF(page_.size()) * ratio)
+                                   .toRect();
       // The view is bottom-up; a shared buffer holds the top row first.
-      gl->glBlitFramebuffer(0, 0, source.width(), source.height(), 0, spec_.height,
-                            spec_.width, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+      gl->glBlitFramebuffer(page.x(), source.height() - page.y() - page.height(),
+                            page.x() + page.width(), source.height() - page.y(), 0,
+                            spec_.height, spec_.width, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
       paintUnder(target, window_->color());
       publisher_.endFrame();
       shared_.start();
@@ -779,11 +953,13 @@ void WebRenderer::stop() {
   underlay_.reset();
   window_ = nullptr;
   announce_ = {};
+  sized_ = {};
   if (view_) {
     view_->close();
     view_.reset();
   }
   profile_.reset();
+  interceptor_ = nullptr;
 }
 
 void WebRenderer::pause() {
@@ -853,14 +1029,15 @@ double WebRenderer::frameRate() const { return fps_; }
 void WebRenderer::applyPlayback(int fps, double volume) {
   Renderer::applyPlayback(fps, volume);
   applyMediaVolume();
-  if (running_ && !paused_) {
+  if (running_ && !paused_ && sizeKnown_) {
     frameTimer_.start(qMax(1, 1000 / qBound(1, spec_.fps, 60)));
   }
 }
 
 void WebRenderer::captureFrame() {
+  if (!sizeKnown_) return;
   if (pausePending_) pause();
-  if (!running_ || paused_ || !view_ || !view_->page()) {
+  if (!running_ || paused_ || !view_ || !view_->page() || settlingChange()) {
     return;
   }
   if (g_webProfiler.enabled) {
@@ -952,7 +1129,9 @@ bool WebRenderer::tryGrab() {
   }
   QElapsedTimer tGrab, tConv, tCheck;
   if (g_webProfiler.enabled) tGrab.start();
-  const QPixmap pixmap = view_->grab();
+  // Before the size is settled there is nothing to share (see captureFrame).
+  if (!sizeKnown_) return false;
+  const QPixmap pixmap = page_.isEmpty() ? view_->grab() : view_->grab(page_);
   if (g_webProfiler.enabled) {
     g_webProfiler.grabMs += tGrab.elapsed();
     tConv.start();
@@ -1085,31 +1264,70 @@ QImage WebRenderer::placeholderFrame(const QString &reason) const {
 
 void WebRenderer::injectScripts() {
   if (!view_ || !view_->page()) return;
-  auto insert = [this](const QString &name, const QString &source) {
-    if (source.isEmpty()) return;
-    QWebEngineScript script;
-    script.setName(name);
-    script.setInjectionPoint(QWebEngineScript::DocumentCreation);
-    script.setWorldId(QWebEngineScript::MainWorld);
-    script.setRunsOnSubFrames(false);
-    script.setSourceCode(source);
-    view_->page()->scripts().insert(script);
-  };
   if (!grabIsComplete()) {
-    insert(QStringLiteral("anispaper-keep-buffer"), QString::fromUtf8(kKeepBufferScript));
+    injectScript(QStringLiteral("anispaper-keep-buffer"), QString::fromUtf8(kKeepBufferScript));
   }
-  insert(QStringLiteral("anispaper-we-bootstrap"),
+  injectScript(QStringLiteral("anispaper-we-bootstrap"),
          QString::fromUtf8(kBootstrapScript));
   QFile channelFile(QStringLiteral(":/qtwebchannel/qwebchannel.js"));
   if (channelFile.open(QIODevice::ReadOnly)) {
-    insert(QStringLiteral("anispaper-qwebchannel"),
+    injectScript(QStringLiteral("anispaper-qwebchannel"),
            QString::fromUtf8(channelFile.readAll()));
   }
-  insert(QStringLiteral("anispaper-we-pump"),
+  injectScript(QStringLiteral("anispaper-we-pump"),
          QString::fromUtf8(kChannelPumpScript));
   // Built once: it lists the picked folders.
   propertiesScript_ = WallpaperProperties::applyUserPropertiesScript(spec_.properties);
-  insert(QStringLiteral("anispaper-we-properties"), propertiesScript_);
+  injectScript(QStringLiteral("anispaper-we-properties"), propertiesScript_);
+}
+
+// Runs `source` before the page's own scripts, replacing one of that name.
+void WebRenderer::injectScript(const QString &name, const QString &source) {
+  QWebEngineScriptCollection &scripts = view_->page()->scripts();
+  for (const QWebEngineScript &old : scripts.find(name)) scripts.remove(old);
+  if (source.isEmpty()) return;
+  QWebEngineScript script;
+  script.setName(name);
+  script.setInjectionPoint(QWebEngineScript::DocumentCreation);
+  script.setWorldId(QWebEngineScript::MainWorld);
+  script.setRunsOnSubFrames(false);
+  script.setSourceCode(source);
+  scripts.insert(script);
+}
+
+// As in Wallpaper Engine: the running page gets the changed properties.
+bool WebRenderer::setProperties(const RendererSpec &next, const QStringList &changed) {
+  // A fixed page may change size with it: restarted, so it is measured again.
+  if (!running_ || paused_ || !page_.isEmpty() || !view_ || !view_->page()) return false;
+  spec_.properties = next.properties;
+  interceptor_->setGranted(WallpaperProperties::grantedPaths(spec_.properties));
+  // For a reload, and for a page still loading.
+  propertiesScript_ = WallpaperProperties::applyUserPropertiesScript(spec_.properties);
+  injectScript(QStringLiteral("anispaper-we-properties"), propertiesScript_);
+  if (!loaded_) return true;
+  // Not restarted while it runs, or a dragged slider would never show.
+  if (staleRepaints() && !settlingChange()) changeClock_.start();
+  QJsonObject delta;
+  for (const QString &name : changed) delta.insert(name, spec_.properties.value(name));
+  const QByteArray json =
+      QJsonDocument(WallpaperProperties::applyUserPropertiesPayload(delta))
+          .toJson(QJsonDocument::Compact);
+  QPointer<WebRenderer> self(this);
+  view_->page()->runJavaScript(
+      QStringLiteral("(function(){const l=window.wallpaperPropertyListener;"
+                     "if(!l||typeof l.applyUserProperties!=='function')return false;"
+                     "const p=%1;Object.assign(window.__anispaperUserProperties||{},p);"
+                     "try{l.applyUserProperties(p)}catch(e){}"
+                     "%2return true;})()")
+          .arg(QString::fromUtf8(json), repaintScript()),
+      [self](const QVariant &taken) {
+        if (self && !taken.toBool()) emit self->restartNeeded();
+      });
+  return true;
+}
+
+bool WebRenderer::settlingChange() const {
+  return changeClock_.isValid() && changeClock_.elapsed() < kSettleChangeMs;
 }
 
 void WebRenderer::applyMediaVolume(bool play) {

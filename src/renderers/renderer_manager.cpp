@@ -258,6 +258,37 @@ if (Entry *existing = byOutput_.value(normalizedOutput, nullptr)) {
   return true;
 }
 
+bool RendererManager::setProperties(const QJsonObject &item, const QString &output,
+                                    const RendererOptions &options,
+                                    const QStringList &changed) {
+  Entry *entry = byOutput_.value(output, nullptr);
+  if (!entry || entry->safeMode) return false;
+  const double volume = entry->spec.volume;
+  entry->spec = makeSpec(item, output, options);
+  // Between two attempts of a crashing renderer the next one picks them up.
+  if (!entry->renderer) return true;
+  // A paused page runs no scripts: restart it to show the change.
+  if (entry->pauseReason.isEmpty() && entry->renderer->setProperties(entry->spec, changed)) {
+    // Only a new volume: applying one restarts media the page has paused.
+    if (entry->spec.volume != volume) {
+      entry->renderer->applyPlayback(entry->spec.fps, muted_ ? 0.0 : entry->spec.volume);
+    }
+  } else {
+    restartInPlace(entry);
+  }
+  return true;
+}
+
+void RendererManager::restartInPlace(Entry *entry) {
+  // Zero-copy views hold the last buffer themselves; this leaves the same
+  // picture in shared memory for the other readers.
+  if (entry->renderer) entry->renderer->lastFrame();
+  createRenderer(entry, false);
+  if (auto *isolated = qobject_cast<IsolatedRenderer *>(entry->renderer)) {
+    isolated->dropPlaceholders();
+  }
+}
+
 QJsonObject RendererManager::stop(const QString &output, const QString &reason) {
   const QString normalizedOutput = output.trimmed();
   const bool existed = byOutput_.contains(normalizedOutput);
@@ -776,6 +807,10 @@ void RendererManager::createRenderer(Entry *entry, bool staticFallback) {
     if (!relay) relay = new DmabufRelay(entry->output);
     isolated->setDmabufRelay(relay);
   }
+  // Queued: the signal comes from the renderer this replaces.
+  connect(renderer, &Renderer::restartNeeded, this, [this, entry, renderer] {
+    if (isCurrent(entry) && entry->renderer == renderer) restartInPlace(entry);
+  }, Qt::QueuedConnection);
   connect(renderer, &Renderer::fatal, this, [this, entry](const QString &reason) {
     handleFailure(entry, reason);
   });
@@ -1015,6 +1050,10 @@ QJsonObject RendererManager::statusFor(const Entry *entry) const {
                 entry->renderer && entry->renderer->zeroCopy() ? QStringLiteral("dmabuf")
                                                                : QStringLiteral("shm"));
   result.insert(QStringLiteral("bridge"), bridges_.statusFor(entry->output));
+  const QSize page = entry->renderer ? entry->renderer->fixedPageSize() : QSize();
+  if (!page.isEmpty()) {
+    result.insert(QStringLiteral("pageSize"), QJsonArray{page.width(), page.height()});
+  }
   return result;
 }
 

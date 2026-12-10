@@ -7,7 +7,9 @@ proof viewers in a private virtual KWin, checked pixel by pixel.
     E2E_SHM=1       the shared-memory fallback
     E2E_PORTRAIT=1  the second screen is 1080x1920
 
-The wallpaper must be a 1920x1080 scene.  Pictures are left in <picture-dir>."""
+The wallpaper must be a 1920x1080 scene, or one of two web pages made here:
+web-fixed (a 1200x900 page) and web-window (a page that sizes itself to the
+window).  Pictures are left in <picture-dir>."""
 import base64, io, json, os, shutil, socket, subprocess, sys, tempfile, time
 from PIL import Image, ImageChops, ImageStat
 
@@ -27,11 +29,28 @@ if "E2E_BUS" not in os.environ:
 OUT = os.path.abspath(sys.argv[1])
 WALL = sys.argv[2] if len(sys.argv) > 2 else "steam:1087876683"
 SHM = os.environ.get("E2E_SHM") == "1"
+WEB = WALL if WALL.startswith("web-") else ""
+FIXED = (1200, 900)
+# Flat colours, so that a cropped, flipped or swapped picture is easy to see.
+BACK, MARKS = (32, 64, 128), ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0))
+PAGE = """<!doctype html><body style="background:#000"><canvas id=c></canvas><script>
+function draw(w,h){c.width=w;c.height=h;var g=c.getContext('2d');g.fillStyle='rgb%s';g.fillRect(0,0,w,h);
+var m=%s,s=100;[[0,0],[w-s,0],[0,h-s],[w-s,h-s]].forEach(function(p,i){g.fillStyle='rgb('+m[i]+')';g.fillRect(p[0],p[1],s,s)});
+g.fillStyle='#fff';g.fillRect(w/2-200,h/2-20,400,40)}
+%s</script>"""
+PAGES = {"web-fixed": "draw(%d,%d)" % FIXED,
+         "web-window": "c.style.display='block';document.body.style.margin=0;"
+                       "function f(){draw(innerWidth,innerHeight)}onresize=f;f()"}
 rt = tempfile.mkdtemp(prefix="anis-e2e-", dir="/tmp"); os.chmod(rt, 0o700)
 cfg = rt + "/config"; os.makedirs(cfg)
 os.makedirs(OUT, exist_ok=True)
 base = dict(os.environ, XDG_RUNTIME_DIR=rt, XDG_CONFIG_HOME=cfg)
 base.pop("WAYLAND_DISPLAY", None)
+if WEB:
+    os.makedirs(rt + "/walls/page"); os.makedirs(cfg + "/anispaper")
+    with open(rt + "/walls/page/index.html", "w") as f: f.write(PAGE % (str(BACK), json.dumps(MARKS), PAGES[WEB]))
+    with open(rt + "/walls/page/project.json", "w") as f: json.dump({"type": "web", "file": "index.html", "title": WEB}, f)
+    with open(cfg + "/anispaper/settings.json", "w") as f: json.dump({"customFolders": [rt + "/walls"], "favorites": [], "fpsCap": 60, "defaultVolume": 0, "retryQuota": 3, "gamingMode": "off"}, f)
 SCREENS = {"PROOF-A": (2560, 1440, 0, 0), "PROOF-B": (2560, 1440, 2560, 0)}
 if os.environ.get("E2E_PORTRAIT"):
     SCREENS["PROOF-B"] = (1080, 1920, 2560, 0)
@@ -43,7 +62,7 @@ def start(args, env, log):
     p = subprocess.Popen(args, env=env, stdout=open(f"{OUT}/{log}", "w"), stderr=subprocess.STDOUT)
     started.append(p); return p
 denv = dict(base, ANISPAPER_TEST_OUTPUTS=SPEC, QT_QPA_PLATFORM="offscreen", ANISPAPER_SESSION_TYPE="x11")
-if SHM: denv["ANISPAPER_SCENE_NO_DMABUF"] = "1"
+if SHM: denv.update(ANISPAPER_SCENE_NO_DMABUF="1", ANISPAPER_NO_DMABUF="1")
 venv = dict(base, WAYLAND_DISPLAY="wayland-e2e", QT_QPA_PLATFORM="wayland",
             ANISPAPER_VIEWER_SIZE="1280x720", ANISPAPER_VIEWER_ALLOW_SHM="1")
 class Rpc:
@@ -73,6 +92,21 @@ def views(tag):
             if "active=1" not in line:
                 failed.append(f"{tag} {n} zero-copy inactive"); print("FAIL", tag, n, "zero-copy inactive", {k: (v["pid"], v["zeroCopy"], v["gamingPaused"], v["bridge"]["width"], v["bridge"]["frameNo"]) for k, v in renderers(Rpc()).items()}, flush=True)
     return {n: Image.open(f"{OUT}/{tag}-{n}.png").convert("RGB").resize(half(n)) for n in SCREENS}
+def native_size(mode):
+    """The size the renderer should draw the picture at."""
+    if WEB == "web-fixed": return FIXED
+    if not WEB: return (1920, 1080)
+    if mode == "span":
+        k = min(1, 3840 / BW, 2160 / BH); return (round(BW * k), round(BH * k))
+    names = ["PROOF-A"] if mode == "separate" else list(SCREENS)
+    return max((SCREENS[n][:2] for n in names), key=lambda s: s[0] * s[1])
+def check_marks(tag, picture):
+    """The whole page and nothing else: its corner marks sit in the corners."""
+    w, h = picture.size
+    got = [picture.getpixel(p) for p in ((3, 3), (w - 4, 3), (3, h - 4), (w - 4, h - 4), (w // 2 - 195, h // 2), (3, h // 2))]
+    for want, have in zip(MARKS + ((255, 255, 255), BACK), got):
+        if max(abs(a - b) for a, b in zip(want, have)) > 12:
+            failed.append(f"{tag} marks"); print("FAIL", tag, "page picture", got, flush=True); return
 def side(tag, shots):
     c = Image.new("RGB", (BW // 2, BH // 2), (90, 0, 90))
     for n in SCREENS: c.paste(shots[n], (SCREENS[n][2] // 2, SCREENS[n][3] // 2))
@@ -109,7 +143,8 @@ try:
         time.sleep(0.05)
     r = Rpc()
     for _ in range(100):
-        if any(i["id"] == WALL for i in r.call("catalog.list")): break
+        found = [i for i in r.call("catalog.list") if WALL in (i["id"], WEB and i.get("title"))]
+        if found: WALL = found[0]["id"]; break
         time.sleep(0.2)
     r.call("settings.set", {"gamingMode": "off"})
     got = r.call("layout.get")
@@ -135,14 +170,18 @@ try:
                 source = name if mode == "separate" else "*"
                 # The whole picture, as the renderer drew it.
                 status = renderers(r)[source]["bridge"]
-                if (status["width"], status["height"]) != (1920, 1080) or status["frameNo"] < 2:
-                    failed.append(f"{tag} {name} placeholder"); print("FAIL", tag, name, "no scene picture", status["width"], status["height"], status["frameNo"], flush=True)
+                size = native_size(mode)
+                if (status["width"], status["height"]) != size or status["frameNo"] < 2:
+                    failed.append(f"{tag} {name} placeholder"); print("FAIL", tag, name, "no picture of", size, status["width"], status["height"], status["frameNo"], flush=True)
+                if WEB and renderers(r)[source].get("pageSize") != (list(FIXED) if WEB == "web-fixed" else None):
+                    failed.append(f"{tag} pageSize"); print("FAIL", tag, "pageSize", renderers(r)[source].get("pageSize"), flush=True)
                 shm = open("/dev/shm/anispaper-" + ("_" if source == "*" else source), "rb").read()
                 w, h = status["width"], status["height"]
                 preview(r, name)  # forces a CPU readback of the frozen frame
                 shm = open("/dev/shm/anispaper-" + ("_" if source == "*" else source), "rb").read()
                 picture = Image.frombytes("RGBA", (w, h), shm[32:32 + w * h * 4]).convert("RGB")
                 native = (w, h)
+                if WEB: check_marks(f"{tag} {name}", picture)
                 want = expected(picture, mode, name, fit, ox, oy, native)
                 check(f"{tag} {name} view vs maths (picture {w}x{h})", diff(shots[name], want), 4.0)
                 snap = preview(r, name).resize(half(name), Image.BILINEAR)
@@ -159,7 +198,7 @@ try:
 
     r.call("wallpaper.apply", {"id": WALL, "output": "PROOF-A"})
     r.call("wallpaper.apply", {"id": WALL, "output": "PROOF-B"})
-    run_case("separate", [("fill", 0, 0), ("fit", 0, 1), ("stretch", 0, 0)])
+    run_case("separate", [("fill", 0, 0), ("fit", 0, 1), ("fit", 1, 0), ("stretch", 0, 0), ("centre", 0, 0), ("centre", 1, -1)])
     r.call("layout.set", {"mode": "span"})
     assert list(renderers(r)) == ["*"], renderers(r)
     anchors = [(f, ox, oy) for f in ("fill",) for ox in (-1, 0, 1) for oy in (-1, 0, 1)]

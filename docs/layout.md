@@ -31,11 +31,35 @@ still load). The old `wallpaper.scaleMode` setting is the default fit (`cover` i
 
 - **Video** publishes at the video's own size (at most 3840x2160, shape kept),
   so every fit and position works, as for scenes.
-- **Web** pages have no size of their own: they are rendered at the frame size
-  (one screen, the largest screen in `clone`, the bounding box in `span`, shrunk
-  to 3840x2160 in the same shape). Where the frame equals that size, fit and
-  position change nothing, and the Screens sheet disables them
-  (`webPicture()` in `src/ui/web/logic.js`).
+- **Web** pages normally size themselves to the window, so they are rendered at
+  the size of the area they feed (one screen, the largest screen in `clone`, the
+  bounding box in `span`, shrunk to 3840x2160 in the same shape). Where the
+  picture equals the area, fit and position change nothing, and the Screens sheet
+  disables them (`webPicture()` in `src/ui/web/logic.js`).
+- A **web page of a fixed size** is published at that size, like a video, so
+  every fit and position works, on shared buffers and shared memory alike.
+  `status.get` reports it as `pageSize`.
+
+### Which pages have a fixed size
+
+A page does when all of this holds, after it has loaded:
+
+- its content is a single canvas, video, image, frame or painted block (wrappers
+  without a background are looked through), and `body`/`html` have no background
+  image;
+- that box is not the window's size and covers at least a tenth of it;
+- the box keeps its size when the window is resized (so `100%`, `vw` and resize
+  handlers count as following the window).
+
+Everything else is treated as following the window, as in Wallpaper Engine,
+where a web page always gets the screen. When in doubt the page stays as it is:
+cropping a normal page is worse than not offering Fit for a fixed one. The
+background colour around a fixed page is not kept; empty space is black. A page
+larger than the screen is laid out whole, up to 3840x2160.
+
+The decision is made once, before the first frame (at most 5 s after start).
+It needs the xcb child (XWayland); on Wayland-only sessions every page follows
+the window.
 
 ## Limits
 

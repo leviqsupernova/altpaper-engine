@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QSize>
 #include <QString>
+#include <QStringList>
 #include <QtGlobal>
 
 // The renderer contract is deliberately small.  It is shared by the isolated
@@ -60,6 +61,11 @@ class Renderer : public QObject {
   // Child side: offer pictures as shared GPU buffers.  `announce` is called
   // once the buffers can be connected to; never when only shared memory works.
   virtual void startZeroCopy(std::function<void()> announce) { Q_UNUSED(announce); }
+  // Child side: run `then` once spec() holds the size of the published picture.
+  virtual void whenSized(std::function<void()> then) { then(); }
+  // A web page that does not follow the window is published at its own size;
+  // empty for everything else.
+  virtual QSize fixedPageSize() const { return {}; }
   // Frames reach Plasma as shared GPU buffers instead of CPU copies.
   virtual bool zeroCopy() const { return false; }
   virtual QString rendererName() const = 0;
@@ -77,12 +83,22 @@ class Renderer : public QObject {
     spec_.volume = qBound(0.0, volume, 1.0);
   }
 
+  // Hands changed wallpaper properties (`changed` names them within
+  // next.properties) to the running renderer.  False: it has to be restarted.
+  virtual bool setProperties(const RendererSpec &next, const QStringList &changed) {
+    Q_UNUSED(next);
+    Q_UNUSED(changed);
+    return false;
+  }
+
   const RendererSpec &spec() const { return spec_; }
 
  signals:
   void ready();
   void frameReady(const QImage &frame);
   void fatal(const QString &reason);
+  // setProperties() was accepted but the page cannot take the change after all.
+  void restartNeeded();
 
  protected:
   RendererSpec spec_;

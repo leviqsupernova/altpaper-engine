@@ -59,6 +59,33 @@ one synchronous readback (daemon waits at most 250 ms), then keep CPU frames on
 for 2 s, so a client that polls previews blocks the daemon once rather than on
 every call. Anything else that reads the bridge live must ask the daemon instead.
 
+## Property changes
+
+`wallpaper.setProperties` does not blank the desktop.
+
+- A **web** page with `wallpaperPropertyListener.applyUserProperties` gets the
+  changed properties while it runs, as in Wallpaper Engine.
+- Everything else is **restarted in place**: a page without that listener, a
+  paused page, a changed folder property, a video and a scene. The bridge and
+  the relay stay, the old picture stays up, and the new child's placeholder
+  frames are dropped until it has a real one (for at most 8 s).
+
+Scenes are not changed live. The engine can push a property into its connected
+values (`Property::update`), but it copies several of them while loading
+(invisible effects are dropped in `CImage`, particle counts, shader combos,
+fonts, textures), so some changes would silently do nothing.
+
+### Repaints on radeonsi before GFX9
+
+Without GBM (`QTWEBENGINE_FORCE_USE_GBM=0`, set by the child on such GPUs) a
+single repaint of an otherwise still page can show an old or unfinished buffer,
+alternating with the new one. Animation is not affected. The child therefore
+repaints the whole window for 2 s after loading and after a property change,
+and publishes nothing for the first 200 ms of a change.
+`--disable-gpu-compositing` also cures it, but doubles the CPU use of WebGL
+pages. Limit: a still page that repaints itself later (a clock without
+animation) can still show the old picture.
+
 ## Plugin item
 
 ```qml

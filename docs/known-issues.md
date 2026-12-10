@@ -55,7 +55,8 @@ error; Stop it on the screen row or pick another.
 ### Also seen
 
 Placement was checked on two virtual screens. Video wallpapers obey Fill, Fit,
-Stretch, Centre and position. Web pages are drawn at the screen's size, so those
+Stretch, Centre and position, and so do web pages of a fixed size
+([layout.md](layout.md)). Other web pages are drawn at the screen's size, so those
 have nothing to change and the Screens sheet disables them, except in "Same on
 all" across screens of different sizes.
 

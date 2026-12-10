@@ -183,13 +183,14 @@
     return match && +match[1] > 0 && +match[2] > 0 ? [Number(match[1]), Number(match[2])] : null;
   }
 
-  // A web page has no size of its own: the daemon renders it at the largest
-  // frame it feeds, shrunk into 3840x2160.  Where that equals every frame,
+  // A web page that follows the window is drawn at the size of the frame it
+  // feeds, shrunk into 3840x2160; one of a fixed size (`page`, reported by the
+  // daemon) is a picture of that size.  Where the picture equals every frame,
   // fit and position cannot change anything.
-  function webPicture(frames) {
+  function webPicture(frames, page) {
     const [w, h] = frames.reduce((a, b) => (b[0] * b[1] > a[0] * a[1] ? b : a));
     const k = Math.min(1, 3840 / w, 2160 / h);
-    const picture = [Math.round(w * k), Math.round(h * k)];
+    const picture = page || [Math.round(w * k), Math.round(h * k)];
     return { size: picture, fixed: frames.every((f) => f[0] === picture[0] && f[1] === picture[1]) };
   }
 
