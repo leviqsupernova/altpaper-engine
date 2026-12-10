@@ -220,8 +220,9 @@ def check(binary, measure, dbus):
                 time.sleep(1.5)
                 frozen = daemon.status()["bridge"]["frameNo"]
                 idle = cpu_percent(pid, 5)
-                require(daemon.status()["bridge"]["frameNo"] == frozen,
-                        f"{kind}: frames still arrive while paused")
+                after = daemon.status()
+                require(after["bridge"]["frameNo"] == frozen,
+                        f"{kind}: frames still arrive while paused: {frozen} {pid} {after}")
                 require("result" in daemon.call("preview.frame", {"output": OUTPUT}),
                         f"{kind}: no preview while paused")
                 if measure:
