@@ -77,6 +77,7 @@ class WebRenderer final : public Renderer {
   bool jsInFlight_ = false;
   QElapsedTimer jsClock_;
   QElapsedTimer loadClock_;
+  QElapsedTimer startClock_;
   QString propertiesScript_;
   qint64 lastPushMs_ = 0;
   int frameCount_ = 0;

@@ -146,6 +146,8 @@ class LoggingPage final : public QWebEnginePage {
 
 // After this long a dim frame is what the page really draws, not a boot screen.
 constexpr qint64 kBootGraceMs = 3000;
+// A pause waits this long at most for a page that never finishes loading.
+constexpr qint64 kLoadWaitMs = 10000;
 
 // grab() of the hidden view is complete under xcb; the Wayland platform can
 // paint a corner only, and then frames come from the canvas readback.
@@ -590,6 +592,7 @@ bool WebRenderer::start(QString *error) {
   running_ = true;
   paused_ = false;
   pausePending_ = false;
+  startClock_.start();
   loaded_ = false;
   fallback_ = true;
   grabWorks_ = false;
@@ -787,8 +790,10 @@ void WebRenderer::pause() {
   if (!running_ || paused_) {
     return;
   }
-  // The clock starts when the page has loaded.
-  if (fallback_ && (!loadClock_.isValid() || loadClock_.elapsed() <= kBootGraceMs)) {
+  // Wait for a first picture: the boot grace after load, or kLoadWaitMs for a
+  // page that is still loading.
+  if (fallback_ && (loadClock_.isValid() ? loadClock_.elapsed() <= kBootGraceMs
+                                          : startClock_.elapsed() <= kLoadWaitMs)) {
     pausePending_ = true;
     return;
   }

@@ -519,12 +519,22 @@ bool RendererManager::steamGameRunning(const QStringList &blacklist,
   return false;
 }
 
-void RendererManager::setCoveredOutputs(const QStringList &outputs) {
-  QSet<QString> next;
+namespace {
+
+// Output names as the KWin script reports them; blanks are dropped.
+QSet<QString> outputNames(const QStringList &outputs) {
+  QSet<QString> names;
   for (const QString &output : outputs) {
     const QString trimmed = output.trimmed();
-    if (!trimmed.isEmpty()) next.insert(trimmed);
+    if (!trimmed.isEmpty()) names.insert(trimmed);
   }
+  return names;
+}
+
+}  // namespace
+
+void RendererManager::setCoveredOutputs(const QStringList &outputs) {
+  const QSet<QString> next = outputNames(outputs);
   if (next == coveredOutputs_) return;
   coveredOutputs_ = next;
   refreshGamingState();
@@ -617,7 +627,9 @@ void RendererManager::setSessionLocked(bool locked) {
 }
 
 void RendererManager::setMaximizedOutputs(const QStringList &outputs) {
-  maximizedOutputs_ = QSet<QString>(outputs.cbegin(), outputs.cend());
+  const QSet<QString> next = outputNames(outputs);
+  if (next == maximizedOutputs_) return;
+  maximizedOutputs_ = next;
   refreshGamingState();
 }
 
