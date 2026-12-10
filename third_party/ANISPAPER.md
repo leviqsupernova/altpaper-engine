@@ -47,8 +47,11 @@ upstream fix as of upstream `a0ddce5` (2026-10-29):
   textures, bind to the composite of a layer that has none) no longer segfaults
   `setupTextureUniforms()`.
 - `Data/JSON.{h,cpp}` `lenientJson()`, used by the scene, model, material,
-  effect, particle and shader-annotation parsers: trailing commas, numbers with
-  a leading zero (`[0,01]`) and keys missing their opening quote.
+  effect, particle and shader-annotation parsers and, in
+  `WallpaperApplication.cpp`, for `project.json`: trailing commas, numbers with
+  a leading zero (`[0,01]`), keys missing their opening quote and comments.
+  Nesting deeper than 512 levels is refused (nlohmann copies recursively and
+  overflowed the stack).
 - `FileSystem/Adapters/Package.cpp`: package entries are found without regard
   to case; an exact match still wins.
 - `ScriptEngine.cpp`: a property script that returns nothing keeps the authored
@@ -65,14 +68,15 @@ upstream still does the same):
 
 - `Scripting/ScriptEngine.{h,cpp}`: scripts run from the module namespace,
   results are applied only when they fit the property's type, a 200 ms interrupt
-  budget (three overruns drop the script or timer), one log line per failing
-  script, `engine.canvasSize`,
+  budget shared by a frame's scripts and timers (three overruns drop the script
+  or timer; time spent in a result's getters counts), a 256 MiB memory limit,
+  one log line per failing script, `engine.canvasSize`,
   `screenResolution` and `isScreensaver`.
 - `Scripting/ScriptPropertiesObject.cpp`, `ScriptableObject.cpp`,
   `EngineObject.cpp`, `Adapters/`: `createScriptProperties`, vector
   constructors and methods, timers, and values owned by the script objects that
   hold them (no use-after-free at shutdown). `engineInstances` was never filled,
-  so every `setTimeout` and `setInterval` call failed.
+  so every `setTimeout` and `setInterval` call failed. At most 1000 timers.
 - `Scripting/Modules/`: `WEMath` and `WEColor` exports are set when the module
   initialises; before, every one was undefined.
 - `CScene.cpp`: scripts on groups run. `CParticle.{h,cpp}`: a moved origin moves

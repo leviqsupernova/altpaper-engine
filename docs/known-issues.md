@@ -55,7 +55,11 @@ Work: `init` and `update` returning a number, boolean, text or vector;
 `isScreensaver`, `setTimeout`, `setInterval`, `AUDIO_RESOLUTION_*`;
 `thisScene.getLayer`; `shared`; `input.cursorWorldPosition`. A call that runs
 over 200 ms is interrupted; after three such calls the script or timer is not
-run again. A failing script logs one line.
+run again. All scripts and timers of a frame share those 200 ms, so many runaway
+ones are given up on within three frames. Scripts get 256 MiB of memory and at
+most 1000 timers. A failing script logs one line.
+`tests/scene_attack_test.py` and `tests/scene_daemon_attack.py` try to break this
+with made-up projects.
 
 Missing:
 
@@ -67,6 +71,11 @@ Missing:
 - Scripted colour and alpha are computed but do not reach the GPU: `CPass.cpp`
   copies them once at setup.
 - Text-layer scripts only get `engine.frametime` and `time`, and no imports.
+- A script that starts a new runaway `setTimeout` every frame costs 200 ms per
+  frame for good: each timeout is new, and its overruns are not charged to the
+  script that set it.
+- `thisScene.getLayer` with an unknown name throws without an error, logged as
+  `[uninitialized]`.
 
 ### Still on purpose (false alarms)
 
