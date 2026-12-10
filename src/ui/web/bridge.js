@@ -114,7 +114,14 @@
     return rowOf(name).error || "The renderer stopped after repeated crashes.";
   };
   const isPaused = (row) => !!(row && (row.paused || row.gamingPaused));
-  const fpsText = (row) => (!row ? "off" : isPaused(row) ? "paused" : Math.round(row.fps || 0) + " fps");
+  const PAUSE_WHY = { user: "you paused it", fullscreen: "a window is fullscreen",
+                      maximized: "a window is maximised", game: "a game is running",
+                      "screen-off": "the screen is off", locked: "the screen is locked" };
+  // "Always pause" is reported as "game" with no game running.
+  const pauseWhy = (row) => (row?.pauseReason === "game" && client.gamingMode === "on"
+    ? "set to always pause" : PAUSE_WHY[row?.pauseReason] || "");
+  const fpsText = (row) => (!row ? "off" : !isPaused(row) ? Math.round(row.fps || 0) + " fps"
+    : pauseWhy(row) ? "paused: " + pauseWhy(row) : "paused");
   const chosenOutput = () => {
     const names = outputs().map((o) => o.name);
     return names.includes(S.target) ? S.target : names[0] || "";
@@ -466,8 +473,11 @@
       const st = $("#dState");
       const paused = on.length > 0 && on.every((n) => isPaused(rowOf(n)));
       const crashed = crashedOn(item.id), failure = failureOf(item.id);
+      // One reason for all screens is said once; different ones per screen are on the screen rows.
+      const reasons = paused ? [...new Set(on.map((n) => pauseWhy(rowOf(n))))] : [];
       const text = crashed.length ? "Did not start on " + crashed.join(" and ")
-        : on.length ? (paused ? "Paused on " : "Playing on ") + on.join(" and ") : "Not on a screen";
+        : on.length ? (paused ? "Paused on " : "Playing on ") + on.join(" and ")
+          + (reasons.length === 1 && reasons[0] ? ": " + reasons[0] : "") : "Not on a screen";
       if (st.textContent !== text) {
         st.textContent = "";
         st.className = "state" + (crashed.length ? " bad" : on.length ? "" : " idle");
@@ -913,7 +923,7 @@
     const rows = $("#scrRows");
     const data = outs.map((o) => {
       const row = rowOf(o.name), id = wallpaperOf(o.name);
-      const path = { true: "GPU direct", false: "CPU copy" }[row?.zeroCopy] || "—";
+      const path = { dmabuf: "GPU direct", shm: "CPU copy" }[row?.framePath] || "—";
       return [o.name, S.byId.get(id)?.title || id || "Nothing playing", fpsText(row), path, !!id];
     });
     const key = JSON.stringify(data);
@@ -1152,8 +1162,8 @@
   }
 
   function paintFrames() {
-    const paths = S.renderers.map((r) => r.zeroCopy).filter((z) => typeof z === "boolean");
-    const copied = paths.includes(false);
+    const paths = S.renderers.map((r) => r.framePath).filter(Boolean);
+    const copied = paths.includes("shm");
     $("#frameDs").textContent = !paths.length
       ? (S.renderers.length ? "This version of the daemon does not report it." : "No wallpaper is playing.")
       : copied ? "Frames are copied through the processor." : "Frames go from the graphics card straight to the desktop.";
