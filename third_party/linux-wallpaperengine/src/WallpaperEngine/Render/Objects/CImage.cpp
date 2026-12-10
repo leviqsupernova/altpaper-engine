@@ -912,6 +912,11 @@ void CImage::pinpongFramebuffer (std::shared_ptr<const CFBO>* drawTo, std::share
 }
 
 void CImage::render () {
+    // AnisPaper: a solid layer without area (a script holder) draws nothing; setup()
+    // would otherwise stretch it over the whole scene.
+    if (this->m_image.model->solidlayer && this->m_image.emptySize) {
+	return;
+    }
     // do not try to render something that did not initialize successfully
     if (!this->m_initialized) {
 	return;

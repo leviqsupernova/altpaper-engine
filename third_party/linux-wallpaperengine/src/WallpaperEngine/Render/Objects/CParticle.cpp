@@ -139,6 +139,7 @@ void CParticle::setup () {
     m_lastScreenHeight = getScene ().getCamera ().getHeight ();
 
     glm::vec3 origin = m_particle.origin->value->getVec3 ();
+    m_lastOrigin = origin;
     origin.x -= m_lastScreenWidth / 2.0f;
     origin.y = m_lastScreenHeight / 2.0f - origin.y;
     m_transformedOrigin = origin;
@@ -241,9 +242,13 @@ void CParticle::update (float dt) {
     float screenWidth = static_cast<float> (getScene ().getWidth ());
     float screenHeight = static_cast<float> (getScene ().getHeight ());
 
-    if (screenWidth != m_lastScreenWidth || screenHeight != m_lastScreenHeight) {
-	// Resolution changed - recalculate transformed origin
-	glm::vec3 origin = m_particle.origin->value->getVec3 ();
+    // AnisPaper: a script can move the emitter, so a new origin counts as well
+    const glm::vec3 currentOrigin = m_particle.origin->value->getVec3 ();
+
+    if (screenWidth != m_lastScreenWidth || screenHeight != m_lastScreenHeight || currentOrigin != m_lastOrigin) {
+	// Resolution or origin changed - recalculate transformed origin
+	m_lastOrigin = currentOrigin;
+	glm::vec3 origin = currentOrigin;
 	origin.x -= screenWidth / 2.0f;
 	origin.y = screenHeight / 2.0f - origin.y;
 	m_transformedOrigin = origin;

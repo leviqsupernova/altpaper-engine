@@ -345,6 +345,19 @@ if(BUILD_TESTING)
   target_link_libraries(anispaper-layout-test PRIVATE Qt6::Core)
   target_compile_options(anispaper-layout-test PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME layout COMMAND anispaper-layout-test)
+  add_executable(anispaper-scene-project-test tests/scene_project_test.cpp)
+  target_compile_features(anispaper-scene-project-test PRIVATE cxx_std_20)
+  target_link_libraries(anispaper-scene-project-test PRIVATE Qt6::Core)
+  target_compile_options(anispaper-scene-project-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+  add_test(NAME scene_project COMMAND anispaper-scene-project-test)
+  # The engine on made-up projects: needs a display and a session bus.
+  find_program(ANISPAPER_DBUS_RUN_SESSION dbus-run-session)
+  if(ANISPAPER_DBUS_RUN_SESSION AND TARGET anis-paper-scene-engine)
+    add_test(NAME scene_failures COMMAND ${ANISPAPER_DBUS_RUN_SESSION} --
+        ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/scene_failures_smoke.py
+        $<TARGET_FILE:anis-paper-scene-engine>)
+    set_tests_properties(scene_failures PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
+  endif()
   add_executable(anispaper-isolated-renderer-cleanup-test
       tests/isolated_renderer_cleanup_test.cpp
       src/renderers/renderer.h

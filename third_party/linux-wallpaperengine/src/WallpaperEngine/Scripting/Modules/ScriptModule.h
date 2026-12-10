@@ -17,7 +17,9 @@ public:
     JSModuleDef* getDefinition () const { return m_definition; }
 
 protected:
-    ScriptModule (ScriptEngine& engine, const std::string& name, JSModuleInitFunc* init);
+    ScriptModule (ScriptEngine& engine, const std::string& name);
+    /** Adds one export to the module; takes over the value. */
+    void provide (const char* name, JSValue value);
 
     const std::string m_name;
     ScriptEngine& m_engine;

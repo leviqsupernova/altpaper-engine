@@ -29,6 +29,10 @@ using namespace WallpaperEngine::Data::Utils::SFINAE;
 
 class JsonExtensions;
 
+// AnisPaper: repairs what Wallpaper Engine accepts and nlohmann does not: trailing
+// commas, numbers with a leading zero and keys missing their opening quote.
+std::string lenientJson (const std::string& text);
+
 using JSON = nlohmann::basic_json<
     std::map, std::vector, std::string, bool, std::int64_t, std::uint64_t, double, std::allocator,
     nlohmann::adl_serializer, std::vector<std::uint8_t>, JsonExtensions>;
@@ -187,5 +191,8 @@ private:
      */
     [[nodiscard]] const base_type& base () const { return *static_cast<const base_type*> (this); }
 };
+
+/** JSON::parse() for Wallpaper Engine's files, which are not always valid JSON. */
+inline JSON parseLenient (const std::string& text) { return JSON::parse (lenientJson (text)); }
 
 } // namespace WallpaperEngine::Data::JSON
