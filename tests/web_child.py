@@ -116,8 +116,9 @@ LISTENER = ("<!doctype html><body style='background:#000;margin:0'><div id=d sty
             "if(p.tone.value==='on')d.style.background='#fff'}}</script>")
 
 
-def change_property(binary, html):
-    """Sends a running page a new property value: "repainted" or "restart-needed"."""
+def change_property(binary, html, while_loading=False):
+    """Sends a running page a new property value: "repainted" or "restart-needed".
+    `while_loading`: sent as soon as the child is up, before the page has loaded."""
     with tempfile.TemporaryDirectory(prefix="anispaper-web-") as temporary:
         page = pathlib.Path(temporary) / "index.html"
         page.write_text(html, encoding="utf-8")
@@ -135,19 +136,24 @@ def change_property(binary, html):
         watchdog = threading.Timer(30, child.kill)
         watchdog.start()
         real = 0
+
+        def send():
+            schema["tone"]["value"] = "on"
+            child.stdin.write(json.dumps({"command": "properties", "properties": schema,
+                                          "changed": ["tone"]}).encode() + b"\n")
+            child.stdin.flush()
         try:
             for line in child.stdout:
                 message = json.loads(line)
+                if message.get("event") == "ready" and while_loading:
+                    send()
                 if message.get("event") == "restart-needed":
                     return "restart-needed"
                 if message.get("event") != "frame" or message.get("fallback"):
                     continue
                 real += 1
-                if real == 30:  # loaded and still
-                    schema["tone"]["value"] = "on"
-                    child.stdin.write(json.dumps({"command": "properties", "properties": schema,
-                                                  "changed": ["tone"]}).encode() + b"\n")
-                    child.stdin.flush()
+                if real == 30 and not while_loading:  # loaded and still
+                    send()
                 if real > 30:
                     jpeg = base64.b64decode(message["jpeg"])
                     if brightness(jpeg) > 200:
@@ -186,9 +192,13 @@ def main():
         else:
             print(f"web_child: {name} rendered")
     if shutil.which("ffmpeg"):
-        for name, html, want in (("listener", LISTENER, "repainted"),
-                                 ("no listener", PAGES["plain"], "restart-needed")):
-            got = change_property(binary=sys.argv[1], html=html)
+        # Still loading, the page has read the old values (and one that never
+        # loads must not swallow every change): it is restarted.
+        loading = "<!doctype html><body><script>var t=Date.now();while(Date.now()-t<3000);</script>"
+        for name, html, want, early in (("listener", LISTENER, "repainted", False),
+                                        ("no listener", PAGES["plain"], "restart-needed", False),
+                                        ("still loading", loading, "restart-needed", True)):
+            got = change_property(binary=sys.argv[1], html=html, while_loading=early)
             print(f"web_child: property change, {name}: {got}")
             if got != want:
                 print(f"web_child: FAIL property change, {name}: want {want}", file=sys.stderr)
