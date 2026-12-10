@@ -874,7 +874,18 @@ void CPass::setupTextureUniforms () {
     this->addUniform ("g_Texture6", 6);
     this->addUniform ("g_Texture7", 7);
     this->addUniform ("g_TextureReductionScale", 1.0f);
-    this->m_texture0Resolution = *texture->getResolution ();
+    // AnisPaper: both can be null here (a particle material without textures, a bind
+    // to a composite that no layer provides). setupRenderTexture() copes at draw time.
+    if (texture == nullptr) {
+	if (const auto it = this->m_textures.find (0); it != this->m_textures.end ()) {
+	    for (auto chain = it->second; chain != nullptr && texture == nullptr; chain = chain->next) {
+		texture = chain->texture;
+	    }
+	}
+    }
+    if (texture != nullptr) {
+	this->m_texture0Resolution = *texture->getResolution ();
+    }
     this->addUniform ("g_Texture0Resolution", &this->m_texture0Resolution);
 
     for (const auto& [textureIndex, expectedTexture] : this->m_textures) {
@@ -882,7 +893,11 @@ void CPass::setupTextureUniforms () {
 
 	namestream << "g_Texture" << textureIndex << "Resolution";
 
-	texture = this->resolveTexture (expectedTexture->texture, textureIndex, texture);
+	const auto resolved = this->resolveTexture (expectedTexture->texture, textureIndex, texture);
+	if (resolved == nullptr) {
+	    continue; // AnisPaper: nothing to take a resolution from
+	}
+	texture = resolved;
 	this->addUniform (namestream.str (), texture->getResolution ());
     }
 

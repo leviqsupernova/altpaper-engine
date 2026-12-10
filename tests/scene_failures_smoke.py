@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Run the scene engine on tiny made-up projects that once broke it.
+
+Needs a display and a session bus, not Wallpaper Engine's assets or any
+Workshop content. Exit code 77 means there is no display (ctest skip).
+
+  tests/scene_failures_smoke.py /path/to/anis-paper-scene-engine [case ...]
+"""
+
+import json
+import os
+import pathlib
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+VERT = """
+uniform mat4 g_ModelViewProjectionMatrix;
+in vec3 a_Position;
+in vec2 a_TexCoord;
+out vec2 v_TexCoord;
+void main () {
+    gl_Position = g_ModelViewProjectionMatrix * vec4 (a_Position, 1.0);
+    v_TexCoord = a_TexCoord;
+}
+"""
+FRAG = """
+uniform sampler2D g_Texture0;
+in vec2 v_TexCoord;
+void main () { out_FragColor = texture (g_Texture0, v_TexCoord); }
+"""
+
+
+def texture(size=4):
+    """An uncompressed RGBA .tex file."""
+    pixels = bytes((200, 40, 40, 255)) * (size * size)
+    return (b"TEXV0005\0TEXI0001\0" + struct.pack("<6I", 0, 0, size, size, size, size)
+            + b"\0" * 4 + b"TEXB0001\0" + struct.pack("<I", 1)
+            + struct.pack("<IIII", 1, size, size, len(pixels)) + pixels)
+
+
+def material(**extra):
+    return {"passes": [{"shader": "flat", "textures": ["t"], "blending": "normal",
+                        "cullmode": "nocull", "depthtest": "disabled",
+                        "depthwrite": "disabled", **extra}]}
+
+
+def image(ident, **extra):
+    return {"id": ident, "name": f"image{ident}", "image": "models/i.json",
+            "origin": "128 128 0", "size": "256 256", "scale": "1 1 1",
+            "angles": "0 0 0", "visible": True, **extra}
+
+
+def project(root, objects=None, projection=None, files=None):
+    scene = {
+        "camera": {"center": "0 0 0", "eye": "0 0 1", "up": "0 1 0"},
+        "general": {"orthogonalprojection": projection or {"width": 256, "height": 256}},
+        "objects": [image(1)] if objects is None else objects,
+    }
+    content = {
+        "project.json": {"type": "scene", "file": "scene.json", "title": "made up"},
+        "scene.json": scene,
+        "models/i.json": {"material": "materials/i.json"},
+        "materials/i.json": material(),
+        "materials/t.tex": texture(),
+        "shaders/flat.vert": VERT,
+        "shaders/flat.frag": FRAG,
+        **(files or {}),
+    }
+    for name, value in content.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(value, bytes):
+            path.write_bytes(value)
+        else:
+            path.write_text(value if isinstance(value, str) else json.dumps(value))
+
+
+def run(binary, root, assets):
+    """Returns (events, exit code or None when still running at ready, log)."""
+    env = dict(os.environ, ANISPAPER_WE_ASSETS=str(assets), ANISPAPER_SCENE_NO_DMABUF="1")
+    log_path = root.parent / (root.name + ".log")
+    events = []
+    with open(log_path, "wb") as log:
+        child = subprocess.Popen(
+            [binary, "--file", str(root), "--width", "128", "--height", "128",
+             "--fps", "10", "--volume", "0"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, env=env)
+        pending, deadline, code = b"", time.monotonic() + 30, None
+        try:
+            while time.monotonic() < deadline:
+                if select.select([child.stdout], [], [], 0.2)[0]:
+                    chunk = os.read(child.stdout.fileno(), 65536)
+                    if chunk:
+                        *lines, pending = (pending + chunk).split(b"\n")
+                        events += [json.loads(line) for line in lines if line.startswith(b"{")]
+                if any(e.get("event") == "ready" for e in events):
+                    time.sleep(1)  # render-time crashes show after the first frames
+                    code = child.poll()
+                    break
+                if child.poll() is not None:
+                    code = child.returncode
+                    break
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+    return events, code, log_path.read_text(errors="replace")
+
+
+def renders(events, code):
+    return code is None and any(e.get("event") == "ready" for e in events)
+
+
+def case_plain(root):
+    project(root)
+    return renders, None
+
+
+def case_missing_composite(root):
+    # An effect reading the composite of a layer that has none (a text layer).
+    effect = {"name": "e", "passes": [{"material": "materials/i.json",
+                                       "bind": [{"name": "_rt_imageLayerComposite_99_a",
+                                                 "index": 1}]}]}
+    layer = image(1, effects=[{"file": "effects/e/effect.json", "id": 2, "visible": True}])
+    project(root, objects=[layer], files={"effects/e/effect.json": effect})
+    return renders, None
+
+
+def case_untextured_particle(root):
+    particle = {"material": "materials/p.json", "maxcount": 4,
+                "emitter": [{"name": "sphererandom", "rate": 4, "id": 1}],
+                "initializer": [], "operator": [], "renderer": [{"name": "sprite", "id": 2}]}
+    untextured = material()
+    del untextured["passes"][0]["textures"]
+    project(root, objects=[image(1), {"id": 2, "name": "p", "particle": "particles/p.json",
+                                      "origin": "128 128 0", "visible": True}],
+            files={"particles/p.json": particle, "materials/p.json": untextured})
+    return renders, None
+
+
+CASES = {"plain": case_plain, "missing-composite": case_missing_composite,
+         "untextured-particle": case_untextured_particle}
+
+
+def main():
+    binary, names = sys.argv[1], sys.argv[2:] or list(CASES)
+    if not os.environ.get("DISPLAY"):
+        print("no display, skipped")
+        return 77
+    failed = 0
+    with tempfile.TemporaryDirectory(prefix="ap-scene-") as work:
+        assets = pathlib.Path(work, "assets")
+        assets.mkdir()
+        for name in names:
+            root = pathlib.Path(work, name)
+            check, log_check = CASES[name](root)
+            events, code, log = run(binary, root, assets)
+            ok = check(events, code) and (log_check is None or log_check(log))
+            print(f"{'ok' if ok else 'FAIL'} {name}")
+            if not ok:
+                failed += 1
+                print(f"  exit={code} events={events}\n" + log[-2000:])
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
