@@ -137,6 +137,20 @@ Sound at shutdown (`tests/scene_audio_stop_test.py`):
 - `Render/Objects/CSound.cpp`: a file that fails to load is skipped, so the
   sound's other files are still removed at shutdown.
 
+More of it (`tests/scene_audio_attack.py`):
+
+- `AudioStream.cpp`: `resampleAudio` returns what it copied. It returned the whole
+  frame's size, and the callback then read past its 288000-byte buffer: an 8 kHz
+  FLAC with 16384-sample frames crashed (also 8 kHz on a 5.1 device). The rest of
+  such a frame is dropped.
+- `AudioStream.cpp`: packets still queued when a stream is freed are freed, and so
+  are the queue's mutex and condition. A packet the queue could not take freed the
+  reader's own packet instead of the clone.
+- `src/scene_engine/main.cpp`: a stop, SIGTERM or the end of stdin before the first
+  frame leaves at once (`_exit(0)`): loading never looks at `keepRunning`, and a
+  large scene loads for longer than the daemon waits. The end of stdin also stops
+  a running engine: an engine whose daemon was killed played on for good.
+
 Known gaps (not fixed):
 
 - Perspective (3D) scenes are not supported; `wallpaper.apply` refuses them.
