@@ -72,8 +72,9 @@
       [/^No se pudo descargar/, "The wallpaper could not be downloaded."],
       [/^anis-paperd no está/, "The AnisPaper service is not connected."],
     ];
-    const hit = known.find(([pattern]) => pattern.test(error));
-    return hit ? hit[1] : String(error);
+    const text = Logic.message(error);
+    const hit = known.find(([pattern]) => pattern.test(text));
+    return hit ? hit[1] : text;
   }
 
   function downloadStatus(label) {
@@ -105,13 +106,13 @@
     rowOf(name)?.wallpaperId || S.monitors.find((m) => m.name === name)?.currentWallpaperId || "";
   const shownOn = (id) => outputs().filter((o) => wallpaperOf(o.name) === id).map((o) => o.name);
   // A wallpaper that did not start: its renderer gave up (safe mode), or the
-  // daemon refused the last Apply.  The error is shown as the daemon wrote it.
+  // daemon refused the last Apply.
   const crashedOn = (id) => outputs().map((o) => o.name)
     .filter((n) => rowOf(n)?.safeMode && wallpaperOf(n) === id);
   const failureOf = (id) => {
     const [name] = crashedOn(id);
-    if (!name) return S.failed.get(id) || "";
-    return rowOf(name).error || "The renderer stopped after repeated crashes.";
+    if (!name) return explain(S.failed.get(id) || "");
+    return explain(rowOf(name).error || "The renderer stopped after repeated crashes.");
   };
   const isPaused = (row) => !!(row && (row.paused || row.gamingPaused));
   const PAUSE_WHY = { user: "you paused it", fullscreen: "a window is fullscreen",

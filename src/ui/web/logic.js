@@ -18,6 +18,9 @@
       .trim();
   }
 
+  // Without the service's error code, e.g. "INVALID_WALLPAPER: ".
+  const message = (error) => String(error).replace(/^[A-Z]+(?:_[A-Z0-9]+)+:\s*/, "");
+
   const capital = (word) => word.charAt(0).toUpperCase() + word.slice(1);
 
   // "Amount <font color=…>recommended 0.5" is a name and the author's note.
@@ -242,7 +245,7 @@
     };
   }
 
-  const api = { plain, label, visible, same, sections, toHex, fromHex, size, apart, place, webPicture, capital, facets };
+  const api = { plain, message, label, visible, same, sections, toHex, fromHex, size, apart, place, webPicture, capital, facets };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.Logic = api;
 })(this);

@@ -486,8 +486,10 @@ int main(int argc, char **argv) {
   // A refused Apply stays on the card and in the panel until one succeeds.
   daemon.refuse = QStringLiteral("INVALID_WALLPAPER: no scene.pkg");
   click("#applyBtn");
-  PAGE("document.querySelector('#dWhy').textContent === 'INVALID_WALLPAPER: no scene.pkg' && !document.querySelector('#dWhy').hidden");
-  PAGE("document.querySelector('#libGrid .card[data-id=\"steam:2\"] .typ').textContent.startsWith('INVALID_WALLPAPER')");
+  PAGE("document.querySelector('#dWhy').textContent === 'no scene.pkg' && !document.querySelector('#dWhy').hidden");
+  PAGE("document.querySelector('#libGrid .card[data-id=\"steam:2\"] .typ').textContent === 'no scene.pkg'");
+  PAGE("document.querySelector('#libGrid .card[data-id=\"steam:2\"]').title === 'no scene.pkg'");
+  PAGE("getComputedStyle(document.querySelector('#libGrid .card[data-id=\"steam:2\"] .typ')).display === 'block'");
   PAGE("document.querySelector('#applyBtn').textContent === 'Apply to FAKE-1' && !document.querySelector('#applyBtn').disabled");
   daemon.refuse.clear();
   click("#applyBtn");
