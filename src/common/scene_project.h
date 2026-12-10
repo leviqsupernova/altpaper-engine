@@ -83,7 +83,7 @@ inline QString sceneProjectProblem(const QString &projectDir, const QString &sce
   const QJsonValue general = QJsonDocument::fromJson(scene).object().value(QStringLiteral("general"));
   if (general.isObject() &&
       !general.toObject().value(QStringLiteral("orthogonalprojection")).isObject())
-    return QStringLiteral("3D (perspective) scenes are not supported: %1").arg(projectDir);
+    return QStringLiteral("This wallpaper is a 3D scene, which is not supported yet");
   return {};
 }
 

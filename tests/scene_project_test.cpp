@@ -40,7 +40,7 @@ int main() {
   assert(problem("gifscene.json").isEmpty());
 
   write(root + "/scene.pkg", package("Scene.json", kPerspective));
-  assert(problem("scene.json").contains("3D"));
+  assert(problem("scene.json").contains("3D scene"));
 
   // A loose file wins over the package; unparsable ones are the engine's call.
   write(root + "/scene.json", kFlat);

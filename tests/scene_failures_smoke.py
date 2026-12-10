@@ -226,12 +226,20 @@ def case_hidden_group(root):
     return renders, None
 
 
+def case_broken_shader(root):
+    # Falls back to the unlit texture and says so in one line, without the source.
+    project(root, files={"shaders/flat.frag": "void main () { marker_undeclared = 1.0; }\n"})
+    return renders, lambda log: ("marker_undeclared = 1.0" not in log
+                                 and log.count("Shader flat (fragment) failed to compile:") == 1)
+
+
 CASES = {"plain": case_plain, "missing-composite": case_missing_composite,
          "untextured-particle": case_untextured_particle,
          "trailing-comma": case_trailing_comma, "filename-case": case_filename_case,
          "scripted-value": case_scripted_value,
          "sloppy-annotations": case_sloppy_annotations,
-         "hidden-group": case_hidden_group}
+         "hidden-group": case_hidden_group,
+         "broken-shader": case_broken_shader}
 
 
 def main():

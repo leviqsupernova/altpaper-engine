@@ -122,7 +122,7 @@ private:
 	glm::vec4 rotation = { 0.0f, 0.0f, 0.0f, 0.0f };
     };
 
-    static GLuint compileShader (const char* shader, GLuint type);
+    static GLuint compileShader (const char* shader, GLuint type, const std::string& name);
     void setupShaders ();
     void setupShaderVariables ();
     void setupUniforms ();

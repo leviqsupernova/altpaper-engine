@@ -39,6 +39,38 @@ code):
   "no GLX display" result under EGL. `ANISPAPER_SCENE_NO_DMABUF=1` keeps GLX.
   The vendored `glfw` sources themselves are unchanged.
 
+Fixes for Workshop scenes that failed (all marked `AnisPaper:` in code;
+`tests/scene_failures_smoke.py` covers them with made-up projects). None had an
+upstream fix as of upstream `a0ddce5` (2026-10-29):
+
+- `CPass.cpp`: a texture that resolves to nothing (particle material without
+  textures, bind to the composite of a layer that has none) no longer segfaults
+  `setupTextureUniforms()`.
+- `Data/JSON.{h,cpp}` `lenientJson()`, used by the scene, model, material,
+  effect, particle and shader-annotation parsers: trailing commas, numbers with
+  a leading zero (`[0,01]`) and keys missing their opening quote.
+- `FileSystem/Adapters/Package.cpp`: package entries are found without regard
+  to case; an exact match still wins.
+- `ScriptEngine.cpp`: a property script that returns nothing keeps the authored
+  value instead of writing null (black layers).
+- `CObject.{h,cpp}`, `CImage.cpp`, `CText.cpp`, `CParticle.cpp`: a hidden group
+  hides its children.
+- `CPass.{h,cpp}`, `GLSLContext.cpp`, new `Shaders/ShaderLog.h`: one log line
+  per failed shader; the full log and source only with `ANISPAPER_SCENE_DEBUG`.
+
+Known gaps (not fixed):
+
+- Property scripts (`color`, `origin`, `visible` and so on) never run:
+  `queueScript()` looks for `update` on the promise `JS_Eval` returns for a
+  module. Making them run also needs `createScriptProperties` registered as
+  `JS_CFUNC_generic_magic`, a `JS_DupValue` of the borrowed `this_val` its
+  `add*` methods return, global `Vec2`/`Vec3`/`Vec4` constructors and upstream
+  `58a7f14`; further script errors remain after those. Scenes show the authored
+  values instead (3265468347 is grey instead of its palette).
+- Perspective (3D) scenes are not supported; `wallpaper.apply` refuses them.
+- Text: `CText.cpp` draws one glyph per byte, so non-ASCII text is garbled
+  (3640636861, where most panel text is also missing).
+
 ## `glfw`
 
 Upstream: https://github.com/glfw/glfw (3.4 branch), zlib.

@@ -1,3 +1,4 @@
+#include "WallpaperEngine/Render/Shaders/ShaderLog.h"
 #include "CPass.h"
 #include <exception>
 #include <sstream>
@@ -577,7 +578,7 @@ void CPass::setGeometryCallback (
     this->m_cleanupAttribsCallback = std::move (cleanupAttribs);
 }
 
-GLuint CPass::compileShader (const char* shader, GLuint type) {
+GLuint CPass::compileShader (const char* shader, GLuint type, const std::string& name) {
     const GLuint shaderID = glCreateShader (type);
     glShaderSource (shaderID, 1, &shader, nullptr);
     glCompileShader (shaderID);
@@ -587,17 +588,15 @@ GLuint CPass::compileShader (const char* shader, GLuint type) {
     glGetShaderiv (shaderID, GL_COMPILE_STATUS, &result);
     glGetShaderiv (shaderID, GL_INFO_LOG_LENGTH, &infoLogLength);
 
-    if (infoLogLength > 0) {
-	const auto logBuffer = new char[infoLogLength + 1];
-	memset (logBuffer, 0, infoLogLength + 1);
-	glGetShaderInfoLog (shaderID, infoLogLength, nullptr, logBuffer);
-	std::stringstream buffer;
-	buffer << logBuffer << std::endl << "Compiled source code:" << std::endl << shader;
-	delete[] logBuffer;
-	if (result == GL_FALSE) {
-	    sLog.error (buffer.str ());
+    // AnisPaper: one line per failed shader; the log and source only when debugging.
+    if (infoLogLength > 0 && (result == GL_FALSE || Shaders::shaderDebug ())) {
+	std::string message (infoLogLength, '\0');
+	glGetShaderInfoLog (shaderID, infoLogLength, nullptr, message.data ());
+	const char* stage = type == GL_VERTEX_SHADER ? " (vertex)" : " (fragment)";
+	if (Shaders::shaderDebug ()) {
+	    sLog.error ("Shader ", name, stage, ": ", message.c_str (), "\nCompiled source code:\n", shader);
 	} else {
-	    sLog.error (buffer.str ());
+	    sLog.error ("Shader ", name, stage, " failed to compile: ", Shaders::firstErrorLine (message.c_str ()));
 	}
     }
 
@@ -654,17 +653,16 @@ void CPass::setupShaders () {
 	    fragment = fragmentSrc;
 	}
 
-	vertexShaderID = compileShader (vertex.c_str (), GL_VERTEX_SHADER);
-	fragmentShaderID = compileShader (fragment.c_str (), GL_FRAGMENT_SHADER);
+	vertexShaderID = compileShader (vertex.c_str (), GL_VERTEX_SHADER, shaderName);
+	fragmentShaderID = compileShader (fragment.c_str (), GL_FRAGMENT_SHADER, shaderName);
     } catch (const std::exception& e) {
-	sLog.error ("AnisPaper: shader setup failed: ", e.what ());
+	sLog.error ("Shader ", shaderName, " setup failed: ", WallpaperEngine::Render::Shaders::firstErrorLine (e.what ()));
     }
     if (vertexShaderID == 0 || fragmentShaderID == 0) {
 	if (vertexShaderID != 0) glDeleteShader (vertexShaderID);
 	if (fragmentShaderID != 0) glDeleteShader (fragmentShaderID);
-	sLog.error ("AnisPaper: shader compile failed, using unlit passthrough");
-	vertexShaderID = compileShader (kPassthroughVS, GL_VERTEX_SHADER);
-	fragmentShaderID = compileShader (kPassthroughFS, GL_FRAGMENT_SHADER);
+	vertexShaderID = compileShader (kPassthroughVS, GL_VERTEX_SHADER, "passthrough");
+	fragmentShaderID = compileShader (kPassthroughFS, GL_FRAGMENT_SHADER, "passthrough");
     }
     if (vertexShaderID == 0 || fragmentShaderID == 0) {
 	sLog.exception ("AnisPaper: passthrough shader failed");
@@ -689,10 +687,15 @@ void CPass::setupShaders () {
 	    const std::string message = logBuffer;
 	    delete[] logBuffer;
 	    if (result == GL_FALSE) {
-		sLog.error ("AnisPaper: shader link failed: ", message);
+		sLog.error (
+		    "Shader ", shaderName, " failed to link: ",
+		    Shaders::shaderDebug () ? message : Shaders::firstErrorLine (message)
+		);
 		return false;
 	    }
-	    sLog.error (message);
+	    if (Shaders::shaderDebug ()) {
+		sLog.error (message);
+	    }
 	}
 	return result != GL_FALSE;
     };
@@ -702,9 +705,8 @@ void CPass::setupShaders () {
 	glDetachShader (this->m_programID, fragmentShaderID);
 	glDeleteShader (vertexShaderID);
 	glDeleteShader (fragmentShaderID);
-	sLog.error ("AnisPaper: shader link failed, using unlit passthrough");
-	vertexShaderID = compileShader (kPassthroughVS, GL_VERTEX_SHADER);
-	fragmentShaderID = compileShader (kPassthroughFS, GL_FRAGMENT_SHADER);
+	vertexShaderID = compileShader (kPassthroughVS, GL_VERTEX_SHADER, "passthrough");
+	fragmentShaderID = compileShader (kPassthroughFS, GL_FRAGMENT_SHADER, "passthrough");
 	if (vertexShaderID == 0 || fragmentShaderID == 0 || !linkProgram (vertexShaderID, fragmentShaderID)) {
 	    sLog.exception ("AnisPaper: passthrough shader failed");
 	}
