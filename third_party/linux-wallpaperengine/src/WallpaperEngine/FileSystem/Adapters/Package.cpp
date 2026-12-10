@@ -9,15 +9,28 @@
 #include "WallpaperEngine/Data/Utils/MemoryStream.h"
 
 #include <algorithm>
+#include <strings.h>
 
 using namespace WallpaperEngine::FileSystem;
 using namespace WallpaperEngine::FileSystem::Adapters;
 
+namespace {
+// AnisPaper: packages are authored on Windows, where "materials/sky.json" finds
+// "materials/SKY.json". An exact match still wins.
+auto findEntry (const WallpaperEngine::Data::Assets::FileEntryList& files, const std::string& name) {
+    const auto it = std::ranges::find_if (files, [&name] (const auto& file) { return file->filename == name; });
+    if (it != files.end ()) {
+	return it;
+    }
+    return std::ranges::find_if (files, [&name] (const auto& file) {
+	return strcasecmp (file->filename.c_str (), name.c_str ()) == 0;
+    });
+}
+} // namespace
+
 ReadStreamSharedPtr PackageAdapter::open (const std::filesystem::path& path) const {
     // find the file entry
-    const auto it = std::ranges::find_if (this->package->files, [&path] (const auto& file) {
-	return file->filename == path.string ();
-    });
+    const auto it = findEntry (this->package->files, path.string ());
 
     if (it == this->package->files.end ()) {
 	throw std::filesystem::filesystem_error ("Cannot find file", path, std::error_code ());
@@ -35,13 +48,7 @@ ReadStreamSharedPtr PackageAdapter::open (const std::filesystem::path& path) con
 }
 
 bool PackageAdapter::exists (const std::filesystem::path& path) const {
-    for (const auto& file : this->package->files) {
-	if (file->filename == path.string ()) {
-	    return true;
-	}
-    }
-
-    return false;
+    return findEntry (this->package->files, path.string ()) != this->package->files.end ();
 }
 
 std::filesystem::path PackageAdapter::physicalPath (const std::filesystem::path& path) const {

@@ -29,6 +29,9 @@ using namespace WallpaperEngine::Data::Utils::SFINAE;
 
 class JsonExtensions;
 
+// AnisPaper: Wallpaper Engine accepts "[1, 2,]"; nlohmann does not.
+std::string withoutTrailingCommas (std::string text);
+
 using JSON = nlohmann::basic_json<
     std::map, std::vector, std::string, bool, std::int64_t, std::uint64_t, double, std::allocator,
     nlohmann::adl_serializer, std::vector<std::uint8_t>, JsonExtensions>;

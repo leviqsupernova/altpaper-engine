@@ -79,6 +79,23 @@ def project(root, objects=None, projection=None, files=None):
             path.write_text(value if isinstance(value, str) else json.dumps(value))
 
 
+def pack(root, rename):
+    """Move everything but project.json into scene.pkg, renaming some entries."""
+    def sized(text):
+        data = text.encode()
+        return struct.pack("<I", len(data)) + data
+
+    files = sorted(p for p in root.rglob("*") if p.is_file() and p.name != "project.json")
+    table, blob = b"", b""
+    for path in files:
+        name = path.relative_to(root).as_posix()
+        data = path.read_bytes()
+        table += sized(rename.get(name, name)) + struct.pack("<II", len(blob), len(data))
+        blob += data
+        path.unlink()
+    (root / "scene.pkg").write_bytes(sized("PKGV0019") + struct.pack("<I", len(files)) + table + blob)
+
+
 def run(binary, root, assets):
     """Returns (events, exit code or None when still running at ready, log)."""
     env = dict(os.environ, ANISPAPER_WE_ASSETS=str(assets), ANISPAPER_SCENE_NO_DMABUF="1")
@@ -146,8 +163,23 @@ def case_untextured_particle(root):
     return renders, None
 
 
+def case_trailing_comma(root):
+    effect = ('{"name": "e", "dependencies": ["materials/i.json",], '
+              '"passes": [{"material": "materials/i.json",},],}')
+    layer = image(1, effects=[{"file": "effects/e/effect.json", "id": 2, "visible": True}])
+    project(root, objects=[layer], files={"effects/e/effect.json": effect})
+    return renders, None
+
+
+def case_filename_case(root):
+    project(root)
+    pack(root, {"materials/i.json": "materials/I.json"})
+    return renders, None
+
+
 CASES = {"plain": case_plain, "missing-composite": case_missing_composite,
-         "untextured-particle": case_untextured_particle}
+         "untextured-particle": case_untextured_particle,
+         "trailing-comma": case_trailing_comma, "filename-case": case_filename_case}
 
 
 def main():
