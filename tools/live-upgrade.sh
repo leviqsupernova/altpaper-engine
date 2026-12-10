@@ -9,12 +9,16 @@
 set -euo pipefail
 umask 022
 export LC_ALL=C
+# Inherited, these send the install elsewhere or make it links into the build.
+unset DESTDIR CMAKE_INSTALL_MODE
 
 PREFIX="$HOME/.local"
-CONFIG="$HOME/.config/anispaper"
+# Resolved, so a symlinked config directory is saved and restored by its contents.
+CONFIG="$(realpath -m -- "$HOME/.config/anispaper")"
 BACKUPS="$PREFIX/share/anispaper/backups"
 SCRATCH="$(mktemp -d)"
-trap 'rm -rf -- "$SCRATCH"' EXIT
+PARTIAL=
+trap 'rm -rf -- "$SCRATCH" ${PARTIAL:+"$PARTIAL"}' EXIT
 
 die() { printf 'live-upgrade: %s\n' "$*" >&2; exit 1; }
 
@@ -49,8 +53,8 @@ backup() {
   local build=$1 dir path parent
   install_list "$build" >"$SCRATCH/files"
   mkdir -p "$BACKUPS"
-  dir="$BACKUPS/$(date +%Y%m%d-%H%M%S)"
-  mkdir -m 700 "$dir" || die "backup already exists: $dir"
+  dir=$(mktemp -d "$BACKUPS/$(date +%Y%m%d-%H%M%S).XXXX")
+  PARTIAL=$dir
   cp "$SCRATCH/files" "$dir/files"
   : >"$dir/present"; : >"$dir/added"; : >"$dir/added-dirs"
   while IFS= read -r path; do
@@ -73,6 +77,9 @@ backup() {
   # So rollback still works if this checkout is gone.
   cp "${BASH_SOURCE[0]}" "$dir/live-upgrade.sh"
   chmod 755 "$dir/live-upgrade.sh"
+  # tar -t passes an archive cut at a member boundary, and never reads file data.
+  (cd "$dir" && sha256sum backup.tar files present added added-dirs >SHA256SUMS)
+  PARTIAL=
   printf '%s\n' "$dir/backup.tar"
 }
 
@@ -83,27 +90,41 @@ open_backup() {
   BACKUP_DIR=${archive%/*}
   [[ "$archive" == "$(realpath -e -- "$BACKUPS")"/*/backup.tar ]] ||
     die "not a backup under $BACKUPS: $1"
-  for name in files present added added-dirs; do
+  for name in files present added added-dirs SHA256SUMS; do
     [[ -f "$BACKUP_DIR/$name" ]] || die "backup is incomplete, missing $name"
   done
-  tar -tf "$archive" >/dev/null || die "archive is damaged: $archive"
+  (cd "$BACKUP_DIR" && sha256sum --quiet -c SHA256SUMS) >&2 || die "backup is damaged: $BACKUP_DIR"
 }
 
 install_build() {
-  local build=$2 path
+  local build=$2 path dir
   open_backup "$1"
   install_list "$build" >"$SCRATCH/files"
   cmp -s "$SCRATCH/files" "$BACKUP_DIR/files" ||
     die "the backup was made for a different file list; run backup again"
   tar -C / -df "$BACKUP_DIR/backup.tar" >"$SCRATCH/diff" 2>&1 ||
     { cat "$SCRATCH/diff" >&2; die "files changed since the backup; run backup again"; }
+  # tar -d does not see files added to the config directory.
+  cmp -s <(tar -tf "$BACKUP_DIR/backup.tar" | sort) \
+    <(tar -C / -cvf /dev/null --verbatim-files-from -T "$BACKUP_DIR/present" | sort) ||
+    die "files were added since the backup; run backup again"
   while IFS= read -r path; do
-    [[ ! -e "$path" ]] || die "$path appeared since the backup; run backup again"
+    [[ ! -e "$path" && ! -L "$path" ]] || die "$path appeared since the backup; run backup again"
   done <"$BACKUP_DIR/added"
+  # Where cmake cannot unlink it overwrites in place, and rollback could not undo that.
+  while IFS= read -r path; do
+    dir=${path%/*}
+    while [[ -n "$dir" && ! -d "$dir" ]]; do dir=${dir%/*}; done
+    [[ -w "${dir:-/}" ]] || die "cannot write to ${dir:-/}"
+  done <"$BACKUP_DIR/files"
   printf 'Rollback: %q rollback %q\n' "$BACKUP_DIR/live-upgrade.sh" "$BACKUP_DIR/backup.tar" >&2
   # Always copy: "same mtime" must not leave an old file in place.
-  CMAKE_INSTALL_ALWAYS=1 cmake --install "$build" >&2 ||
-    die "install failed part way; run the rollback command above"
+  # Unattended, a half install would stay until someone ran the rollback.
+  if ! CMAKE_INSTALL_ALWAYS=1 cmake --install "$build" >&2; then
+    printf 'live-upgrade: install failed part way; rolling back\n' >&2
+    rollback "$1"
+    die "install failed; the backup was restored"
+  fi
   follow_up
 }
 
