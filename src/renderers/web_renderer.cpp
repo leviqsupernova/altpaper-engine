@@ -1,5 +1,6 @@
 #include "web_renderer.h"
 
+#include "network_cutoff.h"
 #include "static_image_renderer.h"
 #include "wallpaper_properties.h"
 
@@ -96,6 +97,10 @@ class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
     if (scheme == QLatin1String("file") && allowedLocalFile(url, rootPrefix_, granted_)) {
       return;
     }
+    if (offline_) {
+      info.block(true);
+      return;
+    }
     // Spine/CDN wallpapers fetch JS/atlas over https.  Keep the main document
     // on the local project; allow GET/HEAD subresources only.
     if (scheme == QLatin1String("http") || scheme == QLatin1String("https")) {
@@ -113,10 +118,12 @@ class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
 
   // Called on the UI thread, which is also where requests are intercepted.
   void setGranted(const QStringList &granted) { granted_ = granted; }
+  void goOffline() { offline_ = true; }
 
  private:
   QString rootPrefix_;
   QStringList granted_;
+  bool offline_ = false;
 };
 
 namespace {
@@ -1351,6 +1358,20 @@ void WebRenderer::sendAudio() {
   const AudioSpectrum::Bands &bands = audio_->update();
   // A busy page gets the newest sound later, not a queue of old ones.
   if (!view_ || !view_->page() || (audioSent_.isValid() && audioSent_.elapsed() < 1000)) return;
+  // What a page hears must not leave the machine: no sound until it has loaded
+  // (wallpapers fetch their libraries then), and no network from the first one.
+  if (!offline_) {
+    if (!loaded_ || loadClock_.elapsed() < kBootGraceMs) return;
+    interceptor_->goOffline();
+    offline_ = cutOffNetwork();
+    if (!offline_) {
+      std::fputs("ANISPAPER_AUDIO the network cannot be cut off: the page gets no sound\n",
+                 stderr);
+      audioWanted_ = false;
+      updateAudio();
+      return;
+    }
+  }
   QStringList values;
   values.reserve(static_cast<int>(bands.size()));
   for (const float value : bands) values << QString::number(value, 'f', 3);

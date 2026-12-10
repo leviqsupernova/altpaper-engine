@@ -139,10 +139,10 @@ struct AudioSpectrum::Capture {
     attr.maxlength = attr.tlength = attr.prebuf = attr.minreq = static_cast<uint32_t>(-1);
     attr.fragsize = static_cast<uint32_t>(pa_bytes_per_second(&spec) / 30);
     // DONT_MOVE: losing the output must never move the capture to a microphone.
-    // Listening alone must not keep the output device awake.
-    const auto flags = static_cast<pa_stream_flags_t>(
-        PA_STREAM_ADJUST_LATENCY | PA_STREAM_DONT_MOVE |
-        PA_STREAM_DONT_INHIBIT_AUTO_SUSPEND);
+    // Not DONT_INHIBIT_AUTO_SUSPEND: on an idle output such a stream is not
+    // created until something plays, and would miss a change of output.
+    const auto flags =
+        static_cast<pa_stream_flags_t>(PA_STREAM_ADJUST_LATENCY | PA_STREAM_DONT_MOVE);
     if (pa_stream_connect_record(self->stream, monitor.c_str(), &attr, flags) < 0) {
       logSilence("capture failed");
     }

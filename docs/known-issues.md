@@ -14,10 +14,18 @@ Updated for v0.2.0. This is the honest list — check here before filing a bug.
   scene wallpapers do; higher notes are not shown. Muting the wallpaper does
   not stop it listening, pausing does. After the sound server restarts, pause
   and resume the wallpaper. Without PulseAudio it hears silence.
-- **A listening web wallpaper could send what it hears away.** Web pages may
-  load remote files, so one could put the 128 numbers (a coarse spectrum of
-  calls or music, not the sound itself) into a request. There is no switch
-  for this yet.
+- **A web wallpaper that listens goes offline.** So that what it hears cannot
+  leave the machine, its process loses the network from the first sound until
+  the wallpaper is stopped or restarted: no new internet connection, open ones
+  are cut and no host name is looked up. The sound starts 3 seconds after the
+  page has loaded, so it can fetch its libraries first; anything it asks the
+  network for later (weather, a clock service, a file loaded on demand) fails.
+  Pages keep nothing across restarts, and no web wallpaper appears in the
+  desktop's media controls. What this does not cover: what the page draws and
+  plays is seen and heard like anything on screen, and local services reached
+  over Unix sockets (the sound server, the desktop bus) stay connected; a web
+  page has no way to address them itself. Sound is only delivered on x86_64
+  and aarch64.
 - **One wallpaper per output, shared across Activities.** Two Activities using
   AnisPaper Frame on the same screen show the same stream. Per-Activity
   wallpapers + pausing invisible outputs is tracked as issue #4.

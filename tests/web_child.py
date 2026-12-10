@@ -7,11 +7,14 @@ f2_renderer_child forces --disable-gpu, so it cannot see a GPU-process abort
 
 import base64
 import contextlib
+import http.server
 import itertools
 import json
 import os
 import pathlib
+import select
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -191,10 +194,144 @@ SILENCE = (AUDIO_HEAD +
            "var n=0;window.wallpaperRegisterAudioListener(function(a){"
            "if(a.length===128&&a.every(function(v){return v===0})&&++n>10)"
            "d.style.background='#fff'});</script>")
-# Listens, then reloads itself into a document that does not.
+# Hears, then reloads itself into a document that does not listen: white.
 RELOAD = (AUDIO_HEAD +
-          "if(!location.search){window.wallpaperRegisterAudioListener(function(){});"
-          "setTimeout(function(){location.search='?quiet'},1000)}</script>")
+          "if(!location.search)window.wallpaperRegisterAudioListener(function(){"
+          "location.search='?quiet'});else d.style.background='#fff'</script>")
+
+
+@contextlib.contextmanager
+def local_server():
+    """On 127.0.0.1: an HTTP port that notes request paths, and a TCP and UDP
+    port that notes anything at all (preconnect and WebRTC send no path)."""
+    paths, raw, done = [], [], threading.Event()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            paths.append(self.path)
+            library = self.path == "/library"
+            if library:
+                time.sleep(2)  # the page is still loading meanwhile
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript" if library else "image/gif")
+            self.end_headers()
+            self.wfile.write(b"window.library=1" if library else b"")
+
+        def log_message(self, *args):
+            pass
+
+    web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    tcp = socket.socket()
+    tcp.bind(("127.0.0.1", 0))
+    tcp.listen()
+    udp = socket.socket(type=socket.SOCK_DGRAM)
+    udp.bind(tcp.getsockname())
+
+    def note():
+        while not done.is_set():
+            for ready in select.select([tcp, udp], [], [], 0.1)[0]:
+                if ready is udp:
+                    udp.recvfrom(2000)
+                    raw.append("udp")
+                else:
+                    tcp.accept()[0].close()
+                    raw.append("tcp")
+
+    threads = [threading.Thread(target=web.serve_forever), threading.Thread(target=note)]
+    for thread in threads:
+        thread.start()
+    try:
+        yield f"http://127.0.0.1:{web.server_port}", tcp.getsockname()[1], paths, raw
+    finally:
+        done.set()
+        web.shutdown()
+        for thread in threads:
+            thread.join()
+        for listener in (web.socket, tcp, udp):
+            listener.close()
+
+
+def network_page(web, port, listens):
+    """Fetches a library while loading and a picture after it; then tries to get
+    out, from its first audio callback if it listens."""
+    out = (f"fetch('{web}/after').catch(function(){{}});new Image().src='{web}/after-image';"
+           f"['http://127.0.0.1:{port}','http://anispaper-probe.example'].forEach(function(u){{"
+           "var l=document.createElement('link');l.rel='preconnect';l.href=u;"
+           "document.head.appendChild(l)});"
+           f"new WebSocket('ws://127.0.0.1:{port}/');"
+           f"var p=new RTCPeerConnection({{iceServers:[{{urls:'stun:127.0.0.1:{port}'}}]}});"
+           "p.createDataChannel('d');p.createOffer().then(function(o){p.setLocalDescription(o)});")
+    # Red if the sound came before the page had loaded.
+    heard = ("var n=0;window.wallpaperRegisterAudioListener(function(){if(n++)return;"
+             "d.style.background=window.library&&document.readyState==='complete'?'#fff':'#f00';"
+             + out + "});")
+    quiet = ("window.addEventListener('load',function(){setTimeout(function(){"
+             "d.style.background='#fff';" + out + "},500)});")
+    return (AUDIO_HEAD.replace("<script>", f"<script src='{web}/library'></script><script>")
+            + f"window.addEventListener('load',function(){{new Image().src='{web}/before'}});"
+            + (heard if listens else quiet) + "</script>")
+
+
+def check_network(binary):
+    """What a page has heard cannot leave the machine."""
+    failed = 0
+    for listens in (False, True):
+        with local_server() as (web, port, paths, raw):
+
+            def steps(levels, send, said):
+                if not any(level > 200 for level in levels):
+                    return f"the page did not get there: {paths}, {said()}"
+                list(itertools.islice(levels, 30))  # three seconds to get out
+                refused = any("name lookup refused" in line for line in said())
+                if refused != listens:
+                    return f"name lookups refused: {refused}, want {listens}: {said()}"
+
+            problem = audio_run(binary, network_page(web, port, listens),
+                                {"ANISPAPER_FAKE_AUDIO": "0,0"}, steps)
+            before, after = sorted(paths[:2]), sorted(paths[2:])
+            if not problem and before != ["/before", "/library"]:
+                problem = f"requests before listening must work: {paths}"
+            if not problem and listens and (after or raw):
+                problem = f"got out after hearing: {after} {sorted(set(raw))}"
+            if not problem and not listens and (
+                    after != ["/after", "/after-image"] or {"tcp", "udp"} - set(raw)):
+                problem = f"the routes tried prove nothing: {after} {sorted(set(raw))}"
+        name = "after hearing" if listens else "control, not listening"
+        print(f"web_child: network, {name}: {'FAIL ' + problem if problem else 'ok'}")
+        failed |= bool(problem)
+    return failed
+
+
+# Reports what it finds stored, stores, and looks again after a reload.
+STORES = """<!doctype html><body style='background:#222'><script>
+var open=indexedDB.open('db'),fresh=0;
+open.onupgradeneeded=function(){fresh=1;open.result.createObjectStore('s')};
+open.onsuccess=function(){
+ var image=new Image();
+ image.onload=image.onerror=function(){if(!location.search)location.search='?again'};
+ var found='local='+(localStorage.getItem('k')?1:0)+'&indexed='+(1-fresh);
+ localStorage.setItem('k','1');document.cookie='k=1;max-age=999';
+ image.src='SERVER/'+(location.search?'again':'start')+'?'+found;
+};</script>"""
+
+
+def check_storage(binary):
+    """Nothing a page stores is there at its next start, to be sent then."""
+    with local_server() as (web, _, paths, _), tempfile.TemporaryDirectory() as home:
+        same_home = {name: f"{home}/{name}" for name in
+                     ("HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME")}
+        same_home["XAUTHORITY"] = os.environ.get("XAUTHORITY", os.path.expanduser("~/.Xauthority"))
+
+        def steps(levels, send, said):
+            for _ in itertools.islice(levels, 30):
+                pass
+
+        for _ in range(2):
+            audio_run(binary, STORES.replace("SERVER", web), same_home, steps)
+    want = ["/start?local=0&indexed=0", "/again?local=1&indexed=1"] * 2
+    problem = "" if paths == want else f"stored data after a restart: {paths}"
+    print(f"web_child: network, storage across starts: {'FAIL ' + problem if problem else 'ok'}")
+    return bool(problem)
 
 
 def audio_run(binary, html, audio, steps):
@@ -243,7 +380,9 @@ def check_audio(binary):
             return f"a page without a listener must not capture: {seen} frames, {said()}"
 
     def reload(levels, send, said):
-        if not any(said() == ["capture started", "capture stopped"] for _ in levels):
+        # Also shows that a page can still reload once the network is cut off.
+        if not any(level > 200 and said() == ["capture started", "capture stopped"]
+                   for level in levels):
             return f"a reload without a listener must stop the capture: {said()}"
 
     cases = (("tones and pause", TONES, fake, tones),
@@ -284,6 +423,8 @@ def main():
                 print(f"web_child: FAIL property change, {name}: want {want}", file=sys.stderr)
                 failed = 1
         failed |= check_audio(sys.argv[1])
+        failed |= check_network(sys.argv[1])
+        failed |= check_storage(sys.argv[1])
     return failed
 
 

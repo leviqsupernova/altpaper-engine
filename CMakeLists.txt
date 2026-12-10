@@ -124,6 +124,8 @@ add_executable(anis-paperd
     src/renderers/web_renderer.cpp
     src/renderers/audio_spectrum.h
     src/renderers/audio_spectrum.cpp
+    src/renderers/network_cutoff.h
+    src/renderers/network_cutoff.cpp
     ${ANISPAPER_KISSFFT_DIR}/kiss_fft.c
     ${ANISPAPER_KISSFFT_DIR}/kiss_fftr.c
     src/renderers/renderer_manager.h

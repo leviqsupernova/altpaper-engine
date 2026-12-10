@@ -93,6 +93,7 @@ class WebRenderer final : public Renderer {
   std::unique_ptr<AudioSpectrum> audio_;
   QElapsedTimer audioSent_;  // valid while the page has not answered
   bool audioWanted_ = false;
+  bool offline_ = false;  // for good, from the first sound the page hears
   QImage frame_;
   bool running_ = false;
   bool paused_ = false;

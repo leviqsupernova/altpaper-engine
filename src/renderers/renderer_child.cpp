@@ -402,7 +402,11 @@ int runRendererChild(int argc, char **argv) {
                            // black; with it the GPU path is still preferred
                            // and SwiftShader is only the fallback.
                            "--enable-unsafe-swiftshader "
+                           // No media player on the desktop bus (MPRIS): a page
+                           // picks the title, and phone sync or a scrobbler
+                           // would pass on what it has heard.
                            "--disable-features=WebRTC,WebUSB,WebBluetooth,"
+                          "HardwareMediaKeyHandling,MediaSessionService,"
                           "LiveCaption,Translation,CalculateNativeWinOcclusion,"
                           "IntensiveWakeUpThrottling");
     if (!flags.isEmpty()) flags += ' ';
