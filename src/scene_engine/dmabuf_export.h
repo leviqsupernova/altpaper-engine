@@ -6,7 +6,9 @@
 
 #include "../bridge/dmabuf_channel.h"
 
+#ifndef ANISPAPER_GL_PROTOTYPES  // set by an includer that declared GL itself
 #include <GL/glew.h>
+#endif
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>

@@ -108,20 +108,6 @@ bool VideoRenderer::start(QString *error) {
     return false;
   }
 
-  QOpenGLFramebufferObjectFormat fboFormat;
-  fboFormat.setAttachment(QOpenGLFramebufferObject::NoAttachment);
-  fboFormat.setInternalTextureFormat(GL_RGBA8);
-  fbo_ = std::make_unique<QOpenGLFramebufferObject>(spec_.width, spec_.height,
-                                                      fboFormat);
-  if (!fbo_->isValid()) {
-    context_->doneCurrent();
-    if (error) {
-      *error = QStringLiteral("offscreen framebuffer is unavailable");
-    }
-    stop();
-    return false;
-  }
-
   // libmpv deliberately rejects locales that use a comma decimal separator.
   // This worker is isolated, so normalizing LC_NUMERIC here cannot affect the
   // daemon's JSON-RPC or the user's UI process.
@@ -237,6 +223,21 @@ bool VideoRenderer::start(QString *error) {
     mpv_set_property_string(mpv_, "mute", spec_.volume <= 0.0 ? "yes" : "no");
   }
 
+  if (result >= 0) adoptVideoSize();
+  QOpenGLFramebufferObjectFormat fboFormat;
+  fboFormat.setAttachment(QOpenGLFramebufferObject::NoAttachment);
+  fboFormat.setInternalTextureFormat(GL_RGBA8);
+  fbo_ = std::make_unique<QOpenGLFramebufferObject>(spec_.width, spec_.height,
+                                                      fboFormat);
+  if (!fbo_->isValid()) {
+    context_->doneCurrent();
+    if (error) {
+      *error = QStringLiteral("offscreen framebuffer is unavailable");
+    }
+    stop();
+    return false;
+  }
+
   // One-time startup diagnostics on the child's stderr (the daemon forwards it
   // to the journal): what we probed, what we got, and how we will read back.
   auto *functions = context_->functions();
@@ -266,8 +267,6 @@ bool VideoRenderer::start(QString *error) {
   paused_ = false;
   failed_ = false;
   frameCount_ = 0;
-  sourceRateConfigured_ = false;
-  outputScaleFilterAdded_ = false;
   fpsEpochMs_ = QDateTime::currentMSecsSinceEpoch();
   frameTimer_.start();  // 200 ms keepalive (see constructor)
   return true;
@@ -286,6 +285,7 @@ void VideoRenderer::stop() {
     mpv_render_context_set_update_callback(renderContext_, nullptr, nullptr);
   }
   if (context_ && surface_ && context_->makeCurrent(surface_.get())) {
+    publisher_.stop();
     releaseReadbackResources();
     if (renderContext_) {
       mpv_render_context_free(renderContext_);
@@ -580,7 +580,7 @@ void VideoRenderer::renderFrame() {
     // No new mpv frame yet.  The PBO ring may still hold an unconsumed
     // (fence-signalled) read from the previous tick; publish it now instead of
     // waiting for the next decoded frame.
-    if (asyncReadback_ && consumeOldestReadback()) {
+    if (asyncReadback_ && publisher_.cpuNeeded() && consumeOldestReadback()) {
       ++frameCount_;
       emit frameReady(frame_);
     }
@@ -588,20 +588,27 @@ void VideoRenderer::renderFrame() {
     return;
   }
   auto *gl = context_->functions();
-  fbo_->bind();
+  const unsigned int shared = publisher_.beginFrame();
+  const unsigned int target = shared != 0 ? shared : fbo_->handle();
+  gl->glBindFramebuffer(GL_FRAMEBUFFER, target);
   gl->glViewport(0, 0, spec_.width, spec_.height);
   gl->glClearColor(0.0F, 0.0F, 0.0F, 1.0F);
   gl->glClear(GL_COLOR_BUFFER_BIT);
 
-  mpv_opengl_fbo fbo{static_cast<int>(fbo_->handle()), spec_.width, spec_.height,
-                     GL_RGBA8};
-  int flipY = 1;
+  mpv_opengl_fbo fbo{static_cast<int>(target), spec_.width, spec_.height, GL_RGBA8};
+  // A shared buffer holds the top row first; fbo_ is read back bottom-up.
+  int flipY = shared != 0 ? 0 : 1;
   mpv_render_param params[] = {
       {MPV_RENDER_PARAM_OPENGL_FBO, &fbo},
       {MPV_RENDER_PARAM_FLIP_Y, &flipY},
       {MPV_RENDER_PARAM_INVALID, nullptr},
   };
   mpv_render_context_render(renderContext_, params);
+  if (shared != 0) publisher_.endFrame();
+
+  // With zero-copy consumers only, nothing is read back.
+  const bool wantCpu = !publisher_.active() || publisher_.cpuNeeded();
+  if (wantCpu && shared != 0) publisher_.blitLatestFlipped(fbo_->handle());
 
   // libmpv owns OpenGL state while it renders.  In particular it may leave a
   // different read framebuffer or PACK parameters bound; reading immediately
@@ -610,7 +617,10 @@ void VideoRenderer::renderFrame() {
   // packed destination rows before taking the pixels back.
   fbo_->bind();
 
-  if (asyncReadback_) {
+  if (!wantCpu) {
+    fbo_->release();
+    context_->doneCurrent();
+  } else if (asyncReadback_) {
     // Queue this frame's read (no CPU wait; the GPU executes it in order while
     // we continue), then publish the previous frame's completed readback.
     submitAsyncReadback();
@@ -667,7 +677,7 @@ void VideoRenderer::renderFrame() {
     fpsEpochMs_ = fpsNow;
     frameCount_ = 0;
   }
-  emit frameReady(frame_);
+  if (wantCpu) emit frameReady(frame_);
 }
 
 bool VideoRenderer::flipFrameInPlace() {
@@ -710,54 +720,94 @@ void VideoRenderer::pumpEvents() {
     if (!event || event->event_id == MPV_EVENT_NONE) {
       break;
     }
-    if (event->event_id == MPV_EVENT_FILE_LOADED) {
-      const QByteArray volume = QByteArray::number(spec_.volume * 100.0, 'f', 1);
-      mpv_set_property_string(mpv_, "volume", volume.constData());
-      mpv_set_property_string(mpv_, "mute", spec_.volume <= 0.0 ? "yes" : "no");
-      if (!sourceRateConfigured_) {
-        double sourceFps = 0.0;
-        if (mpv_get_property(mpv_, "container-fps", MPV_FORMAT_DOUBLE,
-                             &sourceFps) >= 0 &&
-            std::isfinite(sourceFps) && sourceFps >= 1.0 && sourceFps <= 240.0) {
-          sourceRateConfigured_ = true;
-          nativeFps_ = qBound(1, qRound(sourceFps), 60);
-          const int requested = qBound(1, spec_.fps, 60);
-          const int effective = qMin(requested, nativeFps_);
-          if (effective != requested) {
-            // Lower cap than requested: nothing to do here — the pacing
-            // guard in renderFrame reads effectiveFps() live, and the timer
-            // is only the 200 ms keepalive.
-          }
-        }
-      }
-      // Report the decoder mpv actually engaged for this file once; a
-      // hardware method that failed to initialize shows up here as "no".
-      char *active = mpv_get_property_string(mpv_, "hwdec-current");
-      ::fprintf(stderr, "anispaper video: hwdec-current=%s\n", active ? active : "no");
-      ::fflush(stderr);
-      // Zero-copy VAAPI still feeds the GL renderer source-sized textures.
-      // scale_vaapi runs on the VCN/VPP block and leaves the 3D engine with a
-      // 1:1 blit into our output-sized FBO.  Only attach it when the decoder
-      // actually produced VAAPI surfaces -- on vaapi-copy the frames are
-      // already in RAM and this filter would fail to configure.
-      if (active && std::strcmp(active, "vaapi") == 0 && !outputScaleFilterAdded_ &&
-          spec_.width >= 64 && spec_.height >= 64) {
-        const QByteArray vf = QByteArrayLiteral("scale_vaapi=w=") +
-                              QByteArray::number(spec_.width) + ":h=" +
-                              QByteArray::number(spec_.height) +
-                              QByteArrayLiteral(":mode=hq");
-        const char *cmd[] = {"vf", "add", vf.constData(), nullptr};
-        const int vfResult = mpv_command(mpv_, cmd);
-        outputScaleFilterAdded_ = vfResult >= 0;
-        ::fprintf(stderr, "anispaper video: vf %s -> %d\n", vf.constData(),
-                  vfResult);
-        ::fflush(stderr);
-      }
-      if (active) {
-        mpv_free(active);
-      }
+    handleEvent(*event);
+  }
+}
+
+void VideoRenderer::handleEvent(const mpv_event &event) {
+  if (event.event_id == MPV_EVENT_VIDEO_RECONFIG) {
+    // The decoder mpv actually engaged; a hardware method that failed to
+    // initialize shows up here as "no".
+    char *active = mpv_get_property_string(mpv_, "hwdec-current");
+    ::fprintf(stderr, "anispaper video: hwdec-current=%s\n", active ? active : "no");
+    ::fflush(stderr);
+    if (active) mpv_free(active);
+    return;
+  }
+  if (event.event_id != MPV_EVENT_FILE_LOADED) {
+    return;
+  }
+  const QByteArray volume = QByteArray::number(spec_.volume * 100.0, 'f', 1);
+  mpv_set_property_string(mpv_, "volume", volume.constData());
+  mpv_set_property_string(mpv_, "mute", spec_.volume <= 0.0 ? "yes" : "no");
+  if (!sourceRateConfigured_) {
+    double sourceFps = 0.0;
+    if (mpv_get_property(mpv_, "container-fps", MPV_FORMAT_DOUBLE,
+                         &sourceFps) >= 0 &&
+        std::isfinite(sourceFps) && sourceFps >= 1.0 && sourceFps <= 240.0) {
+      sourceRateConfigured_ = true;
+      nativeFps_ = qBound(1, qRound(sourceFps), 60);
     }
   }
+}
+
+// The buffers take the video's own size, so framing stays with the viewer.
+// Waits for the first decoder configuration; the requested size remains if the
+// file never produces one.
+void VideoRenderer::adoptVideoSize() {
+  QElapsedTimer waited;
+  waited.start();
+  while (waited.elapsed() < 5000) {
+    const mpv_event *event = mpv_wait_event(mpv_, 0.1);
+    if (event->event_id == MPV_EVENT_END_FILE) return;
+    handleEvent(*event);
+    if (event->event_id != MPV_EVENT_VIDEO_RECONFIG) continue;
+    int64_t width = 0, height = 0, rotate = 0;
+    if (mpv_get_property(mpv_, "dwidth", MPV_FORMAT_INT64, &width) < 0 ||
+        mpv_get_property(mpv_, "dheight", MPV_FORMAT_INT64, &height) < 0 ||
+        width <= 0 || height <= 0) {
+      continue;
+    }
+    mpv_get_property(mpv_, "video-params/rotate", MPV_FORMAT_INT64, &rotate);
+    QSize size(static_cast<int>(width), static_cast<int>(height));
+    if (rotate % 180 != 0) size.transpose();
+    // The transport's limits.
+    if (size.width() > 3840 || size.height() > 2160) {
+      size.scale(3840, 2160, Qt::KeepAspectRatio);
+    }
+    if (size.width() < 64 || size.height() < 64) {
+      size.scale(64, 64, Qt::KeepAspectRatioByExpanding);
+    }
+    spec_.width = size.width();
+    spec_.height = size.height();
+    return;
+  }
+}
+
+void VideoRenderer::startZeroCopy(std::function<void()> announce) {
+  if (!running_ || !context_->makeCurrent(surface_.get())) return;
+  publisher_.onSnapshot = [this] { snapshotFrame(); };
+  const bool started = publisher_.start(spec_.width, spec_.height);
+  context_->doneCurrent();
+  if (started) announce();
+}
+
+// preview.frame / sddm.snapshot while nothing else reads CPU frames.
+void VideoRenderer::snapshotFrame() {
+  if (!running_ || !fbo_ || !context_->makeCurrent(surface_.get())) return;
+  publisher_.blitLatestFlipped(fbo_->handle());
+  if (frame_.format() != QImage::Format_RGBA8888 ||
+      frame_.size() != QSize(spec_.width, spec_.height)) {
+    frame_ = QImage(spec_.width, spec_.height, QImage::Format_RGBA8888);
+  }
+  auto *gl = context_->functions();
+  fbo_->bind();
+  gl->glPixelStorei(GL_PACK_ALIGNMENT, 4);
+  gl->glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+  gl->glReadPixels(0, 0, spec_.width, spec_.height, GL_RGBA, GL_UNSIGNED_BYTE, frame_.bits());
+  fbo_->release();
+  context_->doneCurrent();
+  if (flipFrameInPlace()) emit frameReady(frame_);
 }
 
 void VideoRenderer::fail(const QString &reason) {

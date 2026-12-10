@@ -17,7 +17,6 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QPainter>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -540,21 +539,7 @@ bool IsolatedRenderer::ingestTransportFrame(bool *direct) {
   if (result == SceneTransportPublishResult::Raced || !copySceneTransportFrame()) {
     return false;
   }
-  // Scene frames are the whole picture at its own size.
-  if (!spec_.wholePicture &&
-      (frame_.width() != spec_.width || frame_.height() != spec_.height) &&
-      spec_.width >= 64 && spec_.height >= 64) {
-    const QImage scaled = frame_.scaled(QSize(spec_.width, spec_.height),
-                                        Qt::KeepAspectRatioByExpanding,
-                                        Qt::SmoothTransformation);
-    QImage fitted(spec_.width, spec_.height, QImage::Format_RGBA8888);
-    fitted.fill(Qt::black);
-    QPainter painter(&fitted);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    painter.drawImage((spec_.width - scaled.width()) / 2,
-                      (spec_.height - scaled.height()) / 2, scaled);
-    frame_ = fitted;
-  }
+  // Frames keep their own size; the viewer does the framing.
   return true;
 }
 
@@ -644,7 +629,7 @@ void IsolatedRenderer::parseLine(const QByteArray &line) {
     return;
   }
   if (event == QStringLiteral("dmabuf")) {
-    if (relay_ && spec_.type == QStringLiteral("scene")) {
+    if (relay_) {
       // Derived, not taken from the child: it parses untrusted projects, and
       // the relay unlinks this path when the child is gone.
       const QByteArray runtime = process_.processEnvironment()

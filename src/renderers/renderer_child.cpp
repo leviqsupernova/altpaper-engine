@@ -126,6 +126,10 @@ class ChildProtocol final : public QObject {
              {QStringLiteral("height"), transport_.height()},
              {QStringLiteral("stride"), static_cast<int>(transport_.stride())},
              {QStringLiteral("buffers"), static_cast<int>(ShmFrameTransport::kBuffers)}});
+    // Zero-copy needs the transport above for consumers that read pixels.  The
+    // daemon derives the socket path from our pid.
+    renderer_->startZeroCopy(
+        [this] { publish({{QStringLiteral("event"), QStringLiteral("dmabuf")}}); });
   }
 
  private:
@@ -344,6 +348,10 @@ int runRendererChild(int argc, char **argv) {
         (qpaOverride != "wayland" &&
          !qEnvironmentVariableIsEmpty("DISPLAY"))) {
       qputenv("QT_QPA_PLATFORM", "xcb");
+      // Exporting buffers needs an EGL context, not GLX.
+      if (!qEnvironmentVariableIsSet("QT_XCB_GL_INTEGRATION")) {
+        qputenv("QT_XCB_GL_INTEGRATION", "xcb_egl");
+      }
     }
     // Without GBM, Chromium falls back to its other buffer path and keeps the
     // hardware GL context.  A user-set value wins.
@@ -497,7 +505,8 @@ int runRendererChild(int argc, char **argv) {
     fflush(stdout);
     return 2;
   }
-  protocol.enableTransport(spec.width, spec.height);
+  // A video renderer replaces the requested size with the video's own.
+  protocol.enableTransport(renderer->spec().width, renderer->spec().height);
   protocol.publishReady();
   const int result = app.exec();
   benchReportRenderFrames("final");
