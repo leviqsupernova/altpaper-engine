@@ -53,8 +53,9 @@ Work: `init` and `update` returning a number, boolean, text or vector;
 `Vec2`, `Vec3`, `Vec4` and their methods; `WEMath`, `WEColor`; `engine`
 `frametime`, `runtime`, `timeOfDay`, `canvasSize`, `screenResolution`,
 `isScreensaver`, `setTimeout`, `setInterval`, `AUDIO_RESOLUTION_*`;
-`thisScene.getLayer`; `shared`; `input.cursorWorldPosition`. A script that runs
-over 200 ms is interrupted, and a failing one logs one line.
+`thisScene.getLayer`; `shared`; `input.cursorWorldPosition`. A call that runs
+over 200 ms is interrupted; after three such calls the script or timer is not
+run again. A failing script logs one line.
 
 Missing:
 
@@ -87,7 +88,8 @@ For a paused video, `preview.frame` can return a frame a moment older or newer
 than the one the desktop shows. The placement is the same. Cause not looked into.
 
 The scene engine can segfault or deadlock while stopping, in the SDL audio
-thread (`Audio/AudioStream.cpp:11`). Seen once each. The daemon kills an engine
+thread (`Audio/AudioStream.cpp:11`). Rare: the segfault turned up twice in about
+300 starts. The daemon kills an engine
 that has not exited about 1.6 s after being asked to; if the daemon itself dies
 at that moment, the stuck engine is left behind.
 

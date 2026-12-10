@@ -186,6 +186,9 @@ EngineObject::EngineObject (ScriptEngine& engine, Render::Wallpapers::CScene& sc
 	JS_PROP_ENUMERABLE
     );
     // TODO: ADD THE REST OF THE DEFINITION!
+
+    // AnisPaper: the timer functions find this object here; without it they all failed
+    engineInstances.emplace (this->m_instanceId, *this);
 }
 
 EngineObject::~EngineObject () {
@@ -255,13 +258,21 @@ void EngineObject::tick () {
     const auto now = std::chrono::steady_clock::now ();
     JSContext* ctx = this->m_engine.getContext ();
 
-    const auto call = [ctx] (JSValue callback) {
+    // each callback has its own budget; true when it used it up
+    const auto call = [this, ctx] (JSValue callback) {
+	this->m_engine.allow ();
 	const JSValue result = JS_Call (ctx, callback, JS_NULL, 0, nullptr);
-	if (JS_IsException (result)) {
+	const bool failed = JS_IsException (result);
+	if (failed) {
 	    JS_FreeValue (ctx, JS_GetException (ctx));
 	}
 	JS_FreeValue (ctx, result);
 	JS_FreeValue (ctx, callback);
+	int overruns = 0;
+	if (failed) {
+	    this->m_engine.overran (overruns);
+	}
+	return overruns > 0;
     };
     const auto due = [now] (const std::map<uint32_t, Timeout>& timers) {
 	std::vector<uint32_t> ids;
@@ -276,7 +287,13 @@ void EngineObject::tick () {
     for (const auto id : due (this->m_intervals)) {
 	if (const auto it = this->m_intervals.find (id); it != this->m_intervals.end ()) {
 	    it->second.next = now + it->second.duration;
-	    call (JS_DupValue (ctx, it->second.callback));
+	    if (call (JS_DupValue (ctx, it->second.callback))) {
+		// found again: the callback may have cleared it
+		const auto late = this->m_intervals.find (id);
+		if (late != this->m_intervals.end () && ++late->second.overruns >= 3) {
+		    this->clearInterval (id);
+		}
+	    }
 	}
     }
 

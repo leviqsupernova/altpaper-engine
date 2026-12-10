@@ -53,6 +53,7 @@ public:
 	float degrees = 1.0f; // script units per scene unit: scripts see angles in degrees
 	bool started = false;
 	bool reported = false;
+	int overruns = 0;
     };
     struct JSObjectAdapters {
 	std::unique_ptr<Adapters::VectorAdapter<4>> vec4;
@@ -144,10 +145,14 @@ public:
     const Render::Wallpapers::CScene& getScene () const { return m_scene; }
     const std::map<std::string, std::unique_ptr<Modules::ScriptModule>>& getModules () const { return m_modules; }
 
+    void allow (); // restarts the budget the interrupt handler enforces
+    // counts a call that used up the budget; true once there were three, after
+    // which the caller drops the script: it would cost 200 ms every frame
+    bool overran (int& overruns) const;
+
 private:
     void run (LoadedModule& module, const char* hook);
     void report (LoadedModule& module);
-    void allow (); // restarts the budget the interrupt handler enforces
 
     void installBuiltins ();
 
@@ -170,6 +175,7 @@ private:
     std::map<std::string, LoadedModule> m_scriptModules = {};
 
     LoadedModule* m_runningModule = nullptr;
+    std::map<ScriptLayerHandle, int> m_textOverruns;
     std::chrono::steady_clock::time_point m_deadline = std::chrono::steady_clock::time_point::max ();
 
     ScriptLayerHandle m_nextLayerId = 1;

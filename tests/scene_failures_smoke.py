@@ -106,7 +106,7 @@ def corner_pixel(events):
     return tuple(data[offset:offset + 3])
 
 
-def run(binary, root, assets):
+def run(binary, root, assets, settle=1):
     """Returns (events, exit code or None when still running at ready, log)."""
     env = dict(os.environ, ANISPAPER_WE_ASSETS=str(assets), ANISPAPER_SCENE_NO_DMABUF="1")
     log_path = root.parent / (root.name + ".log")
@@ -125,7 +125,7 @@ def run(binary, root, assets):
                         *lines, pending = (pending + chunk).split(b"\n")
                         events += [json.loads(line) for line in lines if line.startswith(b"{")]
                 if any(e.get("event") == "ready" for e in events):
-                    time.sleep(1)  # render-time crashes show after the first frames
+                    time.sleep(settle)  # render-time crashes show after the first frames
                     code = child.poll()
                     if code is None:
                         events.append({"pixel": corner_pixel(events)})
@@ -196,26 +196,31 @@ def case_scripted_value(root):
 def case_property_scripts(root):
     # The authored position is off screen: only scripts that run, with their
     # declared default, bring the layer back. One that never returns must not
-    # freeze the wallpaper, and says so once.
+    # freeze the wallpaper: it says so once and is given up after three tries,
+    # as is a timer callback.
     origin = """
 import * as WEMath from 'WEMath';
 export var scriptProperties = createScriptProperties()
     .addSlider({name: 'gain', value: 1}).addText({name: 'tag', value: ''})
     .addText({name: 'layer', value: ''}).finish();
 let base;
-export function init(value) { base = new Vec3(WEMath.mix(0, 256, 0.5), 128, 0); }
+export function init(value) {
+    base = new Vec3(WEMath.mix(0, 256, 0.5), 128, 0);
+    engine.setInterval(() => { console.log('timer-ran'); while (true) {} }, 0);
+}
 export function update(value) {
     // Text stays text, even when it looks like a list.
     if (scriptProperties.tag !== '0, 0, 0' || scriptProperties.layer !== 'My Layer') return value;
     return base.multiply(scriptProperties.gain);
 }
 """
-    stuck = "export function update(value) { while (true) {} }"
+    stuck = "export function update(value) { console.log('update-ran'); while (true) {} }"
     texts = {"tag": "0, 0, 0", "layer": "My Layer"}
     project(root, objects=[image(1, origin={"script": origin, "value": "9000 9000 0",
                                             "scriptproperties": texts},
                                  scale={"script": stuck, "value": "1 1 1"})])
-    return lambda log: log.count("ScriptEngine [property script]") == 1
+    return lambda log: (log.count("ScriptEngine [property script]") == 1
+                        and log.count("update-ran") == 3 and log.count("timer-ran") == 3)
 
 
 def case_sloppy_annotations(root):
@@ -288,7 +293,9 @@ def main():
         for name in names:
             root = pathlib.Path(work, name)
             log_check = CASES[name](root)  # only some cases look at the log
-            events, code, log = run(binary, root, assets)
+            # long enough for a script to run out of time more often than allowed
+            settle = 3 if name == "property-scripts" else 1
+            events, code, log = run(binary, root, assets, settle)
             ok = renders(events, code) and (log_check is None or log_check(log))
             print(f"{'ok' if ok else 'FAIL'} {name}")
             if not ok:

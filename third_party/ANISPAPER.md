@@ -65,12 +65,14 @@ upstream still does the same):
 
 - `Scripting/ScriptEngine.{h,cpp}`: scripts run from the module namespace,
   results are applied only when they fit the property's type, a 200 ms interrupt
-  budget, one log line per failing script, `engine.canvasSize`,
+  budget (three overruns drop the script or timer), one log line per failing
+  script, `engine.canvasSize`,
   `screenResolution` and `isScreensaver`.
 - `Scripting/ScriptPropertiesObject.cpp`, `ScriptableObject.cpp`,
   `EngineObject.cpp`, `Adapters/`: `createScriptProperties`, vector
   constructors and methods, timers, and values owned by the script objects that
-  hold them (no use-after-free at shutdown).
+  hold them (no use-after-free at shutdown). `engineInstances` was never filled,
+  so every `setTimeout` and `setInterval` call failed.
 - `Scripting/Modules/`: `WEMath` and `WEColor` exports are set when the module
   initialises; before, every one was undefined.
 - `CScene.cpp`: scripts on groups run. `CParticle.{h,cpp}`: a moved origin moves

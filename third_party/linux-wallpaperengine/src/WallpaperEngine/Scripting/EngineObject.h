@@ -30,6 +30,7 @@ protected:
 	JSValue callback;
 	std::chrono::milliseconds duration;
 	std::chrono::steady_clock::time_point next;
+	int overruns = 0;
     };
 
     uint32_t m_nextTimeoutId = 0;

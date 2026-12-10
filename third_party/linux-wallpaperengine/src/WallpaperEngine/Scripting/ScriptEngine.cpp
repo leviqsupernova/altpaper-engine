@@ -482,11 +482,14 @@ void ScriptEngine::tickLayer (ScriptLayerHandle handle, double time, double delt
 	return;
     }
 
+    int& overruns = this->m_textOverruns[handle];
     auto callHook = [&] (const char* prop, const char* tag) {
 	JSValue fn = JS_GetPropertyStr (ctx, layerObj, prop);
-	if (JS_IsFunction (ctx, fn)) {
+	if (overruns < 3 && JS_IsFunction (ctx, fn)) {
+	    this->allow ();
 	    JSValue ret = JS_Call (ctx, fn, layerObj, 0, nullptr);
 	    if (JS_IsException (ret)) {
+		this->overran (overruns);
 		logJSException (ctx, tag);
 	    }
 	    JS_FreeValue (ctx, ret);
@@ -547,6 +550,7 @@ void ScriptEngine::destroyLayer (ScriptLayerHandle handle) {
     if (!JS_IsUndefined (layerObj) && !JS_IsNull (layerObj)) {
 	JSValue fn = JS_GetPropertyStr (ctx, layerObj, "_destroy");
 	if (JS_IsFunction (ctx, fn)) {
+	    this->allow ();
 	    JSValue ret = JS_Call (ctx, fn, layerObj, 0, nullptr);
 	    if (JS_IsException (ret)) {
 		logJSException (ctx, "layer.destroy");
@@ -572,6 +576,14 @@ void ScriptEngine::destroyLayer (ScriptLayerHandle handle) {
 
 void ScriptEngine::allow () { this->m_deadline = std::chrono::steady_clock::now () + std::chrono::milliseconds (200); }
 
+bool ScriptEngine::overran (int& overruns) const {
+    if (std::chrono::steady_clock::now () > this->m_deadline) {
+	overruns++;
+    }
+
+    return overruns >= 3;
+}
+
 void ScriptEngine::report (LoadedModule& module) {
     const JSValue exception = JS_GetException (this->m_context);
 
@@ -583,6 +595,7 @@ void ScriptEngine::report (LoadedModule& module) {
     }
 
     JS_FreeValue (this->m_context, exception);
+    this->overran (module.overruns);
 }
 
 // AnisPaper: calls update(value) or init(value) and applies what it returns.
@@ -590,7 +603,7 @@ void ScriptEngine::run (LoadedModule& module, const char* hook) {
     JSContext* ctx = this->m_context;
     const JSValue function = JS_GetPropertyStr (ctx, module.module, hook);
 
-    if (!JS_IsFunction (ctx, function)) {
+    if (module.overruns >= 3 || !JS_IsFunction (ctx, function)) {
 	JS_FreeValue (ctx, function);
 	return;
     }
@@ -714,7 +727,6 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 
 void ScriptEngine::tick () {
     // run intervals
-    this->allow ();
     this->m_engineObject->tick ();
 
     // run any pending notifications
@@ -786,7 +798,7 @@ void ScriptEngine::notifyMediaUpdate (const Media::MediaSource::MediaInfo& media
 	for (const auto& [hook, args] : hooks) {
 	    const JSValue function = JS_GetPropertyStr (ctx, module.module, hook);
 
-	    if (JS_IsFunction (ctx, function)) {
+	    if (module.overruns < 3 && JS_IsFunction (ctx, function)) {
 		this->m_runningModule = &module;
 		JS_SetPropertyStr (ctx, this->m_globalThis, "thisLayer", JS_DupValue (ctx, module.layer));
 		this->allow ();
