@@ -119,3 +119,31 @@ assert.deepEqual(scaled.map((s) => [s.name, s.x]), [["B", 3840], ["A", 0]]);
 // Screens that do not cover each other stay where they are.
 assert.equal(L.apart([{ x: 0, y: 0, w: 1920, h: 1080 }, { x: 0, y: 1080, w: 1920, h: 1080 }])[1].y, 1080);
 console.log("ui_logic_test: apart ok");
+
+// Break tests: what the page gets from real wallpapers and from a confused daemon.
+// "!" binds tighter than a comparison, as in Wallpaper Engine's own JavaScript.
+assert.equal(L.visible("!a.value == 1", { a: 2 }), false);  // (!2) == 1
+assert.equal(L.visible("!a.value == 0", { a: 2 }), true);   // (!2) == 0
+assert.equal(L.visible("!a.value", { a: 0 }), true);
+// Real conditions from Workshop wallpapers.
+const library = { colorful: false, more_colors: true, rgbaudiomode: false, clockenabled: "aest",
+                  backgroundSource: "", slideshowUseTransitions: true, halocolormode: "rgb" };
+for (const [condition, expected] of [
+  ["more_colors.value && !colorful.value", true],
+  ['rgbaudiomode.value == false && clockenabled.value!=="off"', true],
+  ['clockenabled.value== "aest" || clockenabled.value== "greco"', true],
+  ['halocolormode.value=="fixed"', false],
+  ["( backgroundSource.value == '' || backgroundSource.value == 'slideshow' ) && slideshowUseTransitions.value", true],
+  ["clockenabled.value == greco || aest", true],  // names that are not properties: shown
+])
+  assert.equal(L.visible(condition, library), expected, condition);
+// A quoted ">" inside an attribute is not the end of the tag.
+assert.equal(L.plain("<a href='>'>Link</a> text"), "Link text");
+assert.equal(L.plain('<font color=">">Red'), "Red");
+// Placement: offsets outside -1..1 are clamped, NaN is centred, empty sizes are unknown.
+const out = L.place(frame, [200, 100], { fit: "fill", ox: 5, oy: -7 }, 1);
+assert.equal(out.x, -100);
+const nan = L.place(frame, [200, 100], { fit: "fill", ox: NaN, oy: "junk" }, 1);
+assert.deepEqual([nan.x, nan.y], [-50, 0]);
+assert.equal(L.size("0 x 1080"), null);
+console.log("ui_logic_test: break tests ok");
