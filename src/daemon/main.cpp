@@ -518,6 +518,12 @@ void resolvePresets(QJsonArray &items, const QHash<QString, int> &manifestItems)
       const QJsonObject property = schema.value(it.key()).toObject();
       QJsonValue value = it.value();
       if (property.isEmpty() || !WallpaperProperties::validOverrideValue(value)) continue;
+      // Same rule as setProperties: a combo takes one of its options, in its type.
+      const QJsonArray options = property.value("options").toArray();
+      if (property.value("type").toString() == "combo" && !options.isEmpty()) {
+        value = WallpaperProperties::comboOption(options, value);
+        if (value.isUndefined()) continue;
+      }
       if (WallpaperProperties::isFileProperty(property)) {
         if (!value.isString()) continue;
         if (!value.toString().isEmpty()) {

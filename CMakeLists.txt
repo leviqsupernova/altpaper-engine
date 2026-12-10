@@ -491,6 +491,11 @@ if(BUILD_TESTING)
   set_tests_properties(orphan_child PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME preset_catalog COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/preset_catalog.py $<TARGET_FILE:anis-paperd>)
   set_tests_properties(web_child PROPERTIES SKIP_RETURN_CODE 77)
+  # Real sound from a private sound server; about 12 minutes.
+  add_test(NAME web_audio_attack COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_audio_attack.py $<TARGET_FILE:anis-paperd>)
+  set_tests_properties(web_audio_attack PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500)
+  add_test(NAME web_offline_daemon COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_offline_daemon.py $<TARGET_FILE:anis-paperd>)
+  set_tests_properties(web_offline_daemon PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
   add_test(NAME zero_copy_preview COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/zero_copy_preview_test.py $<TARGET_FILE:anis-paperd>)
   set_tests_properties(zero_copy_preview PROPERTIES SKIP_RETURN_CODE 77)
   add_executable(anispaper-color-builder-test tests/color_builder_test.cpp
