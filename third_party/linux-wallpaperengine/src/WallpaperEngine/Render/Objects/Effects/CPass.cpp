@@ -1,3 +1,4 @@
+#include "WallpaperEngine/Render/Shaders/ShaderLog.h"
 #include "CPass.h"
 #include <exception>
 #include <sstream>
@@ -236,7 +237,7 @@ std::shared_ptr<const TextureProvider> CPass::resolveTexture0 () {
 	return texture0;
     }
 
-    auto& chain = it->second;
+    auto chain = it->second; // AnisPaper: a copy, the walk must not rewrite m_textures
 
     do {
 	texture0 = chain->texture;
@@ -510,13 +511,15 @@ void CPass::render () {
 	}
     }
 
-    if (this->m_drawTo == nullptr) {
-	sLog.error ("Skipping render pass for object ", this->m_renderable.getId (), ": no destination FBO set");
-	return;
-    }
-
-    if (this->m_input == nullptr) {
-	sLog.error ("Skipping render pass for object ", this->m_renderable.getId (), ": no input texture set");
+    if (this->m_drawTo == nullptr || this->m_input == nullptr) {
+	// AnisPaper: once per pass, not once per frame.
+	if (!this->m_reportedSkip) {
+	    this->m_reportedSkip = true;
+	    sLog.error (
+		"Skipping render pass for object ", this->m_renderable.getId (),
+		this->m_drawTo == nullptr ? ": no destination FBO set" : ": no input texture set"
+	    );
+	}
 	return;
     }
 
@@ -577,7 +580,7 @@ void CPass::setGeometryCallback (
     this->m_cleanupAttribsCallback = std::move (cleanupAttribs);
 }
 
-GLuint CPass::compileShader (const char* shader, GLuint type) {
+GLuint CPass::compileShader (const char* shader, GLuint type, const std::string& name) {
     const GLuint shaderID = glCreateShader (type);
     glShaderSource (shaderID, 1, &shader, nullptr);
     glCompileShader (shaderID);
@@ -587,17 +590,15 @@ GLuint CPass::compileShader (const char* shader, GLuint type) {
     glGetShaderiv (shaderID, GL_COMPILE_STATUS, &result);
     glGetShaderiv (shaderID, GL_INFO_LOG_LENGTH, &infoLogLength);
 
-    if (infoLogLength > 0) {
-	const auto logBuffer = new char[infoLogLength + 1];
-	memset (logBuffer, 0, infoLogLength + 1);
-	glGetShaderInfoLog (shaderID, infoLogLength, nullptr, logBuffer);
-	std::stringstream buffer;
-	buffer << logBuffer << std::endl << "Compiled source code:" << std::endl << shader;
-	delete[] logBuffer;
-	if (result == GL_FALSE) {
-	    sLog.error (buffer.str ());
+    // AnisPaper: one line per failed shader; the log and source only when debugging.
+    if (result == GL_FALSE || (infoLogLength > 0 && Shaders::shaderDebug ())) {
+	std::string message (infoLogLength + 1, '\0');
+	glGetShaderInfoLog (shaderID, infoLogLength, nullptr, message.data ());
+	const char* stage = type == GL_VERTEX_SHADER ? " (vertex)" : " (fragment)";
+	if (Shaders::shaderDebug ()) {
+	    sLog.error ("Shader ", name, stage, ": ", message.c_str (), "\nCompiled source code:\n", shader);
 	} else {
-	    sLog.error (buffer.str ());
+	    sLog.error ("Shader ", name, stage, " failed to compile: ", Shaders::firstErrorLine (message.c_str ()));
 	}
     }
 
@@ -654,17 +655,16 @@ void CPass::setupShaders () {
 	    fragment = fragmentSrc;
 	}
 
-	vertexShaderID = compileShader (vertex.c_str (), GL_VERTEX_SHADER);
-	fragmentShaderID = compileShader (fragment.c_str (), GL_FRAGMENT_SHADER);
+	vertexShaderID = compileShader (vertex.c_str (), GL_VERTEX_SHADER, shaderName);
+	fragmentShaderID = compileShader (fragment.c_str (), GL_FRAGMENT_SHADER, shaderName);
     } catch (const std::exception& e) {
-	sLog.error ("AnisPaper: shader setup failed: ", e.what ());
+	sLog.error ("Shader ", shaderName, " setup failed: ", WallpaperEngine::Render::Shaders::firstErrorLine (e.what ()));
     }
     if (vertexShaderID == 0 || fragmentShaderID == 0) {
 	if (vertexShaderID != 0) glDeleteShader (vertexShaderID);
 	if (fragmentShaderID != 0) glDeleteShader (fragmentShaderID);
-	sLog.error ("AnisPaper: shader compile failed, using unlit passthrough");
-	vertexShaderID = compileShader (kPassthroughVS, GL_VERTEX_SHADER);
-	fragmentShaderID = compileShader (kPassthroughFS, GL_FRAGMENT_SHADER);
+	vertexShaderID = compileShader (kPassthroughVS, GL_VERTEX_SHADER, "passthrough");
+	fragmentShaderID = compileShader (kPassthroughFS, GL_FRAGMENT_SHADER, "passthrough");
     }
     if (vertexShaderID == 0 || fragmentShaderID == 0) {
 	sLog.exception ("AnisPaper: passthrough shader failed");
@@ -682,17 +682,22 @@ void CPass::setupShaders () {
 	int infoLogLength = 0;
 	glGetProgramiv (this->m_programID, GL_LINK_STATUS, &result);
 	glGetProgramiv (this->m_programID, GL_INFO_LOG_LENGTH, &infoLogLength);
-	if (infoLogLength > 0) {
+	if (result == GL_FALSE || infoLogLength > 0) {
 	    const auto logBuffer = new char[infoLogLength + 1];
 	    memset (logBuffer, 0, infoLogLength + 1);
 	    glGetProgramInfoLog (this->m_programID, infoLogLength, nullptr, logBuffer);
 	    const std::string message = logBuffer;
 	    delete[] logBuffer;
 	    if (result == GL_FALSE) {
-		sLog.error ("AnisPaper: shader link failed: ", message);
+		sLog.error (
+		    "Shader ", shaderName, " failed to link: ",
+		    Shaders::shaderDebug () ? message : Shaders::firstErrorLine (message)
+		);
 		return false;
 	    }
-	    sLog.error (message);
+	    if (Shaders::shaderDebug ()) {
+		sLog.error (message);
+	    }
 	}
 	return result != GL_FALSE;
     };
@@ -702,9 +707,8 @@ void CPass::setupShaders () {
 	glDetachShader (this->m_programID, fragmentShaderID);
 	glDeleteShader (vertexShaderID);
 	glDeleteShader (fragmentShaderID);
-	sLog.error ("AnisPaper: shader link failed, using unlit passthrough");
-	vertexShaderID = compileShader (kPassthroughVS, GL_VERTEX_SHADER);
-	fragmentShaderID = compileShader (kPassthroughFS, GL_FRAGMENT_SHADER);
+	vertexShaderID = compileShader (kPassthroughVS, GL_VERTEX_SHADER, "passthrough");
+	fragmentShaderID = compileShader (kPassthroughFS, GL_FRAGMENT_SHADER, "passthrough");
 	if (vertexShaderID == 0 || fragmentShaderID == 0 || !linkProgram (vertexShaderID, fragmentShaderID)) {
 	    sLog.exception ("AnisPaper: passthrough shader failed");
 	}
@@ -874,7 +878,18 @@ void CPass::setupTextureUniforms () {
     this->addUniform ("g_Texture6", 6);
     this->addUniform ("g_Texture7", 7);
     this->addUniform ("g_TextureReductionScale", 1.0f);
-    this->m_texture0Resolution = *texture->getResolution ();
+    // AnisPaper: both can be null here (a particle material without textures, a bind
+    // to a composite that no layer provides). setupRenderTexture() copes at draw time.
+    if (texture == nullptr) {
+	if (const auto it = this->m_textures.find (0); it != this->m_textures.end ()) {
+	    for (auto chain = it->second; chain != nullptr && texture == nullptr; chain = chain->next) {
+		texture = chain->texture;
+	    }
+	}
+    }
+    if (texture != nullptr) {
+	this->m_texture0Resolution = *texture->getResolution ();
+    }
     this->addUniform ("g_Texture0Resolution", &this->m_texture0Resolution);
 
     for (const auto& [textureIndex, expectedTexture] : this->m_textures) {
@@ -882,7 +897,11 @@ void CPass::setupTextureUniforms () {
 
 	namestream << "g_Texture" << textureIndex << "Resolution";
 
-	texture = this->resolveTexture (expectedTexture->texture, textureIndex, texture);
+	const auto resolved = this->resolveTexture (expectedTexture->texture, textureIndex, texture);
+	if (resolved == nullptr) {
+	    continue; // AnisPaper: nothing to take a resolution from
+	}
+	texture = resolved;
 	this->addUniform (namestream.str (), texture->getResolution ());
     }
 

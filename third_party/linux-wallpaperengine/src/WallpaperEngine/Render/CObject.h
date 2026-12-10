@@ -1,6 +1,8 @@
 #pragma once
 
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "WallpaperEngine/Render/Helpers/ContextAware.h"
 
@@ -23,9 +25,12 @@ public:
     [[nodiscard]] const AssetLocator& getAssetLocator () const;
     [[nodiscard]] int getId () const;
     [[nodiscard]] const Object& getObject () const;
+    /** AnisPaper: whether a layer this one is parented to is hidden, which hides it too. */
+    [[nodiscard]] bool isHiddenByParent () const;
 
 private:
     Wallpapers::CScene& m_scene;
     const Object& m_object;
+    mutable std::optional<std::vector<const Object*>> m_ancestors;
 };
 } // namespace WallpaperEngine::Render

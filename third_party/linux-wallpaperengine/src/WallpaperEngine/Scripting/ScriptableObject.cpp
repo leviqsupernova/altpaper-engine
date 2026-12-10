@@ -31,13 +31,14 @@ const std::map<std::string, ScriptableObject::PropertyEntry>& ScriptableObject::
 }
 
 void ScriptableObject::registerProperty (const std::string& name, DynamicValue& value) {
-    auto inserted = this->m_properties.emplace (
-	name, PropertyEntry { .key = name + "_" + std::to_string (this->getId ()), .value = value }
-    );
+    const std::string key = name + "_" + std::to_string (this->getId ());
 
-    if (!inserted.second) {
-	return;
+    this->m_properties.emplace (name, PropertyEntry { .key = key, .value = value });
+
+    // AnisPaper: text scripts write thisLayer.text and are run by CText instead.
+    // A second registration of a name is the layer's own copy of the value; the
+    // script engine drives both.
+    if (name != "text") {
+	this->getScene ().getScriptEngine ().queueScript (key, value, *this);
     }
-
-    this->getScene ().getScriptEngine ().queueScript (inserted.first->second.key, inserted.first->second.value, *this);
 }

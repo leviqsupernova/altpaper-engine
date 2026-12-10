@@ -39,6 +39,55 @@ code):
   "no GLX display" result under EGL. `ANISPAPER_SCENE_NO_DMABUF=1` keeps GLX.
   The vendored `glfw` sources themselves are unchanged.
 
+Fixes for Workshop scenes that failed (all marked `AnisPaper:` in code;
+`tests/scene_failures_smoke.py` covers them with made-up projects). None had an
+upstream fix as of upstream `a0ddce5` (2026-10-29):
+
+- `CPass.cpp`: a texture that resolves to nothing (particle material without
+  textures, bind to the composite of a layer that has none) no longer segfaults
+  `setupTextureUniforms()`.
+- `Data/JSON.{h,cpp}` `lenientJson()`, used by the scene, model, material,
+  effect, particle and shader-annotation parsers: trailing commas, numbers with
+  a leading zero (`[0,01]`) and keys missing their opening quote.
+- `FileSystem/Adapters/Package.cpp`: package entries are found without regard
+  to case; an exact match still wins.
+- `ScriptEngine.cpp`: a property script that returns nothing keeps the authored
+  value instead of writing null (black layers).
+- `CObject.{h,cpp}`, `CScene.cpp`: a hidden group
+  hides its children.
+- `Object.h`, `ObjectParser.cpp`, `CImage.cpp`: a solid layer authored with
+  `"size": "0 0"` draws nothing instead of filling the scene.
+- `CPass.{h,cpp}`, `GLSLContext.cpp`, new `Shaders/ShaderLog.h`: one log line
+  per failed shader; the full log and source only with `ANISPAPER_SCENE_DEBUG`.
+
+Property scripts (they never ran: `JS_Eval` returns a promise for a module, and
+upstream still does the same):
+
+- `Scripting/ScriptEngine.{h,cpp}`: scripts run from the module namespace,
+  results are applied only when they fit the property's type, a 200 ms interrupt
+  budget (three overruns drop the script or timer), one log line per failing
+  script, `engine.canvasSize`,
+  `screenResolution` and `isScreensaver`.
+- `Scripting/ScriptPropertiesObject.cpp`, `ScriptableObject.cpp`,
+  `EngineObject.cpp`, `Adapters/`: `createScriptProperties`, vector
+  constructors and methods, timers, and values owned by the script objects that
+  hold them (no use-after-free at shutdown). `engineInstances` was never filled,
+  so every `setTimeout` and `setInterval` call failed.
+- `Scripting/Modules/`: `WEMath` and `WEColor` exports are set when the module
+  initialises; before, every one was undefined.
+- `CScene.cpp`: scripts on groups run. `CParticle.{h,cpp}`: a moved origin moves
+  the emitter.
+- `DynamicValueParser.cpp`: only numbers make a vector, so `"0, 0, 0"` and names
+  with spaces stay text.
+
+What scripts can and cannot do: `docs/known-issues.md`.
+
+Known gaps (not fixed):
+
+- Perspective (3D) scenes are not supported; `wallpaper.apply` refuses them.
+- Text: `CText.cpp` draws one glyph per byte, so non-ASCII text is garbled
+  (3640636861, where most panel text is also missing).
+
 ## `glfw`
 
 Upstream: https://github.com/glfw/glfw (3.4 branch), zlib.

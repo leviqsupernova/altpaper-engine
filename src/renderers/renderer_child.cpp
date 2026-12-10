@@ -30,6 +30,7 @@
 #include <csignal>
 
 #include <fcntl.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 
 namespace {
@@ -334,6 +335,11 @@ bool isRendererChildInvocation(int argc, char **argv) {
 }
 
 int runRendererChild(int argc, char **argv) {
+  // Nothing reattaches to an orphan, and a web child ignores SIGPIPE, so it
+  // would render for good after a daemon crash.
+  // shortcut: a daemon that dies before this line still leaves an orphan;
+  // compare getppid() with a pid passed on the command line if that matters.
+  ::prctl(PR_SET_PDEATHSIG, SIGTERM);
   QString type;
   for (int index = 1; index + 1 < argc; ++index) {
     if (QString::fromLocal8Bit(argv[index]) == QStringLiteral("--type")) {

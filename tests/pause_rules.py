@@ -7,7 +7,7 @@ Runs on a private session bus that cannot start services (activated ones would
 outlive the test), with a fake DRM sysfs for the screen state.
 --measure prints the CPU figures.
 """
-import json, os, pathlib, shutil, socket, subprocess, sys, tempfile, time
+import json, os, pathlib, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 
 OUTPUT = "PAUSE-1"
 SECOND = "PAUSE-2"
@@ -215,13 +215,39 @@ def check(binary, measure, dbus):
                 require(status["framePath"] in ("dmabuf", "shm") and status["pauseReason"] is None,
                         f"{kind}: {status}")
                 running = cpu_percent(pid)
+                # A busy machine: the child gets the pause late (worker-3's
+                # flake under ctest -j).  Only our own daemon's child is stopped.
+                require(int(pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1]
+                            .split()[1]) == daemon.process.pid, f"{pid} is not our renderer")
+                os.kill(pid, signal.SIGSTOP)
                 daemon.set(paused=True)
                 daemon.paused_for("user")
-                time.sleep(1.5)
-                frozen = daemon.status()["bridge"]["frameNo"]
-                idle = cpu_percent(pid, 5)
-                require(daemon.status()["bridge"]["frameNo"] == frozen,
-                        f"{kind}: frames still arrive while paused")
+                threading.Timer(2.0, os.kill, (pid, signal.SIGCONT)).start()
+                # Documented condition (VideoRenderer::pause, WebRenderer::pause):
+                # status.paused is the daemon's decision, made before the child
+                # reads the pause; once the child reads it, it publishes the held
+                # picture once and then nothing.  A busy machine delays that read,
+                # and a starved child looks still too, so no fixed wait proves it.
+                # What the condition implies: within 20 s there is a 5 s window
+                # with no frame (measured for CPU too), and at most 10 frames (in
+                # flight plus the held one) arrive between status.paused and it.
+                acknowledged = daemon.status()["bridge"]["frameNo"]
+                end = time.monotonic() + 20
+                while True:
+                    frozen, window, ticks = (daemon.status()["bridge"]["frameNo"],
+                                             time.monotonic(), cpu_ticks(pid))
+                    while (time.monotonic() - window < 5
+                           and daemon.status()["bridge"]["frameNo"] == frozen):
+                        time.sleep(0.25)
+                    if time.monotonic() - window >= 5:
+                        break
+                    require(time.monotonic() < end, f"{kind}: frames never stop after pause")
+                idle = (cpu_ticks(pid) - ticks) * 100 / HZ / (time.monotonic() - window)
+                require(frozen - acknowledged <= 10,
+                        f"{kind}: {frozen - acknowledged} frames after pause, not just the held one")
+                after = daemon.status()
+                require(after["bridge"]["frameNo"] == frozen,
+                        f"{kind}: frames still arrive while paused: {frozen} {pid} {after}")
                 require("result" in daemon.call("preview.frame", {"output": OUTPUT}),
                         f"{kind}: no preview while paused")
                 if measure:

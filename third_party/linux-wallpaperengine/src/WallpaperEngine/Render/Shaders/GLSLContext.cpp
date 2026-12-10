@@ -1,3 +1,4 @@
+#include "ShaderLog.h"
 #include "GLSLContext.h"
 #include "WallpaperEngine/Logging/Log.h"
 
@@ -144,8 +145,10 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vert
     vertexShader.setAutoMapBindings (true);
 
     if (!vertexShader.parse (&BuiltInResource, 100, false, EShMsgDefault)) {
-	sLog.error ("GLSL vertex unit parsing Failed: ", vertexShader.getInfoLog ());
-	sLog.error ("AnisPaper: compiling original vertex/fragment units (SPIR-V skipped)");
+	// AnisPaper: compileShader() reports the originals if they fail too.
+	if (shaderDebug ()) {
+	    sLog.error ("GLSL vertex unit parsing Failed, compiling original units: ", vertexShader.getInfoLog ());
+	}
 	return { vertex, fragment };
     }
     glslang::TShader fragmentShader (EShLangFragment);
@@ -160,8 +163,10 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vert
     fragmentShader.setAutoMapBindings (true);
 
     if (!fragmentShader.parse (&BuiltInResource, 100, false, EShMsgDefault)) {
-	sLog.error ("GLSL fragment unit parsing Failed: ", fragmentShader.getInfoLog ());
-	sLog.error ("AnisPaper: compiling original vertex/fragment units (SPIR-V skipped)");
+	// AnisPaper: compileShader() reports the originals if they fail too.
+	if (shaderDebug ()) {
+	    sLog.error ("GLSL fragment unit parsing Failed, compiling original units: ", fragmentShader.getInfoLog ());
+	}
 	return { vertex, fragment };
     }
     glslang::TProgram program;
@@ -169,8 +174,9 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vert
     program.addShader (&fragmentShader);
 
     if (!program.link (EShMsgDefault)) {
-	sLog.error ("Program Linking Failed: ", program.getInfoLog ());
-	sLog.error ("AnisPaper: compiling original vertex/fragment units (SPIR-V skipped)");
+	if (shaderDebug ()) {
+	    sLog.error ("Program Linking Failed, compiling original units: ", program.getInfoLog ());
+	}
 	return { vertex, fragment };
     }
 

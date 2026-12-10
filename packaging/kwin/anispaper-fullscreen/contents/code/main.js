@@ -113,6 +113,14 @@ function main() {
     // previous report can name an output that no longer exists.
     if (workspace.screensChanged) workspace.screensChanged.connect(report);
     if (workspace.currentDesktopChanged) workspace.currentDesktopChanged.connect(report);
+    // A restarted daemon starts with nothing covered and the script cannot see
+    // it restart, so a focus change sends the state again even if unchanged.
+    if (workspace.windowActivated) {
+        workspace.windowActivated.connect(() => {
+            lastReported = "\u0000";
+            report();
+        });
+    }
     log("loaded");
     report();
 }

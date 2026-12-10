@@ -111,6 +111,8 @@ struct ImageData {
     std::string alignment;
     /** The size of the image in pixels */
     glm::vec2 size;
+    /** AnisPaper: the scene says "size": "0 0", as opposed to leaving it out */
+    bool emptySize = false;
     /** Parallax depth used for parallax scrolling */
     UserSettingUniquePtr parallaxDepth;
     /** The color blending mode for this image */

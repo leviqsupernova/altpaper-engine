@@ -16,6 +16,13 @@ assert.deepEqual(L.label('Cursor Ripple / <font color="#CD5C5C">Heavy effect!'),
 assert.deepEqual(L.label("Alpha"), { name: "Alpha", note: "" });
 assert.deepEqual(L.label("ui_browse_properties_scheme_color"), { name: "Scheme color", note: "" });
 
+// A service error code in front of a message is not shown.
+assert.equal(L.message("INVALID_WALLPAPER: This wallpaper is a 3D scene, which is not supported yet"),
+             "This wallpaper is a 3D scene, which is not supported yet");
+assert.equal(L.message("safe mode active"), "safe mode active");
+assert.equal(L.message("Plasma activation failed: INVALID_WALLPAPER: x"), "Plasma activation failed: INVALID_WALLPAPER: x");
+assert.equal(L.message("HTTP: 404"), "HTTP: 404");
+
 // Conditions: name.value == 1, name.value, !, &&, ||, comparisons, brackets.
 const values = { mode: "1", on: true, off: false, size: 2.5, name: "abc", zero: 0 };
 const shown = (condition) => L.visible(condition, values);

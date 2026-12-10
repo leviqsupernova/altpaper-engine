@@ -1,6 +1,7 @@
 #include "renderer_manager.h"
 
 #include "../common/picture_size.h"
+#include "../common/scene_project.h"
 #include "../common/wayland_monitor.h"
 #include "isolated_renderer.h"
 #include "scene_renderer.h"
@@ -170,23 +171,8 @@ bool RendererManager::apply(const QJsonObject &item, const QString &output,
           ? requestedSpec.root
           : QFileInfo(requestedSpec.file).absolutePath();
 
-  const QFileInfo projectInfo(projectDir);
-  const QFileInfo looseScene(requestedSpec.file);
-  const QFileInfo packageFile(projectDir + QStringLiteral("/scene.pkg"));
-
-  QString invalidReason;
-  if (projectDir.isEmpty() || !projectInfo.isDir()) {
-    invalidReason =
-        QStringLiteral("scene project directory does not exist: %1").arg(projectDir);
-  } else {
-    const bool looseSceneOk = looseScene.isFile() && looseScene.size() > 0;
-    const bool packageOk = packageFile.isFile() && packageFile.size() > 0;
-    if (!looseSceneOk && !packageOk) {
-      invalidReason =
-          QStringLiteral("scene project has neither a usable loose scene file nor scene.pkg: %1")
-              .arg(projectDir);
-    }
-  }
+  const QString invalidReason =
+      anispaper::sceneProjectProblem(projectDir, requestedSpec.file);
 
   if (!invalidReason.isEmpty()) {
     if (error)
@@ -550,12 +536,22 @@ bool RendererManager::steamGameRunning(const QStringList &blacklist,
   return false;
 }
 
-void RendererManager::setCoveredOutputs(const QStringList &outputs) {
-  QSet<QString> next;
+namespace {
+
+// Output names as the KWin script reports them; blanks are dropped.
+QSet<QString> outputNames(const QStringList &outputs) {
+  QSet<QString> names;
   for (const QString &output : outputs) {
     const QString trimmed = output.trimmed();
-    if (!trimmed.isEmpty()) next.insert(trimmed);
+    if (!trimmed.isEmpty()) names.insert(trimmed);
   }
+  return names;
+}
+
+}  // namespace
+
+void RendererManager::setCoveredOutputs(const QStringList &outputs) {
+  const QSet<QString> next = outputNames(outputs);
   if (next == coveredOutputs_) return;
   coveredOutputs_ = next;
   refreshGamingState();
@@ -648,7 +644,9 @@ void RendererManager::setSessionLocked(bool locked) {
 }
 
 void RendererManager::setMaximizedOutputs(const QStringList &outputs) {
-  maximizedOutputs_ = QSet<QString>(outputs.cbegin(), outputs.cend());
+  const QSet<QString> next = outputNames(outputs);
+  if (next == maximizedOutputs_) return;
+  maximizedOutputs_ = next;
   refreshGamingState();
 }
 

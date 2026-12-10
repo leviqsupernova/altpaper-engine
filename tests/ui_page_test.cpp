@@ -46,6 +46,8 @@ class FakeDaemon : public QLocalServer {
   QString root;     // of steam:1
   QString crash;    // the renderer gives up with this error
   QString refuse;   // wallpaper.apply fails with this error
+  QString pause;    // pauseReason of the renderer row
+  QString framePath = "dmabuf";
   QString rowOutput = "FAKE-1";  // "*" is what clone and span report
   bool useItems = false;  // answer catalog.list with `items` instead of the built-in catalog
   QJsonArray items;
@@ -125,7 +127,11 @@ class FakeDaemon : public QLocalServer {
       QJsonArray renderers;
       if (!playing.isEmpty()) {
         QJsonObject row{{"output", rowOutput}, {"wallpaperId", playing}, {"fps", 60.0}, {"state", "running"}};
-        if (full) row.insert("zeroCopy", true);
+        if (full) row.insert("framePath", framePath);
+        if (!pause.isEmpty()) {
+          row.insert("paused", true);
+          row.insert("pauseReason", pause);
+        }
         if (!crash.isEmpty()) {
           row.insert("state", "safe-mode");
           row.insert("safeMode", true);
@@ -435,6 +441,33 @@ int main(int argc, char **argv) {
   PAGE("document.querySelector('#frameVal').textContent === 'GPU direct'");
   click("#nav [data-open=\"screens\"]");
   PAGE("document.querySelector('#scrRows .scr-row').textContent.includes('GPU direct')");
+
+  // Every pause reason is said in plain words, on the screen rows and the state line.
+  for (const auto &[reason, words] : std::initializer_list<std::pair<const char *, const char *>>{
+           {"user", "you paused it"}, {"fullscreen", "a window is fullscreen"},
+           {"maximized", "a window is maximised"}, {"game", "a game is running"},
+           {"screen-off", "the screen is off"}, {"locked", "the screen is locked"}}) {
+    daemon.pause = reason;
+    const QString check = QStringLiteral(
+        "document.querySelector('#scrRows .scr-row').textContent.includes('paused: %1')"
+        " && document.querySelector('#dScreens .orow b').textContent === 'FAKE-1 · paused: %1'"
+        " && document.querySelector('#dState').textContent === 'Paused on FAKE-1: %1'")
+        .arg(QString::fromUtf8(words));
+    REQUIRE(waitFor([&] { return js(check).toBool(); }));
+  }
+  // "Always pause" is reported as "game" with no game running.
+  click("#nav [data-open=\"settings\"]");
+  daemon.pause = "game";
+  click("#gameSeg [data-gaming=\"on\"]");
+  PAGE("document.querySelector('#dState').textContent === 'Paused on FAKE-1: set to always pause'");
+  click("#gameSeg [data-gaming=\"auto\"]");
+  daemon.pause.clear();
+  daemon.framePath = "shm";
+  PAGE("document.querySelector('#frameVal').textContent === 'CPU copy'");
+  daemon.framePath = "dmabuf";
+  PAGE("document.querySelector('#frameVal').textContent === 'GPU direct'");
+  PAGE("document.querySelector('#dState').textContent === 'Playing on FAKE-1'");
+  click("#nav [data-open=\"screens\"]");
   PAGE("!document.querySelector('#fitSeg [data-fit=\"fit\"]').disabled");
   click("#fitSeg [data-fit=\"fit\"]");
   REQUIRE(waitFor([&] { return daemon.paramsOf("layout.set").size() == 1; }));
@@ -471,8 +504,10 @@ int main(int argc, char **argv) {
   // A refused Apply stays on the card and in the panel until one succeeds.
   daemon.refuse = QStringLiteral("INVALID_WALLPAPER: no scene.pkg");
   click("#applyBtn");
-  PAGE("document.querySelector('#dWhy').textContent === 'INVALID_WALLPAPER: no scene.pkg' && !document.querySelector('#dWhy').hidden");
-  PAGE("document.querySelector('#libGrid .card[data-id=\"steam:2\"] .typ').textContent.startsWith('INVALID_WALLPAPER')");
+  PAGE("document.querySelector('#dWhy').textContent === 'no scene.pkg' && !document.querySelector('#dWhy').hidden");
+  PAGE("document.querySelector('#libGrid .card[data-id=\"steam:2\"] .typ').textContent === 'no scene.pkg'");
+  PAGE("document.querySelector('#libGrid .card[data-id=\"steam:2\"]').title === 'no scene.pkg'");
+  PAGE("getComputedStyle(document.querySelector('#libGrid .card[data-id=\"steam:2\"] .typ')).display === 'block'");
   PAGE("document.querySelector('#applyBtn').textContent === 'Apply to FAKE-1' && !document.querySelector('#applyBtn').disabled");
   daemon.refuse.clear();
   click("#applyBtn");
