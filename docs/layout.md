@@ -80,3 +80,6 @@ switches, crashes, unplugged screens and restarts (both run by hand, GPU). In a 
 `ANISPAPER_TEST_OUTPUTS="A:2560x1440+0+0,B:1920x1080+2560+0"` replaces the
 screens and skips Plasma activation; `ANISPAPER_TEST_OUTPUTS=@/path` reads
 that list from a file on every probe, so a test can unplug and plug screens.
+A daemon with its own `XDG_RUNTIME_DIR` (any disposable one) names its
+pictures in `/dev/shm` `anispaper-<hash>-<output>` (`bridgeShmName()`), so
+daemons in parallel checkouts, and the session's own, never share one.

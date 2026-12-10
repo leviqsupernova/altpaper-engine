@@ -1298,13 +1298,16 @@ void WebRenderer::injectScript(const QString &name, const QString &source) {
 // As in Wallpaper Engine: the running page gets the changed properties.
 bool WebRenderer::setProperties(const RendererSpec &next, const QStringList &changed) {
   // A fixed page may change size with it: restarted, so it is measured again.
-  if (!running_ || paused_ || !page_.isEmpty() || !view_ || !view_->page()) return false;
+  // A page still loading has read the old values already, and one that never
+  // finishes would take no change at all: restarted too.
+  if (!running_ || paused_ || !loaded_ || !page_.isEmpty() || !view_ || !view_->page()) {
+    return false;
+  }
   spec_.properties = next.properties;
   interceptor_->setGranted(WallpaperProperties::grantedPaths(spec_.properties));
-  // For a reload, and for a page still loading.
+  // For a reload.
   propertiesScript_ = WallpaperProperties::applyUserPropertiesScript(spec_.properties);
   injectScript(QStringLiteral("anispaper-we-properties"), propertiesScript_);
-  if (!loaded_) return true;
   // Not restarted while it runs, or a dragged slider would never show.
   if (staleRepaints() && !settlingChange()) changeClock_.start();
   QJsonObject delta;
