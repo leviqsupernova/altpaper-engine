@@ -21,7 +21,7 @@ from web_child import local_server, send, web_child  # noqa: E402
 
 # Logs a summary of every call: peaks per channel, values out of 0..1.
 PROBE = """<!doctype html><body style='background:#222'><script>
-var n=0;
+var n=0,loadT=0;addEventListener('load',function(){loadT=performance.now()});
 function sum(a,f){var s=0;for(var j=f;j<f+64;j++)s+=a[j];return s}
 function probe(a){
   n++;var bad=0,lp=0,rp=0;
@@ -29,7 +29,7 @@ function probe(a){
   for(i=0;i<64;i++){if(a[i]>a[lp])lp=i;if(a[64+i]>a[64+rp])rp=i;}
   console.log('A '+JSON.stringify({n:n,t:Math.round(performance.now()),len:a.length,bad:bad,
     lp:lp,lm:+a[lp].toFixed(3),rp:rp,rm:+a[64+rp].toFixed(3),
-    ls:+sum(a,0).toFixed(2),rs:+sum(a,64).toFixed(2),href:location.search}));
+    ls:+sum(a,0).toFixed(2),rs:+sum(a,64).toFixed(2),href:location.search,lt:Math.round(loadT)}));
 }
 EXTRA
 </script>"""
@@ -452,6 +452,26 @@ def case_cutoff_refused(binary, sound):
     if start < 40 or late < 6:
         return f"network gone though not cut off: {start} requests, then {late}"
     return ""
+
+
+def case_grace(binary, sound):
+    """Sound starts 3 s after load, and 20 s after it for a page that keeps asking."""
+    sound.add_sink("grace")
+    sound.play("grace", [440, 440])
+    problems = []
+    with page_child(binary, probe(), {"PULSE_SERVER": sound.pulse}) as child:
+        calls = child.wait_calls(1, 20)
+    if not calls or not 3000 <= calls[0]["t"] - calls[0]["lt"] <= 5000:
+        problems.append(f"quiet page: first sound {calls[:1]}")
+    with local_server() as (web, _, paths, _):
+        extra = LISTEN + (f"setInterval(function(){{if(!n)new Image().src='{web}/poll?'"
+                          f"+Math.random()}},500);")
+        with page_child(binary, probe(extra), {"PULSE_SERVER": sound.pulse},
+                        seconds=45) as child:
+            calls = child.wait_calls(1, 35)
+    if not calls or not 20000 <= calls[0]["t"] - calls[0]["lt"] <= 22500:
+        problems.append(f"polling page: first sound {calls[:1]}")
+    return "; ".join(problems)
 
 
 CASES = {name[5:]: function for name, function in globals().items() if name.startswith("case_")}
