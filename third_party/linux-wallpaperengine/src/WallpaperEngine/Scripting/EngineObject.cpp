@@ -91,6 +91,11 @@ JSValue engine_set_interval (JSContext* ctx, JSValueConst this_val, int argc, JS
 	return JS_EXCEPTION;
     }
 
+    // AnisPaper: timers that each start another would double every frame
+    if (it->second.timerCount () >= 1000) {
+	return JS_ThrowRangeError (ctx, "more than 1000 timers");
+    }
+
     int id = it->second.reserveNextIntervalId (function, delay);
 
     JSValue args[] = { JS_NewInt32 (ctx, id) };
@@ -119,6 +124,11 @@ JSValue engine_set_timeout (JSContext* ctx, JSValueConst this_val, int argc, JSV
 
     if (it == engineInstances.end ()) {
 	return JS_EXCEPTION;
+    }
+
+    // AnisPaper: timers that each start another would double every frame
+    if (it->second.timerCount () >= 1000) {
+	return JS_ThrowRangeError (ctx, "more than 1000 timers");
     }
 
     int id = it->second.reserveNextTimeoutId (function, delay);
@@ -269,7 +279,9 @@ void EngineObject::tick () {
     // each callback has its own budget; true when it used it up
     const auto call = [this, ctx] (JSValue callback, const std::string module) {
 	this->m_engine.enter (module);
-	this->m_engine.allow ();
+	// its overrun is charged to its script, so one left without time by others
+	// still gets a moment: only a runaway one needs more
+	this->m_engine.allow (std::chrono::milliseconds (module.empty () ? 0 : 5));
 	const JSValue result = JS_Call (ctx, callback, JS_NULL, 0, nullptr);
 	this->m_engine.leave ();
 	const bool failed = JS_IsException (result);
@@ -282,12 +294,16 @@ void EngineObject::tick () {
 	if (failed) {
 	    this->m_engine.overran (overruns);
 	}
+	if (overruns > 0) {
+	    this->m_engine.charge (module); // else a new timer each frame is never given up on
+	}
 	return overruns > 0;
     };
-    const auto due = [now] (const std::map<uint32_t, Timeout>& timers) {
+    // a dropped script's timers go at once: they count toward the limit
+    const auto due = [this, now] (const std::map<uint32_t, Timeout>& timers) {
 	std::vector<uint32_t> ids;
 	for (const auto& [id, timer] : timers) {
-	    if (timer.next <= now) {
+	    if (timer.next <= now || this->m_engine.dropped (timer.module)) {
 		ids.push_back (id);
 	    }
 	}
@@ -295,7 +311,14 @@ void EngineObject::tick () {
     };
 
     for (const auto id : due (this->m_intervals)) {
+	if (this->m_engine.frameOver ()) {
+	    break; // the 5 ms each adds up: the rest stay due
+	}
 	if (const auto it = this->m_intervals.find (id); it != this->m_intervals.end ()) {
+	    if (this->m_engine.dropped (it->second.module)) {
+		this->clearInterval (id);
+		continue;
+	    }
 	    it->second.next = now + it->second.duration;
 	    if (call (JS_DupValue (ctx, it->second.callback), it->second.module)) {
 		// found again: the callback may have cleared it
@@ -308,10 +331,17 @@ void EngineObject::tick () {
     }
 
     for (const auto id : due (this->m_timeouts)) {
+	if (this->m_engine.frameOver ()) {
+	    break;
+	}
 	if (const auto it = this->m_timeouts.find (id); it != this->m_timeouts.end ()) {
 	    const JSValue callback = it->second.callback; // the entry's own reference
 	    const std::string module = it->second.module;
 	    this->m_timeouts.erase (it);
+	    if (this->m_engine.dropped (module)) {
+		JS_FreeValue (ctx, callback);
+		continue;
+	    }
 	    call (callback, module);
 	}
     }

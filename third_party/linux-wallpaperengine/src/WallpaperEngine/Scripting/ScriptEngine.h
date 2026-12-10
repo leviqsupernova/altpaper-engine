@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -156,7 +157,14 @@ public:
     void enter (const std::string& key);
     void leave ();
 
-    void allow (); // restarts the budget the interrupt handler enforces
+    // restarts the budget the interrupt handler enforces; never less than "least"
+    void allow (std::chrono::milliseconds least = {});
+    // AnisPaper: timers answer for the script that set them; "dropped" is one given up on
+    [[nodiscard]] bool dropped (const std::string& key) const;
+    void charge (const std::string& key);
+    // the frame's budget and as much again are gone: timers left wait for the next one
+    [[nodiscard]] bool frameOver () const;
+    void reportMissingLayer (const std::string& name, bool inScene);
     // counts a call that used up the budget; true once there were three, after
     // which the caller drops the script: it would cost 200 ms every frame
     bool overran (int& overruns) const;
@@ -188,7 +196,10 @@ private:
 
     LoadedModule* m_runningModule = nullptr;
     std::map<ScriptLayerHandle, int> m_textOverruns;
+    std::set<std::string> m_missingLayers; // names already logged
     std::chrono::steady_clock::time_point m_deadline = std::chrono::steady_clock::time_point::max ();
+    // AnisPaper: one budget per frame for every script and timer together
+    std::chrono::steady_clock::time_point m_frameEnd = std::chrono::steady_clock::time_point::max ();
 
     ScriptLayerHandle m_nextLayerId = 1;
     bool m_layerRegistryReady = false;

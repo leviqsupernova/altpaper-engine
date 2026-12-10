@@ -25,6 +25,7 @@ public:
     void clearInterval (uint32_t id);
 
     void tick ();
+    size_t timerCount () const { return this->m_intervals.size () + this->m_timeouts.size (); }
 
 protected:
     struct Timeout {

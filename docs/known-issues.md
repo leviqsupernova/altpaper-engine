@@ -91,7 +91,17 @@ Work: `init` and `update` returning a number, boolean, text or vector;
 effect constants and a particle's `colorn` override; media events (without a
 player they report "stopped, no artwork" once). A call that runs
 over 200 ms is interrupted; after three such calls the script or timer is not
-run again. A failing script logs one line.
+run again, and a timer's overrun also counts against the script that set it.
+A timer left without any of the frame's time still gets 5 ms, so a healthy one
+is not blamed for the others; after 200 ms more, the rest wait for the next
+frame. `thisScene.getLayer` returns `undefined` for a
+name it cannot give (no such layer, a sound, or a layer not built yet when a
+module body asks) and logs the name once (the first 16 names). Wallpaper Engine
+does not document the missing case. All scripts and timers of a frame share those 200 ms, so many runaway
+ones are given up on within three frames. Scripts get 256 MiB of memory and at
+most 1000 timers. A failing script logs one line.
+`tests/scene_attack_test.py` and `tests/scene_daemon_attack.py` try to break this
+with made-up projects.
 
 Missing:
 
