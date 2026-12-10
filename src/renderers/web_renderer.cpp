@@ -684,7 +684,6 @@ void WebRenderer::paintUnder(unsigned int framebuffer, const QColor &color) {
 
 // Runs inside the scene graph's frame, with its context current.
 void WebRenderer::onComposite() {
-  if (!grabbing_) pageDirty_ = true;
   if (!announce_ || paused_) return;
   const int interval = 1000 / qBound(1, spec_.fps, 60);
   const qint64 wait = shared_.isValid() ? interval - 3 - shared_.elapsed() : 0;
@@ -735,7 +734,7 @@ void WebRenderer::onComposite() {
     }
   }
   const unsigned int latest = publisher_.latestFramebuffer();
-  if (snapshotPending_ && latest != 0) {
+  if ((snapshotPending_ || publisher_.cpuNeeded()) && latest != 0) {
     snapshotPending_ = false;
     snapshot = QImage(spec_.width, spec_.height, QImage::Format_RGBA8888);
     gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, latest);
@@ -753,12 +752,6 @@ void WebRenderer::onComposite() {
     frame_ = snapshot;
     emit frameReady(frame_);
   }
-}
-
-// CPU frames are only worth reading when someone reads them and the page moved.
-bool WebRenderer::grabWanted() const {
-  // Shared memory only: keep publishing at the requested rate, changed or not.
-  return !publisher_.active() || (publisher_.cpuNeeded() && pageDirty_);
 }
 
 void WebRenderer::stop() {
@@ -840,7 +833,13 @@ void WebRenderer::captureFrame() {
     emit frameReady(frame_);
     return;
   }
-  if (!grabWanted()) {
+  // Once buffers are shared, onComposite reads CPU frames from them: grab()
+  // then returns a shared buffer with red and blue swapped.  A page that has
+  // stopped changing needs one composite when a CPU reader appears.
+  if (publisher_.active()) {
+    const bool needed = publisher_.cpuNeeded();
+    if (needed && !cpuWasNeeded_) window_->update();
+    cpuWasNeeded_ = needed;
     return;
   }
   // Hidden QWebEngineView::grab() at 1080p only paints a corner on Wayland.
@@ -911,9 +910,7 @@ bool WebRenderer::tryGrab() {
   }
   QElapsedTimer tGrab, tConv, tCheck;
   if (g_webProfiler.enabled) tGrab.start();
-  grabbing_ = true;  // a grab composites too; that is not a page change
   const QPixmap pixmap = view_->grab();
-  grabbing_ = false;
   if (g_webProfiler.enabled) {
     g_webProfiler.grabMs += tGrab.elapsed();
     tConv.start();
@@ -935,7 +932,6 @@ bool WebRenderer::tryGrab() {
   }
   grabWorks_ = true;
   ++g_webProfiler.grabN;
-  pageDirty_ = false;
   watchComposites();
   advancePushGrid(QDateTime::currentMSecsSinceEpoch());
   acceptFrame(grabbed);
@@ -948,7 +944,7 @@ void WebRenderer::ingestCapturedFrame(const QString &dataUrl) {
   // back-to-back duplicate seqs at ~7 unique fps).  Share the slot grid.
   // Grab-first here too: the pushed dataURL is only decoded when the live
   // compositor snapshot fails.
-  if (!running_ || paused_ || dataUrl.isEmpty() || !grabWanted()) {
+  if (!running_ || paused_ || dataUrl.isEmpty() || publisher_.active()) {
     return;
   }
   const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -966,7 +962,7 @@ void WebRenderer::ingestCapturedFrame(const QString &dataUrl) {
 }
 
 void WebRenderer::onJsCapture(const QVariant &result) {
-  if (!running_ || paused_ || !grabWanted()) {
+  if (!running_ || paused_ || publisher_.active()) {
     return;
   }
   // Grab-first: full-page lossless snapshot; canvas readback below is the

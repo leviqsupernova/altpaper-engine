@@ -142,10 +142,20 @@ def check(binary, kind, source, size, animated=True, expect=()):
         signal(sock, SNAPSHOT, 0, generation)
         require(any(e.get("event") == "frame" for e in child.events(1.0)),
                 f"{kind}: a snapshot request must read one frame back")
-        for x, y, want in expect:
-            got = pixel(path, x, y)
-            require(all(abs(a - b) <= 6 for a, b in zip(got, want)),
-                    f"{kind}: snapshot pixel {x},{y} is {got}, want {want}")
+
+        def expect_pixels(source):
+            for x, y, want in expect:
+                got = pixel(path, x, y)
+                require(all(abs(a - b) <= 6 for a, b in zip(got, want)),
+                        f"{kind}: {source} pixel {x},{y} is {got}, want {want}")
+
+        expect_pixels("snapshot")
+        # A consumer starts reading CPU frames after buffers were shared.
+        signal(sock, NEED_CPU, 1, generation)
+        drain(1.0)
+        require(any(e.get("event") == "frame" for e in child.events(1.0)),
+                f"{kind}: no CPU frame for a new reader")
+        expect_pixels("CPU frame")
         sock.close()
     finally:
         child.close()

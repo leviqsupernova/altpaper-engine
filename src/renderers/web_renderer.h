@@ -44,7 +44,6 @@ class WebRenderer final : public Renderer {
   void watchComposites();
   void onComposite();
   void paintUnder(unsigned int framebuffer, const QColor &color);
-  bool grabWanted() const;
   bool tryGrab();
   bool frameUsable(const QImage &image) const;
   void advancePushGrid(qint64 now);
@@ -63,8 +62,7 @@ class WebRenderer final : public Renderer {
   std::function<void()> announce_;
   QQuickWindow *window_ = nullptr;  // the view's, once composites are watched
   QElapsedTimer shared_;
-  bool pageDirty_ = true;
-  bool grabbing_ = false;
+  bool cpuWasNeeded_ = true;
   bool snapshotPending_ = false;
   bool retryPending_ = false;
   QTimer frameTimer_;
