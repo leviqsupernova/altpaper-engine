@@ -1608,6 +1608,15 @@ class Daemon : public QObject {
         }
         QJsonValue value = it.value();
         const QJsonObject property = schema.value(key).toObject();
+        // The renderer passes values on as they are; a page given "yes" for a
+        // bool would read it as true.
+        const QString type = property.value("type").toString();
+        if ((type == "bool" && !value.isBool()) || (type == "slider" && !value.isDouble()) ||
+            ((type == "color" || type == "textinput") && !value.isString()) ||
+            (type == "combo" && !value.isString() && !value.isDouble())) {
+          fail(-32602, QStringLiteral("%1 takes a %2 value").arg(key, type));
+          return;
+        }
         if (WallpaperProperties::isFileProperty(property)) {
           // A field echoing what it was shown is not a pick: it must not make
           // an author's default path readable.
@@ -1634,12 +1643,15 @@ class Daemon : public QObject {
         }
         merged.insert(key, value);
       }
-      propertyOverrides_.insert(idValue, merged);
+      // Keep memory and disk in step: change memory only once the file is written.
+      QHash<QString, QJsonObject> next = propertyOverrides_;
+      next.insert(idValue, merged);
       QString saveError;
-      if (!saveWallpaperProperties(propertyOverrides_, &saveError)) {
+      if (!saveWallpaperProperties(next, &saveError)) {
         fail(-32603, "wallpaper properties write failed: " + saveError);
         return;
       }
+      propertyOverrides_ = next;
       RendererOptions options{qBound(1, settings_.fpsCap, 60), settings_.defaultVolume,
                               settings_.wallpaperScaleMode};
       QJsonArray applied;
