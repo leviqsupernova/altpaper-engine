@@ -165,6 +165,11 @@ DmabufFrameItem::DmabufFrameItem(QQuickItem *parent) : QQuickItem(parent) {
   setFlag(ItemHasContents, true);
   retry_.setInterval(1000);
   connect(&retry_, &QTimer::timeout, this, &DmabufFrameItem::connectToProducer);
+  idle_.setSingleShot(true);
+  idle_.setInterval(ViewFrames::kIdleMs);
+  connect(&idle_, &QTimer::timeout, this, [this] {
+    frames_.idle([this](const Frame &frame) { reply(dmabuf::kRelease, frame); });
+  });
 }
 
 DmabufFrameItem::~DmabufFrameItem() {
@@ -256,8 +261,10 @@ void DmabufFrameItem::readSocket() {
           info.index >= ring_->size()) {
         continue;
       }
-      frames_.receive({true, info.generation, info.index},
-                      [this](const Frame &frame) { reply(dmabuf::kRelease, frame); });
+      if (frames_.receive({true, info.generation, info.index},
+                          [this](const Frame &frame) { reply(dmabuf::kRelease, frame); })) {
+        idle_.start();
+      }
       update();
     } else if (info.type == dmabuf::kEnd) {
       drop();

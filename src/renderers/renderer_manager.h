@@ -116,7 +116,7 @@ class RendererManager final : public QObject {
   QString sourceFor(const QString &output) const;
   bool covered(const QString &output) const;
   // Largest frame among the screens one renderer feeds; empty when unknown.
-  QSize frameFor(const QString &output, bool *centre) const;
+  QSize frameFor(const QString &output, bool wholePicture, bool *centre) const;
   // Render size and picture cover for that frame.
   static void sizeSpec(RendererSpec &spec, const QSize &frame, bool centre);
   QHash<QString, Entry *> byOutput_;

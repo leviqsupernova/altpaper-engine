@@ -45,6 +45,7 @@ struct View {
   bool drawing = true;
   ViewFrames frames;
   int drawn = 0;
+  int waited = 0;  // refreshes the pending frame has waited: the idle timer
 
   void release(const ViewFrames::Frame &frame) const {
     dmabuf::signal(socket, dmabuf::kRelease, frame.index, frame.generation);
@@ -54,13 +55,22 @@ struct View {
     while (dmabuf::receive(socket, message) == 1) {
       dmabuf::closeFds(message);
       if (message.info.type != dmabuf::kFrame) continue;
-      frames.receive({true, message.info.generation, message.info.index},
-                     [this](const ViewFrames::Frame &f) { release(f); });
+      if (frames.receive({true, message.info.generation, message.info.index},
+                         [this](const ViewFrames::Frame &f) { release(f); })) {
+        waited = 0;
+      }
     }
   }
-  // updatePaintNode: only runs while the window is shown.
+  // updatePaintNode: only runs while the window is shown.  Otherwise the idle
+  // timer fires, here after as many 60 Hz refreshes as fit in it.
   void draw() {
-    if (!drawing || !frames.pending.valid) return;
+    if (!frames.pending.valid) return;
+    if (!drawing) {
+      if (++waited == ViewFrames::kIdleMs * 60 / 1000) {
+        frames.idle([this](const ViewFrames::Frame &f) { release(f); });
+      }
+      return;
+    }
     frames.draw([this](const ViewFrames::Frame &f) { release(f); });
     ++drawn;
   }
@@ -107,7 +117,7 @@ int main(int argc, char **argv) {
   views[0].drawing = false;
   tick();
   views[1].drawing = false;
-  for (int i = 0; i < 5; ++i) tick();
+  for (int i = 0; i < 10; ++i) tick();
 
   const int before = views[2].drawn;
   for (int i = 0; i < 30; ++i) tick();

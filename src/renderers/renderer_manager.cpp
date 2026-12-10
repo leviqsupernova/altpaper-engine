@@ -314,12 +314,21 @@ void RendererManager::setViews(const QHash<QString, anispaper::ScreenView> &view
   if (moved) refreshGamingState();
 }
 
-QSize RendererManager::frameFor(const QString &output, bool *centre) const {
+// A whole picture has to cover every screen.  Video and web bake the frame's
+// shape into the picture, which every view crops again, so they get one real
+// screen's frame (the largest) rather than a mix of widths and heights.
+QSize RendererManager::frameFor(const QString &output, bool wholePicture, bool *centre) const {
   QSize largest;
   *centre = false;
   for (auto it = views_.cbegin(); it != views_.cend(); ++it) {
     if (it->source != output) continue;
-    largest = largest.expandedTo(it->frame.size().toSize());
+    const QSize frame = it->frame.size().toSize();
+    if (wholePicture) {
+      largest = largest.expandedTo(frame);
+    } else if (qint64(frame.width()) * frame.height() >
+               qint64(largest.width()) * largest.height()) {
+      largest = frame;
+    }
     *centre = *centre || it->placement.fit == QLatin1String("centre");
   }
   return largest;
@@ -348,7 +357,7 @@ bool RendererManager::needsRestart(const QString &output) const {
     return false;
   }
   bool centre = false;
-  const QSize frame = frameFor(output, &centre);
+  const QSize frame = frameFor(output, entry->spec.wholePicture, &centre);
   if (frame.isEmpty()) return false;  // no screens known: nothing to follow
   RendererSpec wanted = entry->spec;
   sizeSpec(wanted, frame, centre);
@@ -618,7 +627,7 @@ RendererSpec RendererManager::makeSpec(const QJsonObject &item,
   }
   spec.wholePicture = spec.type == QStringLiteral("scene");
   bool centre = false;
-  QSize frame = frameFor(output, &centre);
+  QSize frame = frameFor(output, spec.wholePicture, &centre);
   if (frame.isEmpty()) {
     // A screen the layout does not know yet.
     frame = physicalSessionOutputSize(output);

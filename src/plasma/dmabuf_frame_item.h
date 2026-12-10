@@ -55,6 +55,7 @@ class DmabufFrameItem : public QQuickItem {
   int socket_ = -1;
   std::unique_ptr<QSocketNotifier> notifier_;
   QTimer retry_;
+  QTimer idle_;  // runs while a frame waits to be drawn
 
   // Written on the GUI thread; updatePaintNode reads them while the GUI
   // thread is blocked, so no lock is needed.

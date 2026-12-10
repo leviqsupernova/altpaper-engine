@@ -29,7 +29,7 @@ still load). The old `wallpaper.scaleMode` setting is the default fit (`cover` i
 
 ## Video and web renderers
 
-They get `--width/--height` (the frame: one screen, the largest in `clone`, the
+They get `--width/--height` (the frame: one screen, the largest screen in `clone`, the
 bounding box in `span`, shrunk to 3840x2160 in the same shape) and
 `--output "*"` when shared.
 
@@ -49,6 +49,8 @@ bounding box in `span`, shrunk to 3840x2160 in the same shape) and
 - Screen positions are converted with each screen's integer buffer scale, so
   `span` across screens with fractional scaling can be off.
 - The crash fallback picture (preview image) honours `span`, not offsets.
+- A video or web picture over 3840x2160 (span, 5K screen) is rendered smaller,
+  so "centre" shows it smaller than its frame.
 - A renderer restarted while paused shows the placeholder until it resumes.
 
 ## Testing

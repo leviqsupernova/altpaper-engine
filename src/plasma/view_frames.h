@@ -14,20 +14,28 @@ struct ViewFrames {
   Frame pending;  // newest frame, not drawn yet
   Frame shown;    // last frame drawn
 
-  // A newer frame arrived; `release(frame)` hands a buffer back.
+  // A newer frame arrived; `release(frame)` hands a buffer back.  True when
+  // it is the first one since the last draw: call idle() if it stays undrawn.
   template <class Release>
-  void receive(const Frame &next, Release release) {
-    if (pending.valid && pending.index != next.index) {
-      release(pending);
-      // The view is not drawing (hidden, screen off, locked) or draws slower
-      // than the producer.  Keep only the newest frame: two stopped views that
-      // each kept a drawn one too would pin the whole ring.  No fence needed,
-      // that draw is more than a producer frame old.
-      if (shown.valid) release(shown);
-      shown = {};
-    }
+  bool receive(const Frame &next, Release release) {
+    const bool first = !pending.valid;
+    if (!first && pending.index != next.index) release(pending);
     pending = next;
+    return first;
   }
+
+  // `pending` stayed undrawn for kIdleMs: the view is hidden, its screen off
+  // or locked.  It gives the drawn buffer back too, or two such views would pin
+  // the whole ring.  No fence needed: that draw is at least kIdleMs old, which
+  // is also where the fenced path gives up waiting.
+  template <class Release>
+  void idle(Release release) {
+    if (!pending.valid || !shown.valid) return;
+    release(shown);
+    shown = {};
+  }
+
+  static constexpr int kIdleMs = 100;
 
   // The view is about to draw `pending`.
   template <class Release>
