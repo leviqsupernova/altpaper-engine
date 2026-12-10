@@ -23,8 +23,13 @@ Updated for v0.2.0. This is the honest list — check here before filing a bug.
 ## Workshop sweep, 2026-12-10 (153 items, AMD RX 570, 1920×1080)
 
 20 items did not pass `tools/sweep/sweep.py`. All 20 gave the same verdict when
-rerun alone: 14 are real failures, 6 are false alarms. Engine paths are under
+rerun alone: 14 are real failures, 6 are false alarms. The scene failures are
+being worked on in branch `fix/scene-failures`; the causes below are the state
+before it. Engine paths are under
 `third_party/linux-wallpaperengine/src/WallpaperEngine/`.
+
+When a wallpaper does not start, its card and the side panel show the service's
+error; Stop it on the screen row or pick another.
 
 ### Real failures (14)
 
@@ -48,6 +53,10 @@ rerun alone: 14 are real failures, 6 are false alarms. Engine paths are under
   (`Default Circle Size` -1, `Map Influence` 0).
 
 ### Also seen
+
+Video and web wallpapers are said to ignore Fit, Centre and position
+(`docs/layout.md`), while the Screens preview draws them as applied. Not checked
+here.
 
 The scene engine can segfault while shutting down, in the audio thread
 (`Audio/AudioStream.cpp:11`). Seen on 2701659980 and 3335022037, which both
