@@ -279,8 +279,71 @@ def case_runaway_beside_good(root):
 
 
 def case_new_runaway_timeout_each_frame(root):
-    # A fresh timeout each frame, each one running forever.
-    scripted(root, "engine.setTimeout(() => { while (true) {} }, 0); return value;")
+    # A fresh timeout each frame, each one running forever: the script that sets
+    # them is given up on, and only that one.
+    bad = ("export function update(value) {\n"
+           "engine.setTimeout(() => { while (true) {} }, 0); return value; }")
+    good = ("let ticks = 0;\n"
+            "export function init() { engine.setInterval(() => console.log('good-timer'), 0); }\n"
+            "function work() { let n = 0; for (let i = 0; i < 30000; i++) n += i; "
+            "console.log('good-work'); }\n"
+            "export function update(value) { engine.setTimeout(work, 0); "
+            "console.log('good-ran'); return value; }")
+    objects = [image(1, angles={"script": bad, "value": "0 0 0"})] + [
+        image(i, origin={"script": good, "value": "128 128 0"}) for i in range(2, 4)]
+    project(root, objects=objects)
+    return lambda seen: (keeps_rendering(seen) and seen["log"].count("good-ran") >= 2 * 40
+                         and seen["log"].count("good-timer") >= 2 * 40
+                         and seen["log"].count("good-work") >= 2 * 40)
+
+
+def case_many_new_runaway_timeouts(root):
+    # Many scripts doing it: dropped together, not one each three frames.
+    loop = ("export function update(value) { engine.setTimeout(() => { while (true) {} }, 0); "
+            "return value; }")
+    objects = [image(1)] + [image(i, origin={"script": loop, "value": "128 128 0"})
+                            for i in range(2, 300)]
+    project(root, objects=objects)
+    return None
+
+
+def case_burst_of_runaway_timeouts(root):
+    # Hundreds come due in one frame, after the watching starts: the frame stays
+    # short and the rest wait.
+    loop = ("export function update(value) { if (engine.runtime > 2) "
+            "engine.setTimeout(() => { while (true) {} }, 0); return value; }")
+    objects = [image(1)] + [image(i, origin={"script": loop, "value": "128 128 0"})
+                            for i in range(2, 300)]
+    project(root, objects=objects)
+    return lambda seen: (seen["ready"] and 0.3 < seen["gap"] < 1.0
+                         and seen["stop_s"] is not None and seen["code"] == 0)
+
+
+def case_dropped_script_frees_its_timers(root):
+    # Its timers that are not due yet go with it: they count toward the limit.
+    hog = ("export function init() { for (let i = 0; i < 999; i++) "
+           "engine.setTimeout(() => {}, 3600000); }\n"
+           "export function update(value) { engine.setTimeout(() => { while (true) {} }, 0); "
+           "return value; }")
+    # caught: it is the limit that is under test, not a script that throws
+    good = ("export function update(value) { try { engine.setTimeout(() => {}, 0); "
+            "engine.setTimeout(() => console.log('good-timer'), 0); } catch (e) {} return value; }")
+    project(root, objects=[image(1, angles={"script": hog, "value": "0 0 0"}),
+                           image(2, origin={"script": good, "value": "128 128 0"})])
+    return lambda seen: keeps_rendering(seen) and seen["log"].count("good-timer") >= 40
+
+
+def case_timeout_that_reschedules(root):
+    init = ("function again() { engine.setTimeout(again, 0); while (true) {} }\n"
+            "export function init() { engine.setTimeout(again, 0); }")
+    scripted(root, "return value;", init)
+    return None
+
+
+def case_timeout_of_a_script_that_failed_to_load(root):
+    body = ("function again() { engine.setTimeout(again, 0); while (true) {} }\n"
+            "engine.setTimeout(again, 0); throw new Error('load');")
+    scripted(root, "return value;", body)
     return None
 
 
@@ -302,8 +365,15 @@ def case_wrong_types(root):
 
 
 def case_missing_layer(root):
-    scripted(root, "return thisScene.getLayer('no such layer').origin;")
-    return None
+    # undefined and one line that names the layer, however often it is asked for
+    # a layer asked for before it is built is not reported as missing
+    scripted(root, "const layer = thisScene.getLayer('no such layer');\n"
+             "if (layer !== undefined) throw new Error('marker-defined');\n"
+             "return value;", "thisScene.getLayer('image1');")
+    return lambda seen: (keeps_rendering(seen) and seen["log"].count("no such layer") == 1
+                         and "marker-defined" not in seen["log"]
+                         and "no layer named 'image1'" not in seen["log"]
+                         and "uninitialized" not in seen["log"])
 
 
 def case_pending_jobs(root):
@@ -353,13 +423,10 @@ def case_name_case_collision(root):
 
 CASES = {name[5:].replace("_", "-"): fn for name, fn in globals().items()
          if name.startswith("case_")}
-# Known and not fixed yet (docs/known-issues.md): costs 200 ms every frame for
-# good. Run it by name.
-OPEN = {"new-runaway-timeout-each-frame"}
 
 
 def main():
-    binary, names = sys.argv[1], sys.argv[2:] or [n for n in CASES if n not in OPEN]
+    binary, names = sys.argv[1], sys.argv[2:] or list(CASES)
     if not os.environ.get("DISPLAY"):
         print("no display, skipped")
         return 77

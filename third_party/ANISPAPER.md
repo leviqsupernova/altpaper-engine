@@ -93,7 +93,10 @@ upstream still does the same):
   `EngineObject.cpp`, `Adapters/`: `createScriptProperties`, vector
   constructors and methods, timers, and values owned by the script objects that
   hold them (no use-after-free at shutdown). `engineInstances` was never filled,
-  so every `setTimeout` and `setInterval` call failed. At most 1000 timers.
+  so every `setTimeout` and `setInterval` call failed. At most 1000 timers. A timer's overrun counts
+  against the script that set it, and a dropped script's timers go with it.
+- `Scripting/SceneObject.cpp`: `getLayer` of a name it cannot give returns
+  `undefined` and logs the name, instead of throwing nothing.
 - `Scripting/Modules/`: `WEMath` and `WEColor` exports are set when the module
   initialises; before, every one was undefined.
 - `CScene.cpp`: scripts on groups run. `CParticle.{h,cpp}`: a moved origin moves

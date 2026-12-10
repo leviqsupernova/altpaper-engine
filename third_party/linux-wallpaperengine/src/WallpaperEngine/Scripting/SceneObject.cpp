@@ -134,8 +134,8 @@ JSValue get_cameraparallaxmouseinfluence (JSContext* ctx, JSValueConst this_val,
 }
 
 JSValue get_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    if (argc != 1) {
-	return JS_EXCEPTION;
+    if (argc < 1) {
+	return JS_UNDEFINED;
     }
 
     auto* container = get_opaque (this_val);
@@ -182,9 +182,15 @@ JSValue get_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst
 
 	    return container->getEngine ().getAdapters ().object->instantiate (*object->as<ScriptableObject> ());
 	}
+
+	// AnisPaper: JS_EXCEPTION here threw nothing and logged "[uninitialized]"
+	const auto& all = container->getScene ().getScene ().objects;
+	container->getEngine ().reportMissingLayer (
+	    result, std::ranges::any_of (all, [&] (const auto& object) { return object->name == result; })
+	);
     }
 
-    return JS_EXCEPTION;
+    return JS_UNDEFINED;
 }
 
 JSValue scene_set_value (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) { return JS_EXCEPTION; }

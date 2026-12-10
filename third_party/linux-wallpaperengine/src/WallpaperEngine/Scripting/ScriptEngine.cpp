@@ -577,8 +577,50 @@ void ScriptEngine::destroyLayer (ScriptLayerHandle handle) {
     this->m_layerInitialized.erase (handle);
 }
 
-void ScriptEngine::allow () {
-    this->m_deadline = std::min (std::chrono::steady_clock::now () + std::chrono::milliseconds (200), this->m_frameEnd);
+void ScriptEngine::allow (std::chrono::milliseconds least) {
+    const auto now = std::chrono::steady_clock::now ();
+    this->m_deadline = std::max (now + least, std::min (now + std::chrono::milliseconds (200), this->m_frameEnd));
+}
+
+bool ScriptEngine::dropped (const std::string& key) const {
+    if (key.empty ()) {
+	return false;
+    }
+
+    const auto it = this->m_scriptModules.find (key);
+    return it == this->m_scriptModules.end () || it->second.overruns >= 3;
+}
+
+void ScriptEngine::charge (const std::string& key) {
+    if (const auto it = this->m_scriptModules.find (key); it != this->m_scriptModules.end ()) {
+	it->second.overruns++;
+    }
+}
+
+bool ScriptEngine::frameOver () const {
+    return std::chrono::steady_clock::now () - this->m_frameEnd >= std::chrono::milliseconds (200);
+}
+
+// a wallpaper may ask every frame, or for a new name every time: say little
+void ScriptEngine::reportMissingLayer (const std::string& name, bool inScene) {
+    if (this->m_missingLayers.size () >= 16) {
+	return;
+    }
+
+    size_t cut = std::min<size_t> (name.size (), 100);
+    while (cut > 0 && cut < name.size () && (static_cast<unsigned char> (name[cut]) & 0xC0) == 0x80) {
+	cut--; // not inside a UTF-8 character
+    }
+    std::string shown = name.substr (0, cut);
+    std::ranges::replace_if (shown, [] (unsigned char c) { return c < ' '; }, ' ');
+
+    if (this->m_missingLayers.insert (shown).second) {
+	if (inScene) { // a sound, or one not built yet when a module body asks
+	    sLog.error ("ScriptEngine: getLayer cannot give scripts the layer '", shown, "' (yet)");
+	} else {
+	    sLog.error ("ScriptEngine: getLayer found no layer named '", shown, "'");
+	}
+    }
 }
 
 void ScriptEngine::enter (const std::string& key) {
