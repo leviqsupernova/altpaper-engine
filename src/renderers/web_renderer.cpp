@@ -120,7 +120,6 @@ class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
 
 namespace {
 
-
 // QWebEnginePage that mirrors page console output to a file when
 // ANISPAPER_WEB_CONSOLE=1.  Spina/boot failures otherwise die silently (the
 // child process swallows stderr), leaving only a black canvas behind.
@@ -217,6 +216,12 @@ QImage decodeDataUrl(const QString &dataUrl) {
 // old or unfinished buffer; animation does not, so a change repaints the whole
 // window for a while.
 bool staleRepaints() { return qgetenv("QTWEBENGINE_FORCE_USE_GBM") == "0"; }
+// Empty where no repaint is needed.
+QString repaintScript() {
+  return staleRepaints()
+             ? QStringLiteral("window.__anispaperRepaint&&window.__anispaperRepaint();")
+             : QString();
+}
 constexpr int kSettleChangeMs = 200;
 
 // A fixed-size page needs this long after load, and after a resize, to lay out.
@@ -651,9 +656,7 @@ bool WebRenderer::start(QString *error) {
       view_->page()->runJavaScript(propertiesScript_);
     }
     // A page that paints once after loading must not be caught on an old buffer.
-    if (staleRepaints()) {
-      view_->page()->runJavaScript(QStringLiteral("window.__anispaperRepaint&&window.__anispaperRepaint()"));
-    }
+    if (staleRepaints()) view_->page()->runJavaScript(repaintScript());
     if (!measuring_) {  // a page that reloads is measured once
       measuring_ = true;
       QTimer::singleShot(kLayoutSettleMs, this, &WebRenderer::measurePage);
@@ -1112,8 +1115,7 @@ bool WebRenderer::tryGrab() {
   if (g_webProfiler.enabled) tGrab.start();
   // Before the size is settled there is nothing to share (see captureFrame).
   if (!sizeKnown_) return false;
-  const QPixmap pixmap =
-      view_->grab(page_.isEmpty() ? QRect(QPoint(0, 0), QSize(-1, -1)) : page_);
+  const QPixmap pixmap = page_.isEmpty() ? view_->grab() : view_->grab(page_);
   if (g_webProfiler.enabled) {
     g_webProfiler.grabMs += tGrab.elapsed();
     tConv.start();
@@ -1246,24 +1248,21 @@ QImage WebRenderer::placeholderFrame(const QString &reason) const {
 
 void WebRenderer::injectScripts() {
   if (!view_ || !view_->page()) return;
-  const auto insert = [this](const QString &name, const QString &source) {
-    injectScript(name, source);
-  };
   if (!grabIsComplete()) {
-    insert(QStringLiteral("anispaper-keep-buffer"), QString::fromUtf8(kKeepBufferScript));
+    injectScript(QStringLiteral("anispaper-keep-buffer"), QString::fromUtf8(kKeepBufferScript));
   }
-  insert(QStringLiteral("anispaper-we-bootstrap"),
+  injectScript(QStringLiteral("anispaper-we-bootstrap"),
          QString::fromUtf8(kBootstrapScript));
   QFile channelFile(QStringLiteral(":/qtwebchannel/qwebchannel.js"));
   if (channelFile.open(QIODevice::ReadOnly)) {
-    insert(QStringLiteral("anispaper-qwebchannel"),
+    injectScript(QStringLiteral("anispaper-qwebchannel"),
            QString::fromUtf8(channelFile.readAll()));
   }
-  insert(QStringLiteral("anispaper-we-pump"),
+  injectScript(QStringLiteral("anispaper-we-pump"),
          QString::fromUtf8(kChannelPumpScript));
   // Built once: it lists the picked folders.
   propertiesScript_ = WallpaperProperties::applyUserPropertiesScript(spec_.properties);
-  insert(QStringLiteral("anispaper-we-properties"), propertiesScript_);
+  injectScript(QStringLiteral("anispaper-we-properties"), propertiesScript_);
 }
 
 // Runs `source` before the page's own scripts, replacing one of that name.
@@ -1303,10 +1302,8 @@ bool WebRenderer::setProperties(const RendererSpec &next, const QStringList &cha
                      "if(!l||typeof l.applyUserProperties!=='function')return false;"
                      "const p=%1;Object.assign(window.__anispaperUserProperties||{},p);"
                      "try{l.applyUserProperties(p)}catch(e){}"
-                     "if(%2&&window.__anispaperRepaint)window.__anispaperRepaint();"
-                     "return true;})()")
-          .arg(QString::fromUtf8(json), staleRepaints() ? QStringLiteral("true")
-                                                        : QStringLiteral("false")),
+                     "%2return true;})()")
+          .arg(QString::fromUtf8(json), repaintScript()),
       [self](const QVariant &taken) {
         if (self && !taken.toBool()) emit self->restartNeeded();
       });
