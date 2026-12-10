@@ -9,6 +9,11 @@ Updated for v0.2.0. This is the honest list — check here before filing a bug.
   in the catalog as experimental. **Supported types: Scene and Video.**
   A live-surface design (no screenshot readback) is the future fix, not
   scheduled.
+- **Web audio limits.** A web wallpaper that listens gets the default output's
+  sound (never a microphone) as 64 bands per channel from 43 Hz to 5.5 kHz, as
+  scene wallpapers do; higher notes are not shown. Muting the wallpaper does
+  not stop it listening, pausing does. After the sound server restarts, pause
+  and resume the wallpaper. Without PulseAudio it hears silence.
 - **One wallpaper per output, shared across Activities.** Two Activities using
   AnisPaper Frame on the same screen show the same stream. Per-Activity
   wallpapers + pausing invisible outputs is tracked as issue #4.
@@ -53,8 +58,9 @@ error; Stop it on the screen row or pick another.
   (`Default Circle Size` -1, `Map Influence` 0).
 
 Also `static`, not counted above: 2640587477 (preset of the web audio visualiser
-793573691) turns the idle animation off, and web pages only receive silence;
-its frames change when the page is fed a test signal.
+793573691) turns the idle animation off, so it is still while nothing plays.
+Since the sweep, web pages hear the system's sound, so it moves with music, and
+"Animate when Silent" can be switched on in its options.
 
 ### Also seen
 

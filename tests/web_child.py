@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 PAGES = {
     "plain": "<!doctype html><body style='background:#246;color:#fff;font:60px monospace'>web",
@@ -83,6 +84,7 @@ def real_frames_for(binary, html):
         env = dict(os.environ, ANISPAPER_CHILD_SHM_TRANSPORT="0")
         env.pop("QTWEBENGINE_CHROMIUM_FLAGS", None)
         env.pop("QTWEBENGINE_FORCE_USE_GBM", None)
+        env["ANISPAPER_FAKE_AUDIO"] = "0,0"
         child = subprocess.Popen(
             [binary, "--renderer-child", "--type", "web", "--file", str(page),
              "--width", "640", "--height", "360", "--fps", "10", "--volume", "0",
@@ -168,6 +170,117 @@ def brightness(jpeg):
     return sum(pixels) / len(pixels)
 
 
+# Dark pages that turn only on what the audio listener is given.  Not black: a
+# black page gives only placeholder frames, which the test skips.
+AUDIO_HEAD = ("<!doctype html><body style='background:#222;margin:0'>"
+              "<div id=d style='width:100vw;height:100vh'></div><script>")
+# Grey once a 440 Hz left / 1981 Hz right tone lands in bands 4 and 64+22;
+# white if, after a pause, calls resume with no backlog (red if they pile up).
+TONES = (AUDIO_HEAD +
+         "var last=0,resumed=0,after=0;"
+         "function peak(a,f){var m=f;for(var i=f;i<f+64;i++)if(a[i]>a[m])m=i;return m-f}"
+         "window.wallpaperRegisterAudioListener(function(a){"
+         "if(!(a.length===128&&a.every(function(v){return v>=0&&v<=1})&&a[4]>0.2&&a[86]>0.4"
+         "&&peak(a,0)===4&&peak(a,64)===22&&a[22]===0&&a[68]===0))return;"
+         "var t=performance.now();if(last&&t-last>1000)resumed=t;last=t;"
+         "if(resumed&&t-resumed<200)after++;"
+         "d.style.background=!resumed||t-resumed<200?'#666':after<=12?'#fff':'#f00'});</script>")
+SILENCE = (AUDIO_HEAD +
+           "var n=0;window.wallpaperRegisterAudioListener(function(a){"
+           "if(a.length===128&&a.every(function(v){return v===0})&&++n>10)"
+           "d.style.background='#fff'});</script>")
+# Listens, then reloads itself into a document that does not.
+RELOAD = (AUDIO_HEAD +
+          "if(!location.search){window.wallpaperRegisterAudioListener(function(){});"
+          "setTimeout(function(){location.search='?quiet'},1000)}</script>")
+
+
+def audio_run(binary, html, audio, steps):
+    """Runs a page and hands `steps` its (frame brightness, send, log) iterator."""
+    with tempfile.TemporaryDirectory(prefix="anispaper-web-") as temporary:
+        page = pathlib.Path(temporary) / "index.html"
+        page.write_text(html, encoding="utf-8")
+        log = pathlib.Path(temporary) / "stderr"
+        env = dict(os.environ, ANISPAPER_CHILD_SHM_TRANSPORT="0", **audio)
+        env.pop("QTWEBENGINE_CHROMIUM_FLAGS", None)
+        with open(log, "wb") as errors:
+            child = subprocess.Popen(
+                [binary, "--renderer-child", "--type", "web", "--file", str(page),
+                 "--width", "640", "--height", "360", "--fps", "10", "--volume", "0",
+                 "--speed", "1", "--loop", "1", "--output", "TEST-NONE"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, env=env)
+        watchdog = threading.Timer(30, child.kill)
+        watchdog.start()
+
+        def levels():
+            real = 0
+            for line in child.stdout:
+                message = json.loads(line)
+                if message.get("event") == "frame" and not message.get("fallback"):
+                    real += 1
+                    if real > 200:
+                        return
+                    yield brightness(base64.b64decode(message["jpeg"]))
+
+        def send(command):
+            child.stdin.write(json.dumps({"command": command}).encode() + b"\n")
+            child.stdin.flush()
+
+        def said():
+            return [line.split(" ", 1)[1] for line in log.read_text(errors="replace").splitlines()
+                    if line.startswith("ANISPAPER_AUDIO ")]
+
+        try:
+            return steps(levels(), send, said)
+        finally:
+            watchdog.cancel()
+            child.kill()
+            child.wait()
+
+
+def check_audio(binary):
+    fake = {"ANISPAPER_FAKE_AUDIO": "440,1981"}
+
+    def tones(levels, send, said):
+        if not any(80 < level < 130 for level in levels):
+            return f"tone not in bands 4 and 64+22: {said()}"
+        send("pause")
+        time.sleep(1.5)
+        if said() != ["capture started", "capture stopped"]:
+            return f"pause must stop the capture: {said()}"
+        send("resume")
+        if not any(level > 200 for level in levels):
+            return f"no clean resume after pause: {said()}"
+        if said() != ["capture started", "capture stopped", "capture started"]:
+            return f"resume must capture again: {said()}"
+
+    def silence(levels, send, said):
+        if not any(level > 200 for level in levels):
+            return f"no silence delivered: {said()}"
+        if sum("PulseAudio unavailable" in line for line in said()) != 1:
+            return f"want one unavailable line: {said()}"
+
+    def quiet(levels, send, said):
+        frames = sum(1 for _, _ in zip(range(30), levels))
+        if frames < 30 or said():
+            return f"a page without a listener must not capture: {frames} frames, {said()}"
+
+    def reload(levels, send, said):
+        if not any(said() == ["capture started", "capture stopped"] for _ in levels):
+            return f"a reload without a listener must stop the capture: {said()}"
+
+    cases = (("tones and pause", TONES, fake, tones),
+             ("no PulseAudio", SILENCE, {"PULSE_SERVER": "unix:/nonexistent"}, silence),
+             ("no listener", PAGES["plain"], fake, quiet),
+             ("reload", RELOAD, fake, reload))
+    failed = 0
+    for name, html, audio, steps in cases:
+        problem = audio_run(binary, html, audio, steps)
+        print(f"web_child: audio, {name}: {'FAIL ' + problem if problem else 'ok'}")
+        failed |= bool(problem)
+    return failed
+
+
 def main():
     if len(sys.argv) != 2:
         print("usage: web_child.py /path/to/anis-paperd", file=sys.stderr)
@@ -193,6 +306,7 @@ def main():
             if got != want:
                 print(f"web_child: FAIL property change, {name}: want {want}", file=sys.stderr)
                 failed = 1
+        failed |= check_audio(sys.argv[1])
     return failed
 
 

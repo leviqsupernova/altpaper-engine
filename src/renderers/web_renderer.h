@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio_spectrum.h"
 #include "dmabuf_publisher.h"
 #include "renderer.h"
 
@@ -41,6 +42,8 @@ class WebRenderer final : public Renderer {
 
  public slots:
   void ingestCapturedFrame(const QString &dataUrl);
+  // The page has registered a Wallpaper Engine audio listener.
+  void listenForAudio();
 
  private:
   void captureFrame();
@@ -62,6 +65,9 @@ class WebRenderer final : public Renderer {
   void injectScripts();
   void injectScript(const QString &name, const QString &source);
   void applyMediaVolume(bool play = true);
+  // Captures only while a page listens and the wallpaper is not paused.
+  void updateAudio();
+  void sendAudio();
   // Just after a change on a GPU path that can hand out old buffers: nothing is
   // published until the page has repainted a few times.
   bool settlingChange() const;
@@ -83,6 +89,10 @@ class WebRenderer final : public Renderer {
   bool snapshotPending_ = false;
   bool retryPending_ = false;
   QTimer frameTimer_;
+  QTimer audioTimer_;
+  std::unique_ptr<AudioSpectrum> audio_;
+  QElapsedTimer audioSent_;  // valid while the page has not answered
+  bool audioWanted_ = false;
   QImage frame_;
   bool running_ = false;
   bool paused_ = false;
