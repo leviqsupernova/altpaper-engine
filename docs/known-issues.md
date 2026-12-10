@@ -106,13 +106,8 @@ all" across screens of different sizes.
 For a paused video, `preview.frame` can return a frame a moment older or newer
 than the one the desktop shows. The placement is the same. Cause not looked into.
 
-The scene engine can segfault or deadlock while stopping, in the SDL audio
-thread (`Audio/AudioStream.cpp:11`). Rare: the segfault turned up twice in about
-300 starts. The daemon kills an engine
-that has not exited about 1.6 s after being asked to; if the daemon itself dies
-at that moment, the stuck engine is left behind. A second segfault, once in
-about 400 stops, is a stop signal arriving while the engine already exits
-(`WallpaperApplication::signal` writes to the log after it is gone).
+A very short looping sound could in theory play only once, if its reader reaches
+the end before it is told to loop. Seen in the code, never observed.
 
 ---
 

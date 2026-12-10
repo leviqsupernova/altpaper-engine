@@ -3,6 +3,7 @@
 #include "CSound.h"
 
 #include "WallpaperEngine/FileSystem/Container.h"
+#include "WallpaperEngine/Logging/Log.h"
 
 using namespace WallpaperEngine::Render::Objects;
 
@@ -24,13 +25,19 @@ CSound::~CSound () {
 
 void CSound::load () {
     for (const auto& cur : this->m_sound.sounds) {
-	auto stream
-	    = new Audio::AudioStream (this->getScene ().getAudioContext (), this->getAssetLocator ().read (cur));
+	// AnisPaper: one bad file used to throw out of the constructor, so the files
+	// before it were never removed and their threads ran on during exit
+	try {
+	    auto stream
+		= new Audio::AudioStream (this->getScene ().getAudioContext (), this->getAssetLocator ().read (cur));
 
-	stream->setRepeat (this->m_sound.playbackmode.has_value () && this->m_sound.playbackmode == "loop");
+	    stream->setRepeat (this->m_sound.playbackmode.has_value () && this->m_sound.playbackmode == "loop");
 
-	// add the stream to the context so it can be played
-	this->m_audioStreams.insert_or_assign (this->getScene ().getAudioContext ().addStream (stream), stream);
+	    // add the stream to the context so it can be played
+	    this->m_audioStreams.insert_or_assign (this->getScene ().getAudioContext ().addStream (stream), stream);
+	} catch (const std::exception& e) {
+	    sLog.error ("AnisPaper: skipping sound ", cur, ": ", e.what ());
+	}
     }
 }
 

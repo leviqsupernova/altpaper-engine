@@ -140,13 +140,13 @@ def main():
     return 1 if failures else 0
 
 
-def ids_of(daemon):
+def ids_of(daemon, titles=("attack flat", "attack 3d", "attack 3d-sloppy", "attack props")):
     end = time.monotonic() + 15
     while True:
         items = daemon.call("catalog.list")["result"]
         items = items.get("items", items) if isinstance(items, dict) else items
         ids = {i["title"]: i["id"] for i in items}
-        if {"attack flat", "attack 3d", "attack 3d-sloppy", "attack props"} <= ids.keys():
+        if set(titles) <= ids.keys():
             return ids
         require(time.monotonic() < end, f"fixtures not in the catalog: {list(ids)[:5]}")
         time.sleep(0.2)
@@ -270,7 +270,7 @@ def hanging(daemon, fake, mode):
         daemon.close()
 
 
-def on_private_bus():
+def on_private_bus(main=main):
     if not shutil.which("dbus-daemon"):
         skip("needs dbus-daemon")
     with tempfile.TemporaryDirectory(prefix="anis-bus-", dir="/tmp") as directory:

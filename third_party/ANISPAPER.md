@@ -112,6 +112,22 @@ upstream still does the same):
 
 What scripts can and cannot do: `docs/known-issues.md`.
 
+Sound at shutdown (`tests/scene_audio_stop_test.py`):
+
+- `WallpaperApplication.cpp`: no `SDL_Quit()` before the scenes are freed. SDL is
+  SDL3 underneath, where `SDL_WaitThread` returns at once after it, so a stream's
+  reader thread outlived the stream and the engine segfaulted.
+- `AudioStream.{h,cpp}`: the audio callback no longer waits for a packet. Nothing
+  woke it after a sound's end or a stop, and closing the device hung. The
+  destructor no longer waits on an unlocked mutex.
+- `SDLAudioDriver.cpp`: `removeStream` takes the callback's lock.
+- `AudioStream.cpp`: the reader no longer resets the decoder at a file's end while
+  the callback decodes with it; a rejected packet is dropped.
+- `AudioStream.cpp`: the resample buffer is sized for the device's channels. A
+  mono sound overflowed the heap.
+- `Render/Objects/CSound.cpp`: a file that fails to load is skipped, so the
+  sound's other files are still removed at shutdown.
+
 Known gaps (not fixed):
 
 - Perspective (3D) scenes are not supported; `wallpaper.apply` refuses them.

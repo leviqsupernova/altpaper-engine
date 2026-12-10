@@ -144,7 +144,7 @@ StageProfiler g_profiler;
 
 std::atomic<bool> g_paused { false };
 std::atomic<int> g_targetFps { 60 };
-WallpaperApplication* g_app = nullptr;
+ApplicationContext* g_context = nullptr;
 
 void emitJson (const ::std::string& line) {
     ::fwrite (line.c_str (), 1, line.size (), stdout);
@@ -730,9 +730,10 @@ void stdinCommandLoop (ApplicationContext* context) {
     }
 }
 
+// Only sets the flag: logging or allocating in a signal handler can deadlock.
 void signalHandler (int) {
-    if (g_app) {
-        g_app->signal (SIGTERM);
+    if (g_context) {
+        g_context->state.general.keepRunning = false;
     }
 }
 } // namespace
@@ -853,13 +854,17 @@ int main (int argc, char* argv []) {
     }
 
     try {
-        ApplicationContext context (static_cast<int> (engineArgv.size ()), engineArgv.data ());
+        // Never freed: the signal handler and the detached stdin thread use it
+        // while the process exits. It was on the stack, and they wrote into it
+        // after it was gone.
+        ApplicationContext& context
+            = *new ApplicationContext (static_cast<int> (engineArgv.size ()), engineArgv.data ());
         context.loadSettingsFromArgv ();
         // AnisPaper patch: keep the GLFW window hidden; we read the wallpaper framebuffer.
         context.settings.render.offscreen = true;
 
         WallpaperApplication app (context);
-        g_app = &app;
+        g_context = &context;
         ::std::signal (SIGTERM, signalHandler);
         ::std::signal (SIGINT, signalHandler);
 

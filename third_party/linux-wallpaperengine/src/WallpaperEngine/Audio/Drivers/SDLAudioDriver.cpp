@@ -40,6 +40,11 @@ void audio_callback (void* userdata, uint8_t* streamData, int length) {
 		// get more data to fill the buffer
 		int audio_size = buffer->stream->decodeFrame (buffer->audio_buf, sizeof (buffer->audio_buf));
 
+		if (audio_size == 0) {
+		    // AnisPaper: nothing queued; the rest stays silent
+		    break;
+		}
+
 		if (audio_size < 0) {
 		    // fallback for errors, silence
 		    buffer->audio_buf_size = 1024;
@@ -69,7 +74,6 @@ void audio_callback (void* userdata, uint8_t* streamData, int length) {
 	}
     }
 
-    // TODO: DO WE NEED TO ALSO LOCK WHILE THE AUDIO IS PLAYING? OR SOMEHOW WAIT UNTIL THE STREAM IS NOT IN USE ANYMORE?
     SDL_UnlockMutex (driver->getStreamMutex ());
 }
 
@@ -130,7 +134,18 @@ int SDLAudioDriver::addStream (AudioStream* stream) {
 
     return newStreamId;
 }
-void SDLAudioDriver::removeStream (int streamId) { this->m_streams.erase (streamId); }
+// AnisPaper: once this returns the callback no longer touches the stream, so the
+// caller may free it while the device still runs
+void SDLAudioDriver::removeStream (int streamId) {
+    SDL_LockMutex (this->m_streamListMutex);
+
+    if (const auto it = this->m_streams.find (streamId); it != this->m_streams.end ()) {
+	delete it->second;
+	this->m_streams.erase (it);
+    }
+
+    SDL_UnlockMutex (this->m_streamListMutex);
+}
 
 const std::map<int, SDLAudioBuffer*>& SDLAudioDriver::getStreams () { return this->m_streams; }
 
