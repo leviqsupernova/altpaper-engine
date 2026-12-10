@@ -805,6 +805,8 @@
     const k = Math.min((W - 72) / bx, (H - 56) / by), offx = (W - bx * k) / 2, offy = (H - by * k) / 2;
     const rect = (o) => ({ x: offx + (o.x - minX) * k, y: offy + (o.y - minY) * k, w: o.w * k, h: o.h * k });
     const union = { x: offx, y: offy, w: bx * k, h: by * k };
+    const webOf = (o) => L.webPicture(m === "span" ? [[bx, by]]
+      : (m === "clone" ? outs : [o]).map((s) => [s.w, s.h]));
     let slack = { sx: false, sy: false };
     for (const [name, node] of nodes) if (!outs.some((o) => o.name === name)) { node.remove(); nodes.delete(name); }
     outs.forEach((o) => {
@@ -823,17 +825,18 @@
       d.querySelector("small").textContent = o.w + " × " + o.h;
       const id = wallpaperOf(o.name), item = S.byId.get(id);
       const p = placeOf(m === "separate" ? o.name : m), frame = m === "span" ? union : rect(o);
-      const r = rect(o), g = L.place(frame, L.size(item?.resolution) || [o.w, o.h], p, k);
+      const web = item?.type === "web" ? webOf(o) : null;
+      const r = rect(o), g = L.place(frame, web?.size || L.size(item?.resolution) || [o.w, o.h], p, k);
       const sel = m !== "separate" || o.name === chosen;
       d.classList.toggle("sel", sel);
-      d.classList.toggle("fixed", !can);
       Object.assign(d.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" });
       const im = d.querySelector("img");
       const src = item?.preview ? sized(item.preview, 640) : "";
       if (im.dataset.src !== src) { if (src) im.src = src; else im.removeAttribute("src"); im.dataset.src = src; }
       Object.assign(im.style, { left: g.x - r.x + "px", top: g.y - r.y + "px", width: g.w + "px",
-                                height: g.h + "px", objectFit: p.fit === "stretch" ? "fill" : "cover" });
-      if (sel && item) slack = g;
+                                height: g.h + "px", objectFit: !web && p.fit === "stretch" ? "fill" : "cover" });
+      if (sel && item && !web?.fixed) slack = g;
+      d.classList.toggle("fixed", !can || !!web?.fixed);
       d.onpointerdown = (e) => {
         if (m === "separate" && chosen !== o.name) {
           S.target = o.name;
@@ -841,7 +844,7 @@
           renderDetail();
           return;
         }
-        if (!can || !item) return;
+        if (!can || !item || web?.fixed) return;
         const sx = e.clientX, sy = e.clientY, from = { x: p.ox, y: p.oy };
         const clamp = (v) => Math.max(-1, Math.min(1, v));
         d.setPointerCapture(e.pointerId);
@@ -864,9 +867,12 @@
       : m === "span" ? "spread over " + every() + " (" + bx + " × " + by + ")" : "shown on each screen";
     $("#plNative").textContent = !chosen ? "" : native
       ? "Made for " + native[0] + " × " + native[1] + ", " + where : L.capital(where);
-    const usable = can && !!chosen;  // placement belongs to the screen, playing or not
-    $$("#fitSeg button").forEach((b) => { b.setAttribute("aria-pressed", b.dataset.fit === p.fit); b.disabled = !usable; });
-    $("#fitHelp").textContent = {
+    const target = outs.find((o) => o.name === chosen);
+    const fixed = item?.type === "web" && !!target && webOf(target).fixed;
+    const usable = can && !!chosen && !fixed;  // placement belongs to the screen, playing or not
+    $$("#fitSeg button").forEach((b) => { b.setAttribute("aria-pressed", b.dataset.fit === (fixed ? "fill" : p.fit)); b.disabled = !usable; });
+    $("#fitHelp").textContent = fixed
+      ? "Web wallpapers draw at the screen's size, so fit and position do not apply." : {
       fill: "Covers the whole area. Edges that do not fit are cut off.",
       fit: "Shows the whole picture. Empty space stays black.",
       stretch: "Covers the whole area by distorting the picture.",
@@ -880,7 +886,7 @@
     const word = (v, a, b) => (v === 0 ? "centred" : Math.abs(v) + "% " + (v < 0 ? a : b));
     $("#oxVal").textContent = word(Math.round(p.ox * 100), "left", "right");
     $("#oyVal").textContent = word(Math.round(p.oy * 100), "up", "down");
-    $("#posHelp").textContent = !can ? "Placement needs a newer version of the daemon."
+    $("#posHelp").textContent = fixed ? "" : !can ? "Placement needs a newer version of the daemon."
       : slack.sx || slack.sy ? "Or drag the picture inside the screen on the left."
       : "The picture fits this area exactly, so there is nothing to move.";
     $$("#anchor button").forEach((b) => {

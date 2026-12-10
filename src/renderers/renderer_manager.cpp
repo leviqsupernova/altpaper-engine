@@ -314,9 +314,9 @@ void RendererManager::setViews(const QHash<QString, anispaper::ScreenView> &view
   if (moved) refreshGamingState();
 }
 
-// A whole picture has to cover every screen.  Video and web bake the frame's
-// shape into the picture, which every view crops again, so they get one real
-// screen's frame (the largest) rather than a mix of widths and heights.
+// A whole picture has to cover every screen.  A web page takes the frame's
+// shape, so it gets one real screen's frame (the largest) rather than a mix of
+// widths and heights.  Video ignores the frame: it publishes its own size.
 QSize RendererManager::frameFor(const QString &output, bool wholePicture, bool *centre) const {
   QSize largest;
   *centre = false;

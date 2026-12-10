@@ -84,6 +84,13 @@ assert.deepEqual([centre.w, centre.h], [50, 25]);
 const stretch = L.place(frame, [200, 100], { fit: "stretch", ox: 0, oy: 0 }, 1);
 assert.deepEqual([stretch.w, stretch.h, stretch.sx], [100, 100, false]);
 
+// A web page has no size of its own: it is drawn at the largest frame it feeds,
+// shrunk into 3840x2160, so placement moves it only where a frame differs.
+assert.deepEqual(L.webPicture([[2560, 1440]]), { size: [2560, 1440], fixed: true });
+assert.deepEqual(L.webPicture([[2560, 1440], [2560, 1440]]), { size: [2560, 1440], fixed: true });
+assert.deepEqual(L.webPicture([[1080, 1920], [2560, 1440]]), { size: [2560, 1440], fixed: false });
+assert.deepEqual(L.webPicture([[7680, 1440]]), { size: [3840, 720], fixed: false });
+
 console.log("ui_logic_test: ok");
 
 // Library rail: counts per type, and only the resolutions and tags in the library.

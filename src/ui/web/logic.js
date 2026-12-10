@@ -183,6 +183,16 @@
     return match && +match[1] > 0 && +match[2] > 0 ? [Number(match[1]), Number(match[2])] : null;
   }
 
+  // A web page has no size of its own: the daemon renders it at the largest
+  // frame it feeds, shrunk into 3840x2160.  Where that equals every frame,
+  // fit and position cannot change anything.
+  function webPicture(frames) {
+    const [w, h] = frames.reduce((a, b) => (b[0] * b[1] > a[0] * a[1] ? b : a));
+    const k = Math.min(1, 3840 / w, 2160 / h);
+    const picture = [Math.round(w * k), Math.round(h * k)];
+    return { size: picture, fixed: frames.every((f) => f[0] === picture[0] && f[1] === picture[1]) };
+  }
+
   // The picture's rectangle on a screen (`frame`), as the daemon places it.
   // `k` is canvas pixels per screen pixel; sx/sy say which way there is slack.
   function place(frame, [iw, ih], p, k) {
@@ -231,7 +241,7 @@
     };
   }
 
-  const api = { plain, label, visible, same, sections, toHex, fromHex, size, apart, place, capital, facets };
+  const api = { plain, label, visible, same, sections, toHex, fromHex, size, apart, place, webPicture, capital, facets };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.Logic = api;
 })(this);

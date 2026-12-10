@@ -54,9 +54,13 @@ error; Stop it on the screen row or pick another.
 
 ### Also seen
 
-Video and web wallpapers are said to ignore Fit, Centre and position
-(`docs/layout.md`), while the Screens preview draws them as applied. Not checked
-here.
+Placement was checked on two virtual screens. Video wallpapers obey Fill, Fit,
+Stretch, Centre and position. Web pages are drawn at the screen's size, so those
+have nothing to change and the Screens sheet disables them, except in "Same on
+all" across screens of different sizes.
+
+For a paused video, `preview.frame` can return a frame a moment older or newer
+than the one the desktop shows. The placement is the same. Cause not looked into.
 
 The scene engine can segfault while shutting down, in the audio thread
 (`Audio/AudioStream.cpp:11`). Seen on 2701659980 and 3335022037, which both
