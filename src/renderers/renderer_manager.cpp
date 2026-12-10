@@ -1,6 +1,7 @@
 #include "renderer_manager.h"
 
 #include "../common/picture_size.h"
+#include "../common/scene_project.h"
 #include "../common/wayland_monitor.h"
 #include "isolated_renderer.h"
 #include "scene_renderer.h"
@@ -170,23 +171,8 @@ bool RendererManager::apply(const QJsonObject &item, const QString &output,
           ? requestedSpec.root
           : QFileInfo(requestedSpec.file).absolutePath();
 
-  const QFileInfo projectInfo(projectDir);
-  const QFileInfo looseScene(requestedSpec.file);
-  const QFileInfo packageFile(projectDir + QStringLiteral("/scene.pkg"));
-
-  QString invalidReason;
-  if (projectDir.isEmpty() || !projectInfo.isDir()) {
-    invalidReason =
-        QStringLiteral("scene project directory does not exist: %1").arg(projectDir);
-  } else {
-    const bool looseSceneOk = looseScene.isFile() && looseScene.size() > 0;
-    const bool packageOk = packageFile.isFile() && packageFile.size() > 0;
-    if (!looseSceneOk && !packageOk) {
-      invalidReason =
-          QStringLiteral("scene project has neither a usable loose scene file nor scene.pkg: %1")
-              .arg(projectDir);
-    }
-  }
+  const QString invalidReason =
+      anispaper::sceneProjectProblem(projectDir, requestedSpec.file);
 
   if (!invalidReason.isEmpty()) {
     if (error)
