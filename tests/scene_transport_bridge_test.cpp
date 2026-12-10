@@ -95,6 +95,9 @@ int main(int argc, char **argv) {
   qputenv("XDG_RUNTIME_DIR", "/run/user/" + QByteArray::number(::getuid()));
   ok = require(bridgeShmName(QStringLiteral("DP 1")) == QStringLiteral("/anispaper-DP_1"),
                "the session's bridge name changed") && ok;
+  qputenv("XDG_RUNTIME_DIR", "/run/user/" + QByteArray::number(::getuid()) + "/");
+  ok = require(bridgeShmName(QStringLiteral("DP 1")) == QStringLiteral("/anispaper-DP_1"),
+               "a trailing '/' changes the session's bridge name") && ok;
   QTemporaryDir runtime;
   qputenv("XDG_RUNTIME_DIR", runtime.path().toUtf8());
   const QString scoped = bridgeShmName(QStringLiteral("DP 1"));

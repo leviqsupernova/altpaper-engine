@@ -194,7 +194,8 @@ def main():
     if shutil.which("ffmpeg"):
         # Still loading, the page has read the old values (and one that never
         # loads must not swallow every change): it is restarted.
-        loading = "<!doctype html><body><script>var t=Date.now();while(Date.now()-t<3000);</script>"
+        # It has a listener, so only "not loaded yet" can ask for the restart.
+        loading = LISTENER.replace("<script>", "<script>var t=Date.now();while(Date.now()-t<3000);", 1)
         for name, html, want, early in (("listener", LISTENER, "repainted", False),
                                         ("no listener", PAGES["plain"], "restart-needed", False),
                                         ("still loading", loading, "restart-needed", True)):

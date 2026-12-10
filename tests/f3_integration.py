@@ -145,7 +145,8 @@ def main():
         # from a run in another checkout (bridgeShmName()).
         (root / "smoke-runtime").mkdir(mode=0o700)
         smoke = subprocess.run([str(smoke_binary)], check=False, capture_output=True, text=True,
-                               env=dict(os.environ, XDG_RUNTIME_DIR=str(root / "smoke-runtime")))
+                               env=dict(os.environ, XDG_RUNTIME_DIR=str(root / "smoke-runtime"),
+                                        QT_QPA_PLATFORM="offscreen"))
         require(smoke.returncode == 0,
                 "QQuickView plugin smoke failed:\n" + smoke.stdout + smoke.stderr)
         vdf = write_fixture(root)

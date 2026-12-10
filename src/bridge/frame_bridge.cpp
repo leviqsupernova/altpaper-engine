@@ -13,6 +13,7 @@
 #include <limits>
 
 #include <QCryptographicHash>
+#include <QDir>
 #include <QPainter>
 
 namespace {
@@ -94,7 +95,10 @@ QString sanitizeBridgeOutput(const QString &output) {
 
 QString bridgeShmName(const QString &output) {
   // Test daemons in parallel checkouts replaced each other's bridges.
-  const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
+  // Cleaned: a trailing '/' must not split a daemon from its readers.
+  const QString runtime = qEnvironmentVariableIsEmpty("XDG_RUNTIME_DIR")
+                              ? QString()
+                              : QDir::cleanPath(qEnvironmentVariable("XDG_RUNTIME_DIR"));
   QString scope;
   if (!runtime.isEmpty() && runtime != QStringLiteral("/run/user/%1").arg(::getuid())) {
     scope = QString::fromLatin1(
