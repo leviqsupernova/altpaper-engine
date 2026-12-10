@@ -97,7 +97,7 @@ class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
     if (scheme == QLatin1String("file") && allowedLocalFile(url, rootPrefix_, granted_)) {
       return;
     }
-    if (offline_) {
+    if (networkRefused()) {  // so a page gets an ordinary error
       info.block(true);
       return;
     }
@@ -118,12 +118,10 @@ class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
 
   // Called on the UI thread, which is also where requests are intercepted.
   void setGranted(const QStringList &granted) { granted_ = granted; }
-  void goOffline() { offline_ = true; }
 
  private:
   QString rootPrefix_;
   QStringList granted_;
-  bool offline_ = false;
 };
 
 namespace {
@@ -155,6 +153,9 @@ class LoggingPage final : public QWebEnginePage {
 
 // After this long a dim frame is what the page really draws, not a boot screen.
 constexpr qint64 kBootGraceMs = 3000;
+// And this long after load, what it fetches from the network has arrived: then
+// it may be given sound, which ends its network.
+constexpr qint64 kFetchGraceMs = 3000;
 
 // grab() of the hidden view is complete under xcb; the Wayland platform can
 // paint a corner only, and then frames come from the canvas readback.
@@ -1361,8 +1362,7 @@ void WebRenderer::sendAudio() {
   // What a page hears must not leave the machine: no sound until it has loaded
   // (wallpapers fetch their libraries then), and no network from the first one.
   if (!offline_) {
-    if (!loaded_ || loadClock_.elapsed() < kBootGraceMs) return;
-    interceptor_->goOffline();
+    if (!loaded_ || loadClock_.elapsed() < kFetchGraceMs) return;
     offline_ = cutOffNetwork();
     if (!offline_) {
       std::fputs("ANISPAPER_AUDIO the network cannot be cut off: the page gets no sound\n",

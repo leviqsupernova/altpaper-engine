@@ -61,8 +61,12 @@ bool cutOpenSockets() {
   if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, dead) != 0) return false;
   close(dead[1]);
   DIR *descriptors = opendir("/proc/self/fd");
-  bool cut = descriptors != nullptr;
-  while (const dirent *entry = descriptors ? readdir(descriptors) : nullptr) {
+  if (!descriptors) {
+    close(dead[0]);
+    return false;
+  }
+  bool cut = true;
+  while (const dirent *entry = readdir(descriptors)) {
     const int fd = std::atoi(entry->d_name);
     int domain = 0;
     socklen_t size = sizeof(domain);
@@ -71,7 +75,7 @@ bool cutOpenSockets() {
       cut = false;
     }
   }
-  if (descriptors) closedir(descriptors);
+  closedir(descriptors);
   close(dead[0]);
   return cut;
 }
@@ -93,6 +97,8 @@ extern "C" __attribute__((visibility("default"))) int getaddrinfo(const char *no
   }
   return real(node, service, hints, result);
 }
+
+bool networkRefused() { return g_offline; }
 
 bool cutOffNetwork() {
   g_offline = true;

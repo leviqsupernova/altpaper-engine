@@ -20,12 +20,15 @@ Updated for v0.2.0. This is the honest list — check here before filing a bug.
   are cut and no host name is looked up. The sound starts 3 seconds after the
   page has loaded, so it can fetch its libraries first; anything it asks the
   network for later (weather, a clock service, a file loaded on demand) fails.
-  Pages keep nothing across restarts, and no web wallpaper appears in the
-  desktop's media controls. What this does not cover: what the page draws and
+  Pages keep nothing across restarts. A web wallpaper has no desktop bus, so
+  it does not appear in the media controls. All this relies on QtWebEngine
+  doing its networking inside the web process (the web child test checks it;
+  run it after a Qt upgrade). What this does not cover: what the page draws and
   plays is seen and heard like anything on screen, and local services reached
-  over Unix sockets (the sound server, the desktop bus) stay connected; a web
-  page has no way to address them itself. Sound is only delivered on x86_64
-  and aarch64.
+  over Unix sockets (the sound server, the display) stay connected; a web page
+  has no way to address them itself. Sound is only delivered on x86_64
+  and aarch64. While it listens the audio output does not go to sleep, even
+  in silence.
 - **One wallpaper per output, shared across Activities.** Two Activities using
   AnisPaper Frame on the same screen show the same stream. Per-Activity
   wallpapers + pausing invisible outputs is tracked as issue #4.

@@ -247,8 +247,9 @@ def local_server():
         web.shutdown()
         for thread in threads:
             thread.join()
-        for listener in (web.socket, tcp, udp):
-            listener.close()
+        web.server_close()
+        tcp.close()
+        udp.close()
 
 
 def network_page(web, port, listens):
@@ -322,11 +323,12 @@ def check_storage(binary):
                      ("HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME")}
         same_home["XAUTHORITY"] = os.environ.get("XAUTHORITY", os.path.expanduser("~/.Xauthority"))
 
-        def steps(levels, send, said):
-            for _ in itertools.islice(levels, 30):
-                pass
+        for start in (1, 2):
+            def steps(levels, send, said):
+                for _ in itertools.islice(levels, 30):
+                    if len(paths) >= 2 * start:  # both reports are in
+                        return
 
-        for _ in range(2):
             audio_run(binary, STORES.replace("SERVER", web), same_home, steps)
     want = ["/start?local=0&indexed=0", "/again?local=1&indexed=1"] * 2
     problem = "" if paths == want else f"stored data after a restart: {paths}"
