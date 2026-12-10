@@ -194,6 +194,8 @@ def main():
             require("result" in reply, f"{key}: {reply}")
             require(shown()[key]["value"] == picture and shown()[key]["anispaperGrant"] is True,
                     f"user {key} must be granted: {shown()[key]}")
+        require("anispaperGrant" not in by_id(rpc)["steam:100"]["properties"]["image"],
+                "a pick for one wallpaper must not be granted to another")
         for bad in ("relative.png", root + "/nope.png"):
             require(set_values({"image": bad}).get("error", {}).get("code") == -32602,
                     f"path must be rejected: {bad}")
