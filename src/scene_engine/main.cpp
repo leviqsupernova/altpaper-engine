@@ -670,53 +670,61 @@ void readbackNow (WallpaperApplication& app, int width, int height, uint64_t seq
 
 void stdinCommandLoop (ApplicationContext* context) {
     char buffer [4096];
-    ::std::string pending;
+    ::std::string input;
+    int heldVolume = -1;  // the volume to restore on resume, while paused
     while (context->state.general.keepRunning) {
-        const ssize_t count = ::read (STDIN_FILENO, buffer, sizeof (buffer));
-        if (count <= 0) {
-            ::std::this_thread::sleep_for (::std::chrono::milliseconds (50));
+        // One command per line: a pause and a resume may arrive together.
+        const size_t newline = input.find ('\n');
+        if (newline == ::std::string::npos) {
+            const ssize_t count = ::read (STDIN_FILENO, buffer, sizeof (buffer));
+            if (count <= 0) {
+                ::std::this_thread::sleep_for (::std::chrono::milliseconds (50));
+                continue;
+            }
+            input.append (buffer, static_cast<size_t> (count));
             continue;
         }
-        pending.append (buffer, static_cast<size_t> (count));
-        // One command per line: a read can carry several (a pause and the
-        // resume that undoes it, while the scene is still loading).
-        for (size_t end; (end = pending.find ('\n')) != ::std::string::npos;) {
-            const ::std::string line = pending.substr (0, end);
-            pending.erase (0, end + 1);
-            if (line.find ("\"pause\"") != ::std::string::npos) {
-                g_paused = true;
-            } else if (line.find ("\"resume\"") != ::std::string::npos) {
-                g_paused = false;
-            } else if (line.find ("\"stop\"") != ::std::string::npos) {
-                context->state.general.keepRunning = false;
-            } else if (line.find ("\"configure\"") != ::std::string::npos) {
-                const auto extractNumber = [&line] (const char* key) -> double {
-                    const auto pos = line.find (key);
-                    if (pos == ::std::string::npos) return -1.0;
-                    const auto colon = line.find (':', pos);
-                    if (colon == ::std::string::npos) return -1.0;
-                    try {
-                        return ::std::stod (line.substr (colon + 1));
-                    } catch (...) {
-                        return -1.0;
-                    }
-                };
-                const double fpsValue = extractNumber ("\"fps\"");
-                const double volumeValue = extractNumber ("\"volume\"");
-                if (fpsValue >= 1.0) {
-                    const int fps = ::std::clamp (static_cast<int> (::std::lround (fpsValue)), 1, 60);
-                    g_targetFps = fps;
-                    context->settings.render.maximumFPS = fps;
+        const ::std::string pending = input.substr (0, newline);
+        input.erase (0, newline + 1);
+        if (pending.find ("\"pause\"") != ::std::string::npos) {
+            g_paused = true;
+            if (heldVolume < 0) heldVolume = context->state.audio.volume;
+            context->state.audio.volume = 0;
+        } else if (pending.find ("\"resume\"") != ::std::string::npos) {
+            g_paused = false;
+            if (heldVolume >= 0) context->state.audio.volume = heldVolume;
+            heldVolume = -1;
+        } else if (pending.find ("\"stop\"") != ::std::string::npos) {
+            context->state.general.keepRunning = false;
+        } else if (pending.find ("\"configure\"") != ::std::string::npos) {
+            const auto extractNumber = [&pending] (const char* key) -> double {
+                const auto pos = pending.find (key);
+                if (pos == ::std::string::npos) return -1.0;
+                const auto colon = pending.find (':', pos);
+                if (colon == ::std::string::npos) return -1.0;
+                try {
+                    return ::std::stod (pending.substr (colon + 1));
+                } catch (...) {
+                    return -1.0;
                 }
-                if (volumeValue >= 0.0) {
-                    const int volume = volumeValue <= 1.0
-                        ? ::std::clamp (static_cast<int> (::std::lround (volumeValue * 128.0)), 0, 128)
-                        : ::std::clamp (static_cast<int> (::std::lround (volumeValue)), 0, 128);
-                    context->settings.audio.volume = volume;
-                    context->settings.audio.enabled = volume > 0;
-                    context->state.audio.volume = volume;
-                    context->state.audio.enabled = volume > 0;
-                }
+            };
+            const double fpsValue = extractNumber ("\"fps\"");
+            const double volumeValue = extractNumber ("\"volume\"");
+            if (fpsValue >= 1.0) {
+                const int fps = ::std::clamp (static_cast<int> (::std::lround (fpsValue)), 1, 60);
+                g_targetFps = fps;
+                context->settings.render.maximumFPS = fps;
+            }
+            if (volumeValue >= 0.0) {
+                const int volume = volumeValue <= 1.0
+                    ? ::std::clamp (static_cast<int> (::std::lround (volumeValue * 128.0)), 0, 128)
+                    : ::std::clamp (static_cast<int> (::std::lround (volumeValue)), 0, 128);
+                context->settings.audio.volume = volume;
+                context->settings.audio.enabled = volume > 0;
+                // Held back while paused, applied on resume.
+                if (heldVolume >= 0) heldVolume = volume;
+                else context->state.audio.volume = volume;
+                context->state.audio.enabled = volume > 0;
             }
         }
     }
@@ -871,6 +879,9 @@ int main (int argc, char* argv []) {
         ::std::vector<unsigned char> fallbackPixels;  // JPEG fallback only
         ::std::vector<unsigned char> fallbackRgb;     // JPEG fallback only
 
+        // A paused scene still needs its first picture.
+        const auto held = [&] { return g_paused.load () && submitSeq >= 3; };
+        bool heldInShm = false;
         app.setFrameCallback ([&] (WallpaperApplication& application) {
             g_profiler.begin (StageProfiler::Clock::now ());
             constexpr int kWarmupFrames = 10;
@@ -937,9 +948,13 @@ int main (int argc, char* argv []) {
                     readbackNow (application, width, height, ++submitSeq);
                 }
             }
-            if (g_paused) {
+            if (held ()) {
+                // Leave the held picture in shared memory too, once.
+                if (useDmabuf && !heldInShm) readbackNow (application, width, height, ++submitSeq);
+                heldInShm = true;
                 return;
             }
+            heldInShm = false;
             const int targetFps = ::std::clamp (g_targetFps.load (), 1, 60);
             static auto lastCapture = StageProfiler::Clock::time_point {};
             const auto now = StageProfiler::Clock::now ();
@@ -1029,6 +1044,7 @@ int main (int argc, char* argv []) {
             }
         });
 
+        app.setExternalPause (held);
         app.show ();
         g_readback.shutdown ();
         g_transport.destroy ();

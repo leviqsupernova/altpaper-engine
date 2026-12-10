@@ -381,18 +381,6 @@ bool RendererManager::safeMode(const QString &output) const {
   return entry && entry->safeMode;
 }
 
-// The shared renderer pauses only when every screen it feeds is covered.
-bool RendererManager::covered(const QString &output) const {
-  if (output != anispaper::kSharedOutput) return coveredOutputs_.contains(output);
-  bool any = false;
-  for (auto it = views_.cbegin(); it != views_.cend(); ++it) {
-    if (it->source != output) continue;
-    if (!coveredOutputs_.contains(it.key())) return false;
-    any = true;
-  }
-  return any;
-}
-
 QJsonObject RendererManager::status() const {
   QJsonArray outputs;
   int totalCrashes = 0;
@@ -444,7 +432,7 @@ void RendererManager::setPlaybackOptions(int fps, double volume) {
     if (!entry || !entry->renderer) continue;
     entry->spec.fps = boundedFps;
     entry->spec.volume = boundedVolume;
-    entry->renderer->applyPlayback(boundedFps, boundedVolume);
+    entry->renderer->applyPlayback(boundedFps, muted_ ? 0.0 : boundedVolume);
   }
 }
 
@@ -542,45 +530,126 @@ void RendererManager::setCoveredOutputs(const QStringList &outputs) {
   refreshGamingState();
 }
 
-void RendererManager::refreshGamingState() {
-  QString reason;
-  // A running game pauses every output: Steam process detection cannot say
-  // which screen the game is on, and a game is a whole-session state.
-  bool pauseAll = false;
-  if (gamingMode_ == QStringLiteral("on")) {
-    pauseAll = true;
-    reason = QStringLiteral("settings gamingMode=on");
-  } else if (gamingMode_ == QStringLiteral("auto")) {
-    pauseAll = steamGameRunning(gamingBlacklist_, &reason);
-  } else {
-    reason = QStringLiteral("settings gamingMode=off");
+namespace {
+
+// KWin turns an output off by disabling its CRTC, which the connector's DPMS
+// attribute reflects.
+bool screenOff(const QString &output) {
+  const QString root = qEnvironmentVariable("ANISPAPER_DRM_DIR",
+                                            QStringLiteral("/sys/class/drm"));
+  for (const QString &connector :
+       QDir(root).entryList({QStringLiteral("card*-") + output}, QDir::Dirs)) {
+    // A second GPU has a connector of the same name, unplugged and "Off".
+    QFile plugged(root + QLatin1Char('/') + connector + QStringLiteral("/status"));
+    if (plugged.open(QIODevice::ReadOnly) && plugged.readAll().trimmed() != "connected") continue;
+    QFile dpms(root + QLatin1Char('/') + connector + QStringLiteral("/dpms"));
+    if (dpms.open(QIODevice::ReadOnly) && dpms.readAll().trimmed() == "Off") return true;
   }
-  // Occlusion is per-output: a fullscreen window on one screen must not freeze
-  // the wallpaper the user is still looking at on the other.  Reported by the
-  // KWin script (packaging/kwin), since KWin exposes no window-state protocol
-  // to ordinary Wayland clients.
-  const bool honourCovered = gamingMode_ != QStringLiteral("off");
-  const bool anyCovered = honourCovered && !coveredOutputs_.isEmpty();
-  const bool active = pauseAll || anyCovered;
-  if (active != gamingActive_) {
-    gamingActive_ = active;
-    QString detail = reason;
-    if (!pauseAll && anyCovered) {
-      QStringList names(coveredOutputs_.cbegin(), coveredOutputs_.cend());
-      std::sort(names.begin(), names.end());
-      detail = QStringLiteral("windows cover %1").arg(names.join(QLatin1Char(',')));
+  return false;
+}
+
+}  // namespace
+
+bool RendererManager::gameRunning(QString *reason) const {
+  if (gamingMode_ == QStringLiteral("on")) {
+    if (reason) *reason = QStringLiteral("settings gamingMode=on");
+    return true;
+  }
+  if (gamingMode_ == QStringLiteral("auto")) {
+    return steamGameRunning(gamingBlacklist_, reason);
+  }
+  if (reason) *reason = QStringLiteral("settings gamingMode=off");
+  return false;
+}
+
+// Covering windows are per screen, as reported by the KWin script
+// (packaging/kwin): KWin exposes no window-state protocol to clients.
+QString RendererManager::screenHiddenReason(const QString &screen) const {
+  if (screenOff(screen)) return QStringLiteral("screen-off");
+  if (pauseOnFullscreen_ && coveredOutputs_.contains(screen)) {
+    return QStringLiteral("fullscreen");
+  }
+  if (pauseOnMaximized_ && maximizedOutputs_.contains(screen)) {
+    return QStringLiteral("maximized");
+  }
+  return {};
+}
+
+// The shared renderer is hidden only when every screen it feeds is.
+QString RendererManager::hiddenReason(const QString &output) const {
+  if (output != anispaper::kSharedOutput) return screenHiddenReason(output);
+  QString reason;
+  for (auto it = views_.cbegin(); it != views_.cend(); ++it) {
+    if (it->source != output) continue;
+    const QString screen = screenHiddenReason(it.key());
+    if (screen.isEmpty()) return {};
+    // A covering window says more than a dark screen; fullscreen most.
+    if (reason.isEmpty() || reason == QStringLiteral("screen-off") ||
+        screen == QStringLiteral("fullscreen")) {
+      reason = screen;
     }
+  }
+  return reason;
+}
+
+QString RendererManager::pauseReasonFor(const QString &output, bool game) const {
+  const QString hidden = hiddenReason(output);
+  if (hidden == QStringLiteral("screen-off")) return hidden;
+  if (locked_) return QStringLiteral("locked");
+  if (userPaused_) return QStringLiteral("user");
+  // A running game pauses every output: Steam process detection cannot say
+  // which screen the game is on.
+  if (game) return QStringLiteral("game");
+  return hidden;
+}
+
+void RendererManager::setPauseRules(bool userPaused, bool onFullscreen,
+                                    bool onMaximized) {
+  userPaused_ = userPaused;
+  pauseOnFullscreen_ = onFullscreen;
+  pauseOnMaximized_ = onMaximized;
+  refreshGamingState();
+}
+
+void RendererManager::setSessionLocked(bool locked) {
+  locked_ = locked;
+  refreshGamingState();
+}
+
+void RendererManager::setMaximizedOutputs(const QStringList &outputs) {
+  maximizedOutputs_ = QSet<QString>(outputs.cbegin(), outputs.cend());
+  refreshGamingState();
+}
+
+void RendererManager::setMuted(bool muted) {
+  if (muted == muted_) return;
+  muted_ = muted;
+  for (Entry *entry : std::as_const(byOutput_)) {
+    if (!entry || !entry->renderer) continue;
+    entry->renderer->applyPlayback(entry->spec.fps, muted_ ? 0.0 : entry->spec.volume);
+  }
+}
+
+void RendererManager::refreshGamingState() {
+  QString detail;
+  const bool game = gameRunning(&detail);
+  if (game != gamingActive_) {
+    gamingActive_ = game;
     qInfo().noquote() << "ANISPAPER_GAMING_MODE"
                       << (gamingActive_ ? "activated" : "deactivated")
                       << "mode=" << gamingMode_ << detail;
   }
   for (Entry *entry : std::as_const(byOutput_)) {
     if (!entry || !entry->renderer) continue;
-    const bool shouldPause =
-        pauseAll || (honourCovered && covered(entry->output));
-    if (shouldPause == entry->occluded) continue;
-    entry->occluded = shouldPause;
-    if (shouldPause) {
+    const QString reason = pauseReasonFor(entry->output, game);
+    const bool wasPaused = !entry->pauseReason.isEmpty();
+    if (reason != entry->pauseReason) {
+      qInfo().noquote() << "ANISPAPER_PAUSE" << entry->output
+                        << (reason.isEmpty() ? QStringLiteral("resumed") : reason);
+    }
+    entry->pauseReason = reason;
+    if (wasPaused == !reason.isEmpty()) continue;
+    if (!reason.isEmpty()) {
       entry->renderer->pause();
     } else if (entry->renderer->isRunning()) {
       entry->renderer->resume();
@@ -659,16 +728,18 @@ void RendererManager::createRenderer(Entry *entry, bool staticFallback) {
   }
   destroyRenderer(entry);
   Renderer *renderer = nullptr;
+  RendererSpec spec = entry->spec;
+  if (muted_) spec.volume = 0.0;
   if (staticFallback) {
-    renderer = new StaticImageRenderer(entry->spec, this);
+    renderer = new StaticImageRenderer(spec, this);
   } else if (entry->sceneNativeUnsupported) {
-    renderer = new SceneRenderer(entry->spec, this);
+    renderer = new SceneRenderer(spec, this);
   } else {
-    renderer = new IsolatedRenderer(entry->spec, this);
+    renderer = new IsolatedRenderer(spec, this);
   }
   entry->renderer = renderer;
   entry->rendererReady = false;
-  entry->occluded = false;
+  entry->pauseReason.clear();
   if (auto *isolated = qobject_cast<IsolatedRenderer *>(renderer)) {
     isolated->setSceneTransportCallbacks(
         [this, entry](const SceneTransportView &source, quint64 *lastSceneFrame) {
@@ -750,22 +821,16 @@ void RendererManager::createRenderer(Entry *entry, bool staticFallback) {
   if (entry->lastError == QStringLiteral("waiting for the graphical session DISPLAY")) {
     entry->lastError.clear();
   }
-  // Pause a freshly created renderer only when ITS output is the occluded one:
-  // gamingActive_ is now a session-wide summary, and a game or fullscreen
+  // Pause a freshly created renderer only when ITS output is: a fullscreen
   // window on the other screen must not freeze this one.
-  const bool pauseThisOutput =
-      gamingMode_ == QStringLiteral("on") ||
-      (gamingMode_ != QStringLiteral("off") &&
-       (covered(entry->output) || steamGameRunning(gamingBlacklist_)));
-  if (pauseThisOutput && !staticFallback) {
-    renderer->pause();
-    entry->occluded = true;
+  if (!staticFallback) {
+    entry->pauseReason = pauseReasonFor(entry->output, gameRunning());
+    if (!entry->pauseReason.isEmpty()) renderer->pause();
   }
-  // A renderer may be intentionally paused before it emits ready when a game
-  // is already running (notably the native scene child).  Do not turn that
-  // deliberate pause into a watchdog crash; arm the startup deadline when
-  // Gaming Mode resumes the renderer instead.
-  if (!staticFallback && !entry->rendererReady && !entry->occluded) {
+  // A renderer may be intentionally paused before it emits ready (notably the
+  // native scene child).  Do not turn that deliberate pause into a watchdog
+  // crash; arm the startup deadline when it resumes instead.
+  if (!staticFallback && !entry->rendererReady && entry->pauseReason.isEmpty()) {
     entry->startupTimer->start(startupWindowMs(entry->spec, entry->sceneNativeUnsupported));
   }
 }
@@ -930,7 +995,13 @@ QJsonObject RendererManager::statusFor(const Entry *entry) const {
                 (entry->renderer && entry->renderer->isFallback()) ||
                     (!entry->renderer && bridgeFrame));
   result.insert(QStringLiteral("lastBackoffSeconds"), entry->lastBackoffSeconds);
-  result.insert(QStringLiteral("gamingPaused"), entry->occluded);
+  result.insert(QStringLiteral("gamingPaused"), !entry->pauseReason.isEmpty());
+  result.insert(QStringLiteral("paused"), !entry->pauseReason.isEmpty());
+  result.insert(QStringLiteral("pauseReason"),
+                entry->pauseReason.isEmpty() ? QJsonValue() : QJsonValue(entry->pauseReason));
+  result.insert(QStringLiteral("framePath"),
+                entry->renderer && entry->renderer->zeroCopy() ? QStringLiteral("dmabuf")
+                                                               : QStringLiteral("shm"));
   result.insert(QStringLiteral("bridge"), bridges_.statusFor(entry->output));
   return result;
 }

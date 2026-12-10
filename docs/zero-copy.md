@@ -35,6 +35,14 @@ Its buffers and shared-memory frames have the video's own size (at most
 3840x2160), so the viewer does all the framing. `ANISPAPER_NO_DMABUF=1` forces
 shared memory.
 
+## Web
+
+The web child (xcb, EGL) copies each composite of the view's framebuffer into the
+shared buffers.  Once they are up it never calls `grab()` (that returned a buffer
+with red and blue swapped); CPU frames are read back from the newest buffer.  A
+page that draws nothing but black is shown as black: the shared-memory path only
+looked different because it rejects blank grabs and keeps the last lit one.
+
 ## Fallback to shared memory
 
 The old path (`/anispaper-scene-<pid>` → `/anispaper-<output>`) runs whenever:
@@ -88,3 +96,13 @@ same build with and without `ANISPAPER_SCENE_NO_DMABUF=1`, viewer in a private
 | viewer (stands in for plasmashell) | 27.5 | 2.0 |
 | anis-paperd | 11.7 | 1.6 |
 | scene engine | 12.6 | 1.8 |
+
+## Pause
+
+`settings`: `paused`, `pauseOnFullscreen` (default true), `pauseOnMaximized`,
+`muted`.  Screen off (connector `dpms`) and session lock always pause.
+`status.get` reports `paused`, `pauseReason` and `framePath` per output.  A
+paused video stops decoding, a scene stops drawing, a web page is frozen; the
+last picture stays and `preview.frame` still answers.  The KWin script must be
+updated together with the daemon to report maximised windows; its old
+`IncludeMaximized` option is gone, use `pauseOnMaximized`.
