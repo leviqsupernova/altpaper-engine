@@ -214,6 +214,10 @@ uint32_t EngineObject::reserveNextTimeoutId (JSValue function, uint64_t duration
 				     .duration = std::chrono::milliseconds (duration),
 				     .next = std::chrono::steady_clock::now () + std::chrono::milliseconds (duration) };
 
+    if (const auto* running = this->m_engine.getRunningModule (); running != nullptr) {
+	this->m_timeouts[id].module = running->key;
+    }
+
     return id;
 }
 
@@ -224,6 +228,10 @@ uint32_t EngineObject::reserveNextIntervalId (JSValue function, uint64_t duratio
 	= Timeout { .callback = JS_DupValue (this->m_engine.getContext (), function),
 		    .duration = std::chrono::milliseconds (duration),
 		    .next = std::chrono::steady_clock::now () + std::chrono::milliseconds (duration) };
+
+    if (const auto* running = this->m_engine.getRunningModule (); running != nullptr) {
+	this->m_intervals[id].module = running->key;
+    }
 
     return id;
 }
@@ -259,9 +267,11 @@ void EngineObject::tick () {
     JSContext* ctx = this->m_engine.getContext ();
 
     // each callback has its own budget; true when it used it up
-    const auto call = [this, ctx] (JSValue callback) {
+    const auto call = [this, ctx] (JSValue callback, const std::string module) {
+	this->m_engine.enter (module);
 	this->m_engine.allow ();
 	const JSValue result = JS_Call (ctx, callback, JS_NULL, 0, nullptr);
+	this->m_engine.leave ();
 	const bool failed = JS_IsException (result);
 	if (failed) {
 	    JS_FreeValue (ctx, JS_GetException (ctx));
@@ -287,7 +297,7 @@ void EngineObject::tick () {
     for (const auto id : due (this->m_intervals)) {
 	if (const auto it = this->m_intervals.find (id); it != this->m_intervals.end ()) {
 	    it->second.next = now + it->second.duration;
-	    if (call (JS_DupValue (ctx, it->second.callback))) {
+	    if (call (JS_DupValue (ctx, it->second.callback), it->second.module)) {
 		// found again: the callback may have cleared it
 		const auto late = this->m_intervals.find (id);
 		if (late != this->m_intervals.end () && ++late->second.overruns >= 3) {
@@ -300,8 +310,9 @@ void EngineObject::tick () {
     for (const auto id : due (this->m_timeouts)) {
 	if (const auto it = this->m_timeouts.find (id); it != this->m_timeouts.end ()) {
 	    const JSValue callback = it->second.callback; // the entry's own reference
+	    const std::string module = it->second.module;
 	    this->m_timeouts.erase (it);
-	    call (callback);
+	    call (callback, module);
 	}
     }
 }

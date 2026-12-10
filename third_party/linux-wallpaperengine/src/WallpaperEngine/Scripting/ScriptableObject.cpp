@@ -30,10 +30,27 @@ const std::map<std::string, ScriptableObject::PropertyEntry>& ScriptableObject::
     return this->m_properties;
 }
 
+void ScriptableObject::setVisible (bool visible) {
+    const auto it = this->m_properties.find ("visible");
+
+    if (it == this->m_properties.end ()) {
+	return;
+    }
+
+    it->second.value.update (visible, DynamicValue::UpdateSource::Script);
+
+    for (DynamicValue* copy : it->second.copies) {
+	copy->update (visible, DynamicValue::UpdateSource::Script);
+    }
+}
+
 void ScriptableObject::registerProperty (const std::string& name, DynamicValue& value) {
     const std::string key = name + "_" + std::to_string (this->getId ());
 
-    this->m_properties.emplace (name, PropertyEntry { .key = key, .value = value });
+    if (const auto [it, added] = this->m_properties.emplace (name, PropertyEntry { .key = key, .value = value });
+	!added) {
+	it->second.copies.push_back (&value);
+    }
 
     // AnisPaper: text scripts write thisLayer.text and are run by CText instead.
     // A second registration of a name is the layer's own copy of the value; the

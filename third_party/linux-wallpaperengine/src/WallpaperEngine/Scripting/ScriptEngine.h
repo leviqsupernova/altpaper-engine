@@ -50,6 +50,9 @@ public:
 	std::vector<DynamicValue*> mirrors = {}; // its other copies, e.g. the one children inherit
 	JSValue module = JS_UNDEFINED; // the module's namespace object
 	JSValue layer = JS_UNDEFINED; // its thisLayer
+	JSValue object = JS_UNDEFINED; // its thisObject: the layer, or a stand-in for an effect
+	std::string key = {};
+	bool effectVisible = false; // thisObject.visible is the effect's `value`
 	float degrees = 1.0f; // script units per scene unit: scripts see angles in degrees
 	bool started = false;
 	bool reported = false;
@@ -80,7 +83,10 @@ public:
      * @param currentValue The current value to pass to update()
      * @return The modified value from update(), or a copy of currentValue on error
      */
-    void queueScript (const std::string& key, DynamicValue& currentValue, ScriptableObject& object);
+    /** `effect`: `currentValue` is an effect's visibility, so thisObject stands for the effect. */
+    void queueScript (
+	const std::string& key, DynamicValue& currentValue, ScriptableObject& object, bool effectVisible = false
+    );
 
     /**
      * Runs a frame tick in the javascript engine. Dispatches any pending events,
@@ -145,12 +151,18 @@ public:
     const Render::Wallpapers::CScene& getScene () const { return m_scene; }
     const std::map<std::string, std::unique_ptr<Modules::ScriptModule>>& getModules () const { return m_modules; }
 
+    // makes `key`'s module the running one (thisLayer, thisObject); leave() applies
+    // what it wrote to thisObject. For hooks and the timers they set.
+    void enter (const std::string& key);
+    void leave ();
+
     void allow (); // restarts the budget the interrupt handler enforces
     // counts a call that used up the budget; true once there were three, after
     // which the caller drops the script: it would cost 200 ms every frame
     bool overran (int& overruns) const;
 
 private:
+    void enter (LoadedModule& module);
     void run (LoadedModule& module, const char* hook);
     void report (LoadedModule& module);
 
@@ -182,6 +194,7 @@ private:
     bool m_layerRegistryReady = false;
     std::map<ScriptLayerHandle, bool> m_layerInitialized;
     bool m_builtinsInstalled = false;
+    bool m_mediaSent = false;
     Media::MediaSource& m_mediaSource;
     std::function<void ()> m_unregisterMediaUpdateCallback;
     std::function<void ()> m_unregisterAlbumArtUpdateCallback;

@@ -63,10 +63,11 @@ pick another.
 |---|---|
 | 2816616905, 3589454154, 3662790108 | 3D (perspective) scenes are not supported; `wallpaper.apply` refuses them. Before, the engine crashed and the still preview showed. |
 | 3031554287 | No longer crashes, but looks worse than the still preview it used to fall back to. |
-| 3640636861 | Most panel text is missing and non-ASCII is garbled: text-layer scripts run in a sandbox without `engine.registerAudioBuffers`, and `CText.cpp` draws one glyph per byte. |
-| 3440956853 | Particles move with their scripts but are white. |
-| 2938612768, 3649523845 | An album art box or player widget stays visible where the author put it: media events fire only with a player, and scripts cannot set `visible` on a layer. |
-| 2916644233 | Colours differ from before (green and orange, was purple); the preview's cat shows in neither. Cause not looked into. |
+| 3640636861 | Most panel text is missing: text-layer scripts run in a sandbox without `engine.registerAudioBuffers`. |
+| 3649523845 | A faint box and handle line sit bottom right. The author set the box to show; Wallpaper Engine would fade the handle until the mouse is near (`getParent` is missing). |
+| 2916644233 | The colours cycle, as authored (`shift_hue`, about 20 s a turn); before the fixes the effect's annotation did not parse and it stayed purple. The preview's cat shows in neither build. |
+| 2848892756, 2911866381 | The clouds are faint: their authors set 21% and 10% opacity, which earlier builds ignored and drew at full strength. |
+| 3332748776 | A tiny black day label, drawn as before, hardly shows on the now dark lower half. |
 | 2640587477 | Web preset, still in the sweep with or without the scene fixes. |
 
 ### Property scripts
@@ -76,19 +77,22 @@ Work: `init` and `update` returning a number, boolean, text or vector;
 `Vec2`, `Vec3`, `Vec4` and their methods; `WEMath`, `WEColor`; `engine`
 `frametime`, `runtime`, `timeOfDay`, `canvasSize`, `screenResolution`,
 `isScreensaver`, `setTimeout`, `setInterval`, `AUDIO_RESOLUTION_*`;
-`thisScene.getLayer`; `shared`; `input.cursorWorldPosition`. A call that runs
+`thisScene.getLayer`; `shared`; `input.cursorWorldPosition`; writing
+`thisLayer.visible` and `thisObject.visible`; scripts on effect visibility,
+effect constants and a particle's `colorn` override; media events (without a
+player they report "stopped, no artwork" once). A call that runs
 over 200 ms is interrupted; after three such calls the script or timer is not
 run again. A failing script logs one line.
 
 Missing:
 
 - `engine.registerAudioBuffers`.
-- Setting `thisLayer` or `thisObject` properties, `getParent` and most other
-  layer methods.
+- Setting any `thisLayer` or `thisObject` property but `visible`, `getParent`
+  and most other layer methods.
 - Cursor and `applyUserProperties` events.
-- Scripts on effects, material constants and particle instance overrides.
-- Scripted colour and alpha are computed but do not reach the GPU: `CPass.cpp`
-  copies them once at setup.
+- Scripts on particle instance overrides other than `colorn`.
+- A layer's scripted colour and alpha reach the GPU only in shaders that read
+  `g_Color4` (solid layers); `CPass.cpp` copies the others once at setup.
 - Text-layer scripts only get `engine.frametime` and `time`, and no imports.
 
 ### Still on purpose (false alarms)
@@ -120,7 +124,9 @@ The scene engine can segfault or deadlock while stopping, in the SDL audio
 thread (`Audio/AudioStream.cpp:11`). Rare: the segfault turned up twice in about
 300 starts. The daemon kills an engine
 that has not exited about 1.6 s after being asked to; if the daemon itself dies
-at that moment, the stuck engine is left behind.
+at that moment, the stuck engine is left behind. A second segfault, once in
+about 400 stops, is a stop signal arriving while the engine already exits
+(`WallpaperApplication::signal` writes to the log after it is gone).
 
 ---
 

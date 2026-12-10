@@ -40,6 +40,10 @@ glm::vec2 rotateVec2 (const glm::vec2& value, float angle) {
 
 bool isMagentaNeonTint (const glm::vec3& color) { return color.r > 0.55f && color.g < 0.25f && color.b > 0.45f; }
 
+bool mayShow (const ImageEffect& effect) {
+    return effect.visible->value->getBool () || effect.visible->value->getScriptSource ().has_value ();
+}
+
 std::optional<glm::vec3> findMagentaCompositeTint (const Image& image, const std::vector<int>& skippedEffectIds) {
     for (const auto& effect : image.effects) {
 	if (std::find (skippedEffectIds.begin (), skippedEffectIds.end (), static_cast<int> (effect->id))
@@ -183,6 +187,23 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     this->registerProperty ("alpha", *image.alpha->value);
     this->registerProperty ("color", *image.color->value);
     this->registerProperty ("parallaxDepth", *image.parallaxDepth->value);
+
+    // AnisPaper: scripts on an effect's visibility and on its constants
+    auto& scripts = this->getScene ().getScriptEngine ();
+    for (size_t effect = 0; effect < image.effects.size (); effect++) {
+	const std::string base = std::to_string (image.id) + "_" + std::to_string (effect);
+	const auto& cur = *image.effects[effect];
+
+	scripts.queueScript ("effect_" + base, *cur.visible->value, *this, true);
+
+	for (size_t pass = 0; pass < cur.passOverrides.size (); pass++) {
+	    for (const auto& [name, setting] : cur.passOverrides[pass]->constants) {
+		scripts.queueScript (
+		    "constant_" + base + "_" + std::to_string (pass) + "_" + name, *setting->value, *this
+		);
+	    }
+	}
+    }
 
     // get scene width and height to calculate positions
     auto scene_width = static_cast<float> (scene.getWidth ());
@@ -400,8 +421,8 @@ CImage::~CImage () {
     this->m_texture->decrementUsageCount ();
 
     // delete passes first as they depend on the image's data
-    for (auto* pass : this->m_passes) {
-	delete pass;
+    for (const auto& built : this->m_built) {
+	delete built.pass;
     }
 
     this->m_passes.clear ();
@@ -605,20 +626,12 @@ void CImage::setup () {
     // TODO: SUPPORT PASSTHROUGH (IT'S A SHADER)
     if (this->m_image.model->passthrough) {
 	// passthrough images without effects are bad, do not draw them
-	if (this->m_image.effects.empty ()) {
-	    return;
-	}
-
 	// Some have attempted to declare effects with visible set to false.
-	bool allEffectsInvisible = true;
-	for (const auto& cur : this->m_image.effects) {
-	    if (cur->visible->value->getBool ()) {
-		allEffectsInvisible = false;
-		break;
-	    }
-	}
+	const bool allEffectsInvisible
+	    = std::ranges::none_of (this->m_image.effects, [] (const auto& effect) { return mayShow (*effect); });
 
-	if (allEffectsInvisible) {
+	// AnisPaper: a hidden one is still built, for whoever samples its composite
+	if (allEffectsInvisible && this->m_image.visible->value->getBool ()) {
 	    return;
 	}
     }
@@ -627,7 +640,8 @@ void CImage::setup () {
 
     auto tryAddPass = [this] (auto&&... args) {
 	try {
-	    this->m_passes.push_back (new CPass (std::forward<decltype (args)> (args)...));
+	    auto* pass = new CPass (std::forward<decltype (args)> (args)...);
+	    this->m_built.push_back ({ .pass = pass, .blending = pass->getBlendingMode () });
 	} catch (const std::exception& e) {
 	    sLog.error ("AnisPaper: skipping failed pass on object ", this->m_image.id, ": ", e.what ());
 	}
@@ -649,9 +663,12 @@ void CImage::setup () {
 
 	    // do not add non-visible effects, this might need some adjustements tho as some effects might not be
 	    // visible but affect the output of the image...
-	    if (!cur->visible->value->getBool ()) {
+	    // AnisPaper: unless a script can show it later; wire() leaves it out until then
+	    if (!mayShow (*cur)) {
 		continue;
 	    }
+
+	    const size_t firstPass = this->m_built.size ();
 
 	    const auto fboProvider = std::make_shared<FBOProvider> (this);
 
@@ -722,6 +739,12 @@ void CImage::setup () {
 		    }
 		}
 	    }
+
+	    if (cur->visible->value->getScriptSource ().has_value ()) {
+		for (size_t pass = firstPass; pass < this->m_built.size (); pass++) {
+		    this->m_built[pass].shown = cur->visible->value.get ();
+		}
+	    }
 	}
     }
 
@@ -771,6 +794,46 @@ void CImage::setup () {
 	);
     }
 
+    CRenderable::setup ();
+
+    this->wire ();
+    this->m_initialized = true;
+}
+
+uint64_t CImage::visibility () const {
+    uint64_t state = this->m_image.visible->value->getBool () ? 1 : 0;
+    uint64_t bit = 2;
+
+    // shortcut: effects past the 63rd are not watched; widen if a layer ever has that many
+    for (const auto& effect : this->m_image.effects) {
+	state |= effect->visible->value->getBool () ? bit : 0;
+	bit <<= 1;
+    }
+
+    return state;
+}
+
+// AnisPaper: chains the passes of the visible effects. Run again when a script
+// changes what is visible; no pass is rebuilt, only reconnected.
+void CImage::wire () {
+    this->m_passes.clear ();
+
+    for (const auto& built : this->m_built) {
+	built.pass->setBlendingMode (built.blending);
+
+	if (built.shown == nullptr || built.shown->getBool ()) {
+	    this->m_passes.push_back (built.pass);
+	}
+    }
+
+    // a visible passthrough layer with every effect hidden draws nothing
+    if (this->m_image.model->passthrough && this->m_image.visible->value->getBool ()
+	&& std::ranges::none_of (this->m_image.effects, [] (const auto& effect) {
+	       return effect->visible->value->getBool ();
+	   })) {
+	this->m_passes.clear ();
+    }
+
     // if there's more than one pass the blendmode has to be moved from the beginning to the end
     if (this->m_passes.size () > 1) {
 	const auto first = this->m_passes.begin ();
@@ -780,10 +843,15 @@ void CImage::setup () {
 	(*first)->setBlendingMode (BlendingMode_Normal);
     }
 
-    CRenderable::setup ();
+    // a hidden layer only fills its composite: replace what the last frame left
+    if (!this->m_image.visible->value->getBool () && !this->m_passes.empty ()) {
+	this->m_passes.back ()->setBlendingMode (BlendingMode_Normal);
+    }
 
+    this->m_currentMainFBO = this->m_mainFBO;
+    this->m_currentSubFBO = this->m_subFBO;
     this->setupPasses ();
-    this->m_initialized = true;
+    this->m_wired = this->visibility ();
 }
 
 void CImage::setupPasses () {
@@ -922,8 +990,14 @@ void CImage::render () {
 	return;
     }
 
-    if (!this->getImage ().visible->value->getBool ()) {
+    // AnisPaper: a hidden layer is still drawn into its composite when something
+    // samples it; wire() keeps its last pass off the screen
+    if (!this->getImage ().visible->value->getBool () && !this->m_mainFBO->isSampled ()) {
 	return;
+    }
+
+    if (this->visibility () != this->m_wired) {
+	this->wire ();
     }
 
     glColorMask (true, true, true, true);
@@ -944,14 +1018,36 @@ void CImage::render () {
     glPushDebugGroup (GL_DEBUG_SOURCE_APPLICATION, 0, -1, str.c_str ());
 #endif /* DEBUG */
 
+    // a hidden puppet mesh does not cover its buffer: drop the last frame first
+    if (!this->getImage ().visible->value->getBool () && this->m_hasPuppetMesh) {
+	const GLfloat nothing[4] = {};
+	glBindFramebuffer (GL_FRAMEBUFFER, this->m_mainFBO->getFramebuffer ());
+	glClearBufferfv (GL_COLOR, 0, nothing);
+    }
+
     auto cur = this->m_passes.begin ();
 
     for (const auto end = this->m_passes.end (); cur != end; ++cur) {
-	if (std::next (cur) == end) {
+	// AnisPaper: a hidden layer's last pass fills its composite, alpha included
+	if (std::next (cur) == end && this->getImage ().visible->value->getBool ()) {
 	    glColorMask (true, true, true, false);
 	}
 
+	// the layer's opacity counts once, in the pass of its own material
+	this->updateColor4 (*cur == this->m_built.front ().pass);
 	(*cur)->render ();
+    }
+
+    // AnisPaper: others sample `_a`; after an even number of passes a hidden
+    // layer's picture is in `_b`
+    if (!this->getImage ().visible->value->getBool () && !this->m_passes.empty ()
+	&& this->m_currentSubFBO != this->m_mainFBO) {
+	const auto width = static_cast<GLint> (this->m_mainFBO->getRealWidth ());
+	const auto height = static_cast<GLint> (this->m_mainFBO->getRealHeight ());
+
+	glBindFramebuffer (GL_READ_FRAMEBUFFER, this->m_currentSubFBO->getFramebuffer ());
+	glBindFramebuffer (GL_DRAW_FRAMEBUFFER, this->m_mainFBO->getFramebuffer ());
+	glBlitFramebuffer (0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     }
 
 #if !NDEBUG
@@ -967,7 +1063,16 @@ const float& CImage::getAlpha () const { return this->m_image.alpha->value->getF
 
 const glm::vec3& CImage::getColor () const { return this->m_image.color->value->getVec3 (); }
 
-const glm::vec4& CImage::getColor4 () const { return this->m_image.color->value->getVec4 (); }
+const glm::vec4& CImage::getColor4 () const { return this->m_color4; }
+
+// AnisPaper: g_Color4 is the only opacity some shaders (solid layers) read
+void CImage::updateColor4 (bool withOpacity) {
+    this->m_color4 = this->m_image.color->value->getVec4 ();
+
+    if (withOpacity) {
+	this->m_color4.a *= this->getAlpha ();
+    }
+}
 
 const glm::vec3& CImage::getCompositeColor () const { return this->m_image.color->value->getVec3 (); }
 
@@ -983,6 +1088,15 @@ glm::vec2 CImage::resolveGeometrySize (float sceneWidth, float sceneHeight, glm:
     ) {
 	size.x = static_cast<float> (this->getImage ().model->width.value ());
 	size.y = static_cast<float> (this->getImage ().model->height.value ());
+    }
+
+    // AnisPaper: a hidden composition layer holds what is behind its own rectangle;
+    // getSize() answers with the size of the framebuffer it reads.
+    // shortcut: visible ones keep that rectangle, as changing it moves pictures that
+    // look right today; compare them with Wallpaper Engine before widening this.
+    const Image& image = this->getImage ();
+    if (image.model->passthrough && !image.visible->value->getBool () && image.size.x > 0.0f && image.size.y > 0.0f) {
+	size = image.size;
     }
 
     if (this->getImage ().model->fullscreen) {

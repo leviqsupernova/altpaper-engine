@@ -59,6 +59,23 @@ upstream fix as of upstream `a0ddce5` (2026-10-29):
   `"size": "0 0"` draws nothing instead of filling the scene.
 - `CPass.{h,cpp}`, `GLSLContext.cpp`, new `Shaders/ShaderLog.h`: one log line
   per failed shader; the full log and source only with `ANISPAPER_SCENE_DEBUG`.
+- `GLSLContext.cpp`: a fragment shader that fails is retried with `.xy` on bare
+  `varying vec4` names, the cut HLSL makes by itself. A shader that compiles is
+  never rewritten.
+- `CText.cpp`: text is decoded as UTF-8.
+
+Hidden layers and effects (no media player: wallpapers hide their player parts
+and show a default cover):
+
+- `CFBO.h`, `FBOProvider.cpp`, `CImage.{h,cpp}`: a hidden layer whose composite
+  is sampled is drawn into it, alpha included, replacing the last frame, and its
+  result ends in the `_a` composite; a hidden composition layer covers its own
+  rectangle, not the frame's size.
+- `CImage.{h,cpp}`: effects a script can show get their passes at load, and the
+  chain is wired again when visibility changes.
+- `CImage.{h,cpp}`, `CPass.cpp`: the layer's opacity is part of `g_Color4`, the
+  only opacity solid layers read (a black mask at 0 was drawn solid). It counts
+  once, in the pass of the layer's own material.
 
 Property scripts (they never ran: `JS_Eval` returns a promise for a module, and
 upstream still does the same):
@@ -76,7 +93,13 @@ upstream still does the same):
 - `Scripting/Modules/`: `WEMath` and `WEColor` exports are set when the module
   initialises; before, every one was undefined.
 - `CScene.cpp`: scripts on groups run. `CParticle.{h,cpp}`: a moved origin moves
-  the emitter.
+  the emitter, and a scripted `colorn` override recolours new particles.
+- `CImage.cpp`, `ScriptEngine.{h,cpp}`: scripts on effect visibility and effect
+  constants run, with `thisObject`; scripts hear the media state once at start,
+  player or not, and `MediaPlaybackEvent` exists.
+- `ScriptableObject.{h,cpp}`, `Adapters/ScriptableObjectAdapter.cpp`:
+  `thisLayer.visible` can be written.
+- `Modules/ColorModule.cpp`: hues run from 0 to 1, as Wallpaper Engine's do.
 - `DynamicValueParser.cpp`: only numbers make a vector, so `"0, 0, 0"` and names
   with spaces stay text.
 
@@ -85,8 +108,7 @@ What scripts can and cannot do: `docs/known-issues.md`.
 Known gaps (not fixed):
 
 - Perspective (3D) scenes are not supported; `wallpaper.apply` refuses them.
-- Text: `CText.cpp` draws one glyph per byte, so non-ASCII text is garbled
-  (3640636861, where most panel text is also missing).
+- Most panel text of 3640636861 is missing (text-layer script sandbox).
 
 ## `glfw`
 

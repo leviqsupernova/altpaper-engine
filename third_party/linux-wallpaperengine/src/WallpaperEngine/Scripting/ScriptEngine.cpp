@@ -271,6 +271,7 @@ ScriptEngine::~ScriptEngine () {
     for (const auto& module : this->m_scriptModules | std::views::values) {
 	JS_FreeValue (this->m_context, module.module);
 	JS_FreeValue (this->m_context, module.layer);
+	JS_FreeValue (this->m_context, module.object);
     }
 
     JS_FreeValue (this->m_context, this->m_globalThis);
@@ -576,6 +577,39 @@ void ScriptEngine::destroyLayer (ScriptLayerHandle handle) {
 
 void ScriptEngine::allow () { this->m_deadline = std::chrono::steady_clock::now () + std::chrono::milliseconds (200); }
 
+void ScriptEngine::enter (const std::string& key) {
+    if (const auto it = this->m_scriptModules.find (key); it != this->m_scriptModules.end ()) {
+	this->enter (it->second);
+    }
+}
+
+void ScriptEngine::enter (LoadedModule& module) {
+    JSContext* ctx = this->m_context;
+    this->m_runningModule = &module;
+
+    if (module.effectVisible) {
+	JS_SetPropertyStr (ctx, module.object, "visible", JS_NewBool (ctx, module.value->getBool ()));
+    }
+
+    JS_SetPropertyStr (ctx, this->m_globalThis, "thisLayer", JS_DupValue (ctx, module.layer));
+    JS_SetPropertyStr (ctx, this->m_globalThis, "thisObject", JS_DupValue (ctx, module.object));
+}
+
+void ScriptEngine::leave () {
+    if (this->m_runningModule == nullptr || !this->m_runningModule->effectVisible) {
+	return;
+    }
+
+    JSContext* ctx = this->m_context;
+    const JSValue visible = JS_GetPropertyStr (ctx, this->m_runningModule->object, "visible");
+    const bool wanted = JS_ToBool (ctx, visible) > 0;
+    JS_FreeValue (ctx, visible);
+
+    if (wanted != this->m_runningModule->value->getBool ()) {
+	this->m_runningModule->value->update (wanted, DynamicValue::UpdateSource::Script);
+    }
+}
+
 bool ScriptEngine::overran (int& overruns) const {
     if (std::chrono::steady_clock::now () > this->m_deadline) {
 	overruns++;
@@ -608,8 +642,7 @@ void ScriptEngine::run (LoadedModule& module, const char* hook) {
 	return;
     }
 
-    this->m_runningModule = &module;
-    JS_SetPropertyStr (ctx, this->m_globalThis, "thisLayer", JS_DupValue (ctx, module.layer));
+    this->enter (module);
 
     // vectors are handed over as copies, so writing to one changes nothing
     // until the script returns it
@@ -640,6 +673,7 @@ void ScriptEngine::run (LoadedModule& module, const char* hook) {
 
     this->allow ();
     const JSValue result = JS_Call (ctx, function, module.module, 1, &arg);
+    this->leave ();
 
     if (JS_IsException (result)) {
 	this->report (module);
@@ -655,7 +689,9 @@ void ScriptEngine::run (LoadedModule& module, const char* hook) {
     JS_FreeValue (ctx, function);
 }
 
-void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentValue, ScriptableObject& object) {
+void ScriptEngine::queueScript (
+    const std::string& key, DynamicValue& currentValue, ScriptableObject& object, bool effectVisible
+) {
     const auto source = currentValue.getScriptSource ();
 
     if (!source.has_value ()) {
@@ -698,11 +734,13 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 
     auto* definition = static_cast<JSModuleDef*> (JS_VALUE_GET_PTR (compiled));
     module.layer = this->m_adapters.object->instantiate (object);
+    module.object = effectVisible ? JS_NewObject (ctx) : JS_DupValue (ctx, module.layer);
+    module.effectVisible = effectVisible;
+    module.key = key;
     auto& loaded = this->m_scriptModules.emplace (key, std::move (module)).first->second;
 
     // createScriptProperties() reads the running module while the body runs
-    this->m_runningModule = &loaded;
-    JS_SetPropertyStr (ctx, this->m_globalThis, "thisLayer", JS_DupValue (ctx, loaded.layer));
+    this->enter (key);
     this->allow ();
     const JSValue promise = JS_EvalFunction (ctx, compiled); // consumes compiled
 
@@ -716,11 +754,13 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 	this->report (loaded);
 	JS_FreeValue (ctx, promise);
 	JS_FreeValue (ctx, loaded.layer);
+	JS_FreeValue (ctx, loaded.object);
 	this->m_runningModule = nullptr;
 	this->m_scriptModules.erase (key);
 	return;
     }
 
+    this->leave (); // the body may have written thisObject
     JS_FreeValue (ctx, promise);
     loaded.module = JS_GetModuleNamespace (ctx, definition);
 }
@@ -737,6 +777,13 @@ void ScriptEngine::tick () {
 	    module.started = true;
 	    this->run (module, "init");
 	}
+    }
+
+    // with or without a player, scripts hear the current state once: a wallpaper
+    // hides its player parts on "stopped, no artwork"
+    if (!this->m_mediaSent) {
+	this->m_mediaSent = true;
+	this->notifyMediaUpdate (this->m_mediaSource.getMediaInfo ());
     }
 
     for (auto& module : this->m_scriptModules | std::views::values) {
@@ -799,10 +846,10 @@ void ScriptEngine::notifyMediaUpdate (const Media::MediaSource::MediaInfo& media
 	    const JSValue function = JS_GetPropertyStr (ctx, module.module, hook);
 
 	    if (module.overruns < 3 && JS_IsFunction (ctx, function)) {
-		this->m_runningModule = &module;
-		JS_SetPropertyStr (ctx, this->m_globalThis, "thisLayer", JS_DupValue (ctx, module.layer));
+		this->enter (module);
 		this->allow ();
 		const JSValue result = JS_Call (ctx, function, module.module, 1, args);
+		this->leave ();
 		if (JS_IsException (result)) {
 		    this->report (module);
 		}

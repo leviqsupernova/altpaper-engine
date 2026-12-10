@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <map>
+#include <string>
 
 namespace WallpaperEngine::Render::Wallpapers {
 class CScene;
@@ -31,6 +32,7 @@ protected:
 	std::chrono::milliseconds duration;
 	std::chrono::steady_clock::time_point next;
 	int overruns = 0;
+	std::string module = {}; // the script that set it: thisLayer and thisObject are its
     };
 
     uint32_t m_nextTimeoutId = 0;

@@ -71,6 +71,27 @@ GLuint compileShader (GLenum type, const char* source) {
     }
     return shader;
 }
+// AnisPaper: the text is UTF-8; FreeType wants code points. A byte that does not
+// fit becomes U+FFFD.
+std::u32string decodeUtf8 (const std::string& text) {
+    std::u32string result;
+
+    for (size_t i = 0; i < text.size (); i++) {
+	const auto lead = static_cast<unsigned char> (text[i]);
+	const int more = lead < 0x80 ? 0 : lead < 0xC2 ? -1 : lead < 0xE0 ? 1 : lead < 0xF0 ? 2 : lead < 0xF5 ? 3 : -1;
+	char32_t code = more <= 0 ? lead : lead & (0x3F >> more);
+	int read = 0;
+
+	while (read < more && i + 1 < text.size () && (static_cast<unsigned char> (text[i + 1]) & 0xC0) == 0x80) {
+	    code = (code << 6) | (static_cast<unsigned char> (text[++i]) & 0x3F);
+	    read++;
+	}
+
+	result.push_back (read == more ? code : U'\uFFFD');
+    }
+
+    return result;
+}
 } // namespace
 
 CText::CText (Wallpapers::CScene& scene, const Text& text) :
@@ -237,12 +258,13 @@ void CText::rebuildTextureFrom (const std::string& text) {
     // already allocated, so dynamic/scripted text can regenerate the glyph
     // bitmap every time the rendered string changes without leaking.
     FT_GlyphSlot slot = m_ftFace->glyph;
+    const std::u32string characters = decodeUtf8 (text);
 
     int penX = 0;
     int maxAscent = 0;
     int maxDescent = 0;
 
-    for (unsigned char c : text) {
+    for (const char32_t c : characters) {
 	if (FT_Load_Char (m_ftFace, static_cast<FT_ULong> (c), FT_LOAD_RENDER) != 0) {
 	    continue;
 	}
@@ -256,7 +278,7 @@ void CText::rebuildTextureFrom (const std::string& text) {
     std::vector<uint8_t> pixels (static_cast<size_t> (width) * height, 0);
 
     penX = 0;
-    for (unsigned char c : text) {
+    for (const char32_t c : characters) {
 	if (FT_Load_Char (m_ftFace, static_cast<FT_ULong> (c), FT_LOAD_RENDER) != 0) {
 	    continue;
 	}

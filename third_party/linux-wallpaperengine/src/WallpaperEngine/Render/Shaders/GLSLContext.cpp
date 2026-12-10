@@ -1,5 +1,7 @@
 #include "ShaderLog.h"
 #include "GLSLContext.h"
+#include <vector>
+#include <regex>
 #include "WallpaperEngine/Logging/Log.h"
 
 #include <cassert>
@@ -132,6 +134,27 @@ GLSLContext& GLSLContext::get () {
     return *sInstance;
 }
 
+namespace {
+// AnisPaper: HLSL cuts a float4 down to the float2 an expression needs, GLSL does
+// not. Spells that out for `varying vec4` names used bare. Only for a fragment unit
+// that already failed, so a working shader is never rewritten.
+// shortcut: float4 varyings used as float2 only; extend if another cut shows up.
+std::string narrowVec4Varyings (std::string source) {
+    const std::regex declaration (R"(\bvarying\s+vec4\s+(\w+)\s*;)");
+    std::vector<std::string> names;
+
+    for (std::sregex_iterator it (source.begin (), source.end (), declaration), end; it != end; ++it) {
+	names.push_back ((*it)[1].str ());
+    }
+
+    for (const auto& name : names) {
+	source = std::regex_replace (source, std::regex ("\\b" + name + R"(\b(?!\s*[.;\w]))"), name + ".xy");
+    }
+
+    return source;
+}
+} // namespace
+
 std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vertex, const std::string& fragment) {
     glslang::TShader vertexShader (EShLangVertex);
 
@@ -163,6 +186,13 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vert
     fragmentShader.setAutoMapBindings (true);
 
     if (!fragmentShader.parse (&BuiltInResource, 100, false, EShMsgDefault)) {
+	if (const std::string narrowed = narrowVec4Varyings (fragment); narrowed != fragment) {
+	    // used only if it translated: the driver gets the unit as written otherwise
+	    if (auto retried = this->toGlsl (vertex, narrowed); retried.second != narrowed) {
+		return retried;
+	    }
+	}
+
 	// AnisPaper: compileShader() reports the originals if they fail too.
 	if (shaderDebug ()) {
 	    sLog.error ("GLSL fragment unit parsing Failed, compiling original units: ", fragmentShader.getInfoLog ());

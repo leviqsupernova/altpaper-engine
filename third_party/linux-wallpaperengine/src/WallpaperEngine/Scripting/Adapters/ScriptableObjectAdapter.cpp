@@ -71,6 +71,35 @@ static void scriptableobject_finalizer (JSRuntime* rt, JSValueConst val) {
     delete static_cast<OpaqueScriptableObjectAdapter*> (JS_GetAnyOpaque (val, &classId));
 }
 
+// AnisPaper: the property hooks above are never installed (m_exoticMethods stays
+// empty), so `visible`, the one scripts need to work, is an ordinary accessor.
+static WallpaperEngine::Scripting::ScriptableObject* layer_of (JSValueConst value) {
+    JSClassID classId = 0;
+    auto* container = static_cast<OpaqueScriptableObjectAdapter*> (JS_GetAnyOpaque (value, &classId));
+
+    return container && container->magic == SCRIPTABLE_OPAQUE_MAGIC ? &container->object : nullptr;
+}
+
+static JSValue layer_visible_get (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    const auto* layer = layer_of (this_val);
+
+    if (layer == nullptr) {
+	return JS_UNDEFINED;
+    }
+
+    const auto it = layer->getProperties ().find ("visible");
+
+    return it == layer->getProperties ().end () ? JS_UNDEFINED : JS_NewBool (ctx, it->second.value.getBool ());
+}
+
+static JSValue layer_visible_set (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    if (auto* layer = layer_of (this_val); layer != nullptr && argc > 0) {
+	layer->setVisible (JS_ToBool (ctx, argv[0]) > 0);
+    }
+
+    return JS_UNDEFINED;
+}
+
 ScriptableObjectAdapter::ScriptableObjectAdapter (ScriptEngine& engine, std::string name) :
     ObjectAdapter (engine), m_exoticMethods (), m_name (std::move (name)) {
     this->registerType (
@@ -80,6 +109,16 @@ ScriptableObjectAdapter::ScriptableObjectAdapter (ScriptEngine& engine, std::str
 	    .exotic = &m_exoticMethods,
 	}
     );
+
+    JSContext* ctx = engine.getContext ();
+    const JSValue prototype = JS_NewObjectProto (ctx, JS_NULL);
+    const JSAtom visible = JS_NewAtom (ctx, "visible");
+    JS_DefinePropertyGetSet (
+	ctx, prototype, visible, JS_NewCFunction (ctx, layer_visible_get, "visible", 0),
+	JS_NewCFunction (ctx, layer_visible_set, "visible", 1), JS_PROP_ENUMERABLE
+    );
+    JS_FreeAtom (ctx, visible);
+    JS_SetClassProto (ctx, this->m_classId, prototype);
 }
 
 JSValue ScriptableObjectAdapter::instantiate (ScriptableObject& object) {

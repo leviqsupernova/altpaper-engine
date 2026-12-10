@@ -11,6 +11,7 @@
 #include "WallpaperEngine/Scripting/ScriptableObject.h"
 
 #include <glm/vec3.hpp>
+#include <cstdint>
 #include <vector>
 
 using namespace WallpaperEngine;
@@ -58,6 +59,9 @@ public:
 
 protected:
     void setupPasses ();
+    void wire ();
+    void updateColor4 (bool withOpacity);
+    [[nodiscard]] uint64_t visibility () const;
 
     void updateScreenSpacePosition ();
 
@@ -121,7 +125,17 @@ private:
 
     const Image& m_image;
 
-    std::vector<Effects::CPass*> m_passes = {};
+    std::vector<Effects::CPass*> m_passes = {}; // the ones in the chain now
+
+    struct BuiltPass {
+	Effects::CPass* pass; // owned
+	BlendingMode blending; // before wiring moves it
+	const DynamicValue* shown = nullptr; // of an effect a script can hide
+    };
+
+    std::vector<BuiltPass> m_built = {}; // every pass, in chain order
+    glm::vec4 m_color4 = glm::vec4 (1.0f);
+    uint64_t m_wired = 0; // visibility() the chain was made for
     std::vector<MaterialPassUniquePtr> m_virtualPassess = {};
 
     glm::vec4 m_pos = {};

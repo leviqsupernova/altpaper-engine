@@ -163,15 +163,17 @@ def case_missing_composite(root):
     project(root, objects=[layer], files={"effects/e/effect.json": effect})
 
 
+PARTICLE = {"material": "materials/p.json", "maxcount": 4,
+            "emitter": [{"name": "sphererandom", "rate": 4, "id": 1}],
+            "initializer": [], "operator": [], "renderer": [{"name": "sprite", "id": 2}]}
+
+
 def case_untextured_particle(root):
-    particle = {"material": "materials/p.json", "maxcount": 4,
-                "emitter": [{"name": "sphererandom", "rate": 4, "id": 1}],
-                "initializer": [], "operator": [], "renderer": [{"name": "sprite", "id": 2}]}
     untextured = material()
     del untextured["passes"][0]["textures"]
     project(root, objects=[image(1), {"id": 2, "name": "p", "particle": "particles/p.json",
                                       "origin": "128 128 0", "visible": True}],
-            files={"particles/p.json": particle, "materials/p.json": untextured})
+            files={"particles/p.json": PARTICLE, "materials/p.json": untextured})
     return lambda log: log.count("Skipping render pass") <= 1
 
 
@@ -200,6 +202,7 @@ def case_property_scripts(root):
     # as is a timer callback.
     origin = """
 import * as WEMath from 'WEMath';
+import * as WEColor from 'WEColor';
 export var scriptProperties = createScriptProperties()
     .addSlider({name: 'gain', value: 1}).addText({name: 'tag', value: ''})
     .addText({name: 'layer', value: ''}).finish();
@@ -209,6 +212,9 @@ export function init(value) {
     engine.setInterval(() => { console.log('timer-ran'); while (true) {} }, 0);
 }
 export function update(value) {
+    // Hue runs from 0 to 1, as in Wallpaper Engine: a third is green.
+    const green = WEColor.hsv2rgb(new Vec3(1 / 3, 1, 1));
+    if (green.x > 0.01 || green.y < 0.99 || Math.abs(WEColor.rgb2hsv(green).x - 1 / 3) > 0.01) return value;
     // Text stays text, even when it looks like a list.
     if (scriptProperties.tag !== '0, 0, 0' || scriptProperties.layer !== 'My Layer') return value;
     return base.multiply(scriptProperties.gain);
@@ -221,6 +227,205 @@ export function update(value) {
                                  scale={"script": stuck, "value": "1 1 1"})])
     return lambda log: (log.count("ScriptEngine [property script]") == 1
                         and log.count("update-ran") == 3 and log.count("timer-ran") == 3)
+
+
+def case_particle_colour(root):
+    # Holi powder is coloured by a script on the particle's instance override.
+    particle = {**PARTICLE, "material": "materials/i.json"}
+    script = "export function update(value) { console.log('colorn-ran'); return value; }"
+    project(root, objects=[image(1), {"id": 2, "name": "p", "particle": "particles/p.json",
+                                      "origin": "128 128 0", "visible": True,
+                                      "instanceoverride": {"colorn": {"script": script,
+                                                                      "value": "1 1 1"}}}],
+            files={"particles/p.json": particle})
+    return lambda log: "colorn-ran" in log
+
+
+def effect_files(name, frag):
+    """A one-pass effect whose fragment shader is `frag`."""
+    return {f"effects/{name}/effect.json": {"name": name, "passes": [
+                {"material": f"materials/{name}.json"}]},
+            f"materials/{name}.json": material(shader=name, textures=[]),
+            f"shaders/{name}.vert": VERT,
+            f"shaders/{name}.frag": frag}
+
+
+def case_no_media(root):
+    # With no player, an effect and a layer that scripts hide must both be gone;
+    # either one left would turn the red picture black.
+    black = "void main () { out_FragColor = vec4 (0.0, 0.0, 0.0, 1.0); }"
+    hide_effect = ("export function mediaThumbnailChanged(event) "
+                   "{ thisObject.visible = event.hasThumbnail; }")
+    hide_layer = ("export function update(value) { return value; }\n"
+                  "export function mediaPlaybackChanged(event) {\n"
+                  "  if (event.state === MediaPlaybackEvent.PLAYBACK_STOPPED) "
+                  "thisLayer.visible = false;\n}")
+    effect = {"file": "effects/black/effect.json", "id": 2,
+              "visible": {"script": hide_effect, "value": True}}
+    cover = image(3, color="0.0 1.0 0.0", alpha={"script": hide_layer, "value": 1.0})
+    project(root, objects=[image(1, effects=[effect]), cover],
+            files=effect_files("black", black))
+
+
+def case_scripted_show(root):
+    # A layer authored hidden and shown by a script, through an effect whose
+    # authored gain of 0 a script raises to 1.
+    frag = """
+uniform sampler2D g_Texture0;
+uniform float u_gain; // {"material":"gain","default":1}
+in vec2 v_TexCoord;
+void main () { out_FragColor = texture (g_Texture0, v_TexCoord) * u_gain; }
+"""
+    gain = {"script": "export function update(value) { return 1; }", "value": 0.0}
+    effect = {"file": "effects/gain/effect.json", "id": 2, "visible": True,
+              "passes": [{"constantshadervalues": {"gain": gain}}]}
+    show = {"script": "export function init(value) { thisLayer.visible = true; return value; }",
+            "value": 1.0}
+    project(root, objects=[image(1, visible=False, alpha=show, effects=[effect])],
+            files=effect_files("gain", frag))
+
+
+# An effect that shows layer 7's composite; one whose alpha is empty comes out black.
+COMPOSITE = """
+uniform sampler2D g_Texture1;
+in vec2 v_TexCoord;
+void main () {
+    vec4 source = texture (g_Texture1, v_TexCoord);
+    out_FragColor = vec4 (source.rgb * source.a, 1.0);
+}
+"""
+COMPOSITE_EFFECT = {"file": "effects/copy/effect.json", "id": 2, "visible": True,
+                    "passes": [{"textures": [None, "_rt_imageLayerComposite_7_a"]}]}
+
+
+def case_hidden_source(root):
+    # A layer the author hides still feeds the layers that sample its composite
+    # (the default cover art a player shows when nothing plays).
+    source = image(7, visible=False, image="models/t.json")
+    files = {**effect_files("copy", COMPOSITE),
+             "models/t.json": {"material": "materials/t.json"},
+             "materials/t.json": material(blending="translucent")}
+    project(root, objects=[source, image(1, effects=[COMPOSITE_EFFECT])], files=files)
+
+
+# What Wallpaper Engine's composelayer shader does: fill its own buffer, reading
+# the frame where its rectangle lies on the screen.
+COMPOSE_VERT = """
+uniform mat4 g_ModelViewProjectionMatrix;
+in vec3 a_Position;
+in vec2 a_TexCoord;
+out vec3 v_Screen;
+void main () {
+    v_Screen = (g_ModelViewProjectionMatrix * vec4 (a_Position, 1.0)).xyw;
+    gl_Position = vec4 (a_TexCoord * 2.0 - 1.0, 0.0, 1.0);
+}
+"""
+COMPOSE_FRAG = """
+uniform sampler2D g_Texture0;
+in vec3 v_Screen;
+void main () { out_FragColor = texture (g_Texture0, v_Screen.xy / v_Screen.z * 0.5 + 0.5); }
+"""
+
+
+def case_hidden_backdrop(root):
+    # A hidden composition layer without effects holds what is behind its own
+    # rectangle, for the masks that sample it (an audio level meter's empty part).
+    top = image(2, color="0.0 1.0 0.0", effects=[COMPOSITE_EFFECT])
+    green = image(1, color="0.0 1.0 0.0")
+    red = image(3, scale="0.25 0.25 1")  # the middle 64 x 64
+    behind = image(7, visible=False, image="models/p.json", size="64 64")
+    files = {**effect_files("copy", COMPOSITE),
+             "models/p.json": {"material": "materials/p.json", "passthrough": True},
+             "materials/p.json": material(shader="compose", textures=["_rt_FullFrameBuffer"]),
+             "shaders/compose.vert": COMPOSE_VERT, "shaders/compose.frag": COMPOSE_FRAG}
+    project(root, objects=[green, red, behind, top], files=files)
+
+
+def case_wide_coordinates(root):
+    # HLSL cuts a float4 down to the float2 that is needed; so must we. Without
+    # that the effect is dropped and the green tint stays.
+    vert = VERT.replace("out vec2 v_TexCoord;", "varying vec4 v_TexCoord;").replace(
+        "v_TexCoord = a_TexCoord;", "v_TexCoord.xy = a_TexCoord;")
+    frag = """
+uniform sampler2D g_Texture1;
+varying vec4 v_TexCoord;
+void main () {
+    vec2 whole = v_TexCoord;
+    vec2 middle = (v_TexCoord * 2.0 - 1.0 - vec2 (0.0)) * 0.5 + 0.5;
+    out_FragColor = texSample2D (g_Texture1, whole) * texSample2D (g_Texture1, middle).a;
+}
+"""
+    effect = {"file": "effects/wide/effect.json", "id": 2, "visible": True,
+              "passes": [{"textures": [None, "t"]}]}
+    project(root, objects=[image(1, color="0.0 1.0 0.0", effects=[effect])],
+            files={**effect_files("wide", frag), "shaders/wide.vert": vert})
+
+
+def case_faded_layer(root):
+    # Shaders that take colour and opacity together in g_Color4 (solid layers):
+    # a black mask at opacity 0 must not show.
+    frag = """
+uniform sampler2D g_Texture0;
+uniform vec4 g_Color4;
+in vec2 v_TexCoord;
+void main () { out_FragColor = texture (g_Texture0, v_TexCoord) * g_Color4; }
+"""
+    mask = image(2, image="models/c.json", color="0 0 0", alpha=0.0)
+    project(root, objects=[image(1), mask],
+            files={"models/c.json": {"material": "materials/c.json"},
+                   "materials/c.json": material(shader="color4", blending="translucent"),
+                   "shaders/color4.vert": VERT, "shaders/color4.frag": frag})
+
+
+def case_utf8_text(root):
+    # Full blocks big enough to paint the green picture red, if each three-byte
+    # character is read as one.
+    text = {"id": 4, "name": "text", "text": "\u2588" * 8, "pointsize": 200,
+            "color": "0.784 0.157 0.157", "origin": "128 128 0", "scale": "1 1 1",
+            "visible": True}
+    project(root, objects=[image(1, color="0.0 1.0 0.0"), text])
+
+
+def case_hidden_chain(root):
+    # A hidden source with an effect: its composite holds the picture after the
+    # effect (here the plain texture), not before it.
+    plain = """
+uniform sampler2D g_Texture1;
+in vec2 v_TexCoord;
+void main () { out_FragColor = texture (g_Texture1, v_TexCoord); }
+"""
+    effect = {"file": "effects/plain/effect.json", "id": 8, "visible": True,
+              "passes": [{"textures": [None, "t"]}]}
+    source = image(7, visible=False, color="0.0 1.0 0.0", effects=[effect])
+    top = image(1, color="0.0 1.0 0.0", effects=[COMPOSITE_EFFECT])
+    project(root, objects=[source, top],
+            files={**effect_files("copy", COMPOSITE), **effect_files("plain", plain)})
+
+
+def case_hidden_additive(root):
+    # A hidden source is redrawn each frame, not blended onto the last one.
+    source = image(7, visible=False, image="models/t.json")
+    files = {**effect_files("copy", COMPOSITE),
+             "models/t.json": {"material": "materials/t.json"},
+             "materials/t.json": material(blending="additive")}
+    project(root, objects=[source, image(1, effects=[COMPOSITE_EFFECT])], files=files)
+
+
+def case_blended_alpha(root):
+    # With a colour blend mode a second pass draws the layer: its opacity must
+    # still count once.
+    frag = """
+uniform sampler2D g_Texture0;
+uniform vec4 g_Color4;
+in vec2 v_TexCoord;
+void main () { out_FragColor = texture (g_Texture0, v_TexCoord) * g_Color4; }
+"""
+    top = image(2, image="models/c.json", alpha=0.7, colorBlendMode=1)
+    project(root, objects=[image(1, color="0.0 1.0 0.0"), top],
+            files={"models/c.json": {"material": "materials/c.json"},
+                   "materials/c.json": material(shader="color4", blending="translucent"),
+                   "materials/util/effectpassthrough.json": material(shader="color4", textures=[]),
+                   "shaders/color4.vert": VERT, "shaders/color4.frag": frag})
 
 
 def case_sloppy_annotations(root):
@@ -275,6 +480,16 @@ CASES = {"plain": case_plain, "missing-composite": case_missing_composite,
          "trailing-comma": case_trailing_comma, "filename-case": case_filename_case,
          "scripted-value": case_scripted_value,
          "property-scripts": case_property_scripts,
+         "particle-colour": case_particle_colour,
+         "no-media": case_no_media, "scripted-show": case_scripted_show,
+         "hidden-source": case_hidden_source,
+         "hidden-backdrop": case_hidden_backdrop,
+         "wide-coordinates": case_wide_coordinates,
+         "faded-layer": case_faded_layer,
+         "utf8-text": case_utf8_text,
+         "hidden-chain": case_hidden_chain,
+         "hidden-additive": case_hidden_additive,
+         "blended-alpha": case_blended_alpha,
          "sloppy-annotations": case_sloppy_annotations,
          "hidden-group": case_hidden_group,
          "broken-shader": case_broken_shader,
