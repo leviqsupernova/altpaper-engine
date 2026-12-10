@@ -39,6 +39,21 @@ int main() {
     return 1;
   }
 
+  // A combo takes a declared option, in the author's type.
+  const QJsonArray options{QJsonObject{{QStringLiteral("value"), true}},
+                           QJsonObject{{QStringLiteral("value"), 2}},
+                           QStringLiteral("1")};
+  const auto option = [&options](const QJsonValue &value) {
+    return WallpaperProperties::comboOption(options, value);
+  };
+  if (option(true) != QJsonValue(true) || option(2) != QJsonValue(2) ||
+      option(QStringLiteral("2")) != QJsonValue(2) || option(1) != QJsonValue(QStringLiteral("1")) ||
+      !option(false).isUndefined() || !option(3).isUndefined() ||
+      !option(QStringLiteral("true")).isUndefined()) {
+    std::fprintf(stderr, "wallpaper_properties_test: combo options are matched wrongly\n");
+    return 1;
+  }
+
   // User-picked paths: granted, URL-encoded for the page, raw for scenes.
   QTemporaryDir dir;
   const QString picture = dir.filePath(QStringLiteral("my #1.png"));

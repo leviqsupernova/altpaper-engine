@@ -211,6 +211,22 @@ inline QStringList setPropertyAssignments(const QJsonObject &schema) {
   return assignments;
 }
 
+// The declared combo option a client's value names, in the author's own type (a
+// number and its text name the same one); undefined if it names none.
+inline QJsonValue comboOption(const QJsonArray &options, const QJsonValue &value) {
+  QJsonValue spelled(QJsonValue::Undefined);
+  for (const QJsonValue &entry : options) {
+    const QJsonValue option =
+        entry.isObject() ? entry.toObject().value(QStringLiteral("value")) : entry;
+    if (option == value) return option;
+    if (spelled.isUndefined() && !value.isBool() && (option.isDouble() || option.isString()) &&
+        encodeValue(option) == encodeValue(value)) {
+      spelled = option;
+    }
+  }
+  return spelled;
+}
+
 inline bool validOverrideValue(const QJsonValue &value) {
   if (value.isBool() || value.isString()) return true;
   if (!value.isDouble()) return false;

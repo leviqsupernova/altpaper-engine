@@ -27,6 +27,9 @@ SCHEMA = {
     "size": {"type": "slider", "value": 5, "min": 0, "max": 10, "step": 1,
              "condition": "mode.value == 1"},
     "on": {"type": "bool", "value": False},
+    "animate": {"type": "combo", "value": True,
+                "options": [{"label": "Yes", "value": True}, {"label": "No", "value": False},
+                            {"label": "Hide", "value": 2}]},
     "image": {"type": "file", "value": ""},
     "missing": {"type": "file", "value": "keep"},
     "escape": {"type": "file", "value": "keep"},
@@ -231,6 +234,17 @@ def main():
         for key, good in (("on", False), ("size", 2), ("tint", "0 1 0"),
                           ("unset", "text"), ("mode", "2"), ("mode", 2)):
             require("result" in set_values({key: good}), f"{key}={good!r} must be accepted")
+
+        # A combo takes its declared options only; they can be booleans.
+        for good, seen in ((False, False), ("2", 2), (True, True)):
+            require("result" in set_values({"animate": good}), f"animate={good!r} must be accepted")
+            value = shown()["animate"]["value"]
+            require(value == seen and type(value) is type(seen),
+                    f"animate={good!r} must be stored as the option {seen!r}, got {value!r}")
+        for key, bad in (("animate", 3), ("animate", "false"), ("mode", "3"), ("mode", 1.5)):
+            reply = set_values({key: bad})
+            require(reply.get("error", {}).get("code") == -32602,
+                    f"{key}={bad!r} matches no option: {reply}")
 
         # A failed save must not leave the daemon disagreeing with the disk.
         folder = config + "/anispaper"

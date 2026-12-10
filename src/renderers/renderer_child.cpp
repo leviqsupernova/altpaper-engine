@@ -378,6 +378,10 @@ int runRendererChild(int argc, char **argv) {
         gbmRejectsModifiers()) {
       qputenv("QTWEBENGINE_FORCE_USE_GBM", "0");
     }
+    // No desktop bus for a page's process: Chromium publishes a media player
+    // there (MPRIS) under a title the page picks, which phone sync or a
+    // scrobbler would send on, with whatever the page has heard in it.
+    qputenv("DBUS_SESSION_BUS_ADDRESS", "disabled:");
     QByteArray flags = qgetenv("QTWEBENGINE_CHROMIUM_FLAGS");
     const QByteArray extra =
         QByteArrayLiteral(" --disable-background-networking --disable-sync "

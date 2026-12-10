@@ -1,5 +1,6 @@
 #include "web_renderer.h"
 
+#include "network_cutoff.h"
 #include "static_image_renderer.h"
 #include "wallpaper_properties.h"
 
@@ -17,6 +18,7 @@
 #include <QtGlobal>
 
 #include <algorithm>
+#include <cstdio>
 #include <memory>
 #include <QUrl>
 #include <QWebChannel>
@@ -95,9 +97,14 @@ class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
     if (scheme == QLatin1String("file") && allowedLocalFile(url, rootPrefix_, granted_)) {
       return;
     }
+    if (networkRefused()) {  // so a page gets an ordinary error
+      info.block(true);
+      return;
+    }
     // Spine/CDN wallpapers fetch JS/atlas over https.  Keep the main document
     // on the local project; allow GET/HEAD subresources only.
     if (scheme == QLatin1String("http") || scheme == QLatin1String("https")) {
+      lastRequest_.start();
       const auto type = info.resourceType();
       if (type == QWebEngineUrlRequestInfo::ResourceTypeMainFrame ||
           type == QWebEngineUrlRequestInfo::ResourceTypeSubFrame) {
@@ -113,9 +120,16 @@ class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
   // Called on the UI thread, which is also where requests are intercepted.
   void setGranted(const QStringList &granted) { granted_ = granted; }
 
+  // Milliseconds since the page last asked the network for something.
+  qint64 quietFor() const {
+    return lastRequest_.isValid() ? lastRequest_.elapsed()
+                                  : std::numeric_limits<qint64>::max();
+  }
+
  private:
   QString rootPrefix_;
   QStringList granted_;
+  QElapsedTimer lastRequest_;
 };
 
 namespace {
@@ -155,6 +169,10 @@ class LoggingPage final : public QWebEnginePage {
 constexpr qint64 kBootGraceMs = 3000;
 // A pause waits this long at most for a page that never finishes loading.
 constexpr qint64 kLoadWaitMs = 10000;
+// Sound ends a page's network, so it waits this long after load and after the
+// page's latest request, but not past the limit for a page that polls.
+constexpr qint64 kFetchGraceMs = 3000;
+constexpr qint64 kFetchLimitMs = 20000;
 
 // grab() of the hidden view is complete under xcb; the Wayland platform can
 // paint a corner only, and then frames come from the canvas readback.
@@ -333,18 +351,22 @@ const char kBootstrapScript[] = R"JS(
     fixBg();
   }
   // Wallpaper Engine host API.  Pages call these at load and stop dead when
-  // they are missing.  No audio is captured, so listeners receive silence, which
-  // is what Wallpaper Engine sends while nothing plays.
+  // they are missing.
   // Like Wallpaper Engine, keep one listener: a new one replaces the last.
-  let audioListener = null;
+  // The system's sound is captured only once a page has one.
+  let audioListener = null, host = null;
+  function listen(){ if(host && audioListener) host.listenForAudio(); }
+  window.__anispaperSetHost = function(h){ host = h; listen(); };
   window.wallpaperRegisterAudioListener = function(cb){
     if(typeof cb !== 'function') return;
-    if(!audioListener){
-      setInterval(function(){
-        if(!window.__anispaperPaused) audioListener(new Array(128).fill(0));
-      }, 33);
-    }
     audioListener = cb;
+    listen();
+  };
+  // False tells the host that this document does not listen.
+  window.__anispaperAudio = function(bands){
+    if(!audioListener) return false;
+    if(!window.__anispaperPaused) audioListener(bands);
+    return true;
   };
   // Repaints all of the window for two seconds (see staleRepaints()).
   let repaintUntil = 0, veil = null;
@@ -470,6 +492,7 @@ const char kChannelPumpScript[] = R"JS(
       return;
     }
     new QWebChannel(qt.webChannelTransport, function(ch){
+      window.__anispaperSetHost(ch.objects.anispaper);
       function loop(t){
         // rAF tick counter for ANISPAPER_WEB_PROFILE page-rate measurement.
         window.__anispaperRaf = (window.__anispaperRaf || 0) + 1;
@@ -557,6 +580,7 @@ WebRenderer::WebRenderer(RendererSpec spec, QObject *parent)
     : Renderer(std::move(spec), parent) {
   frameTimer_.setTimerType(Qt::PreciseTimer);
   connect(&frameTimer_, &QTimer::timeout, this, &WebRenderer::captureFrame);
+  connect(&audioTimer_, &QTimer::timeout, this, &WebRenderer::sendAudio);
 }
 
 WebRenderer::~WebRenderer() { stop(); }
@@ -643,7 +667,9 @@ bool WebRenderer::start(QString *error) {
 
   injectScripts();
 
+  connect(view_.get(), &QWebEngineView::loadStarted, this, [this] { loading_ = true; });
   connect(view_.get(), &QWebEngineView::loadFinished, this, [this](bool ok) {
+    loading_ = false;
     loaded_ = ok;
     loadClock_.start();
     if (g_webProfiler.enabled) {
@@ -944,6 +970,8 @@ void WebRenderer::stop() {
   frameTimer_.stop();
   running_ = false;
   paused_ = false;
+  audioWanted_ = false;
+  updateAudio();
   loaded_ = false;
   grabWorks_ = false;
   jsInFlight_ = false;
@@ -976,6 +1004,7 @@ void WebRenderer::pause() {
   pausePending_ = false;
   paused_ = true;
   frameTimer_.stop();
+  updateAudio();
   // Leave the held picture in shared memory too, for a reader that falls back.
   if (publisher_.active()) {
     snapshotPending_ = true;
@@ -1002,6 +1031,7 @@ void WebRenderer::resume() {
     return;
   }
   paused_ = false;
+  updateAudio();
   if (view_ && view_->page()) {
     view_->page()->setLifecycleState(QWebEnginePage::LifecycleState::Active);
     view_->page()->setVisible(true);
@@ -1327,6 +1357,67 @@ bool WebRenderer::setProperties(const RendererSpec &next, const QStringList &cha
         if (self && !taken.toBool()) emit self->restartNeeded();
       });
   return true;
+}
+
+void WebRenderer::listenForAudio() {
+  audioWanted_ = true;
+  updateAudio();
+}
+
+void WebRenderer::updateAudio() {
+  const bool on = running_ && !paused_ && audioWanted_;
+  if (on == static_cast<bool>(audio_)) return;
+  // fputs: QtWebEngine swallows qInfo, and the daemon forwards stderr.
+  std::fputs(on ? "ANISPAPER_AUDIO capture started\n" : "ANISPAPER_AUDIO capture stopped\n",
+             stderr);
+  if (on) {
+    audio_ = std::make_unique<AudioSpectrum>();
+    audioSent_.invalidate();
+    audioTimer_.start(1000 / 30);
+  } else {
+    audioTimer_.stop();
+    audio_.reset();
+  }
+}
+
+void WebRenderer::sendAudio() {
+  const AudioSpectrum::Bands &bands = audio_->update();
+  // A busy page gets the newest sound later, not a queue of old ones.
+  if (!view_ || !view_->page() || (audioSent_.isValid() && audioSent_.elapsed() < 1000)) return;
+  // What a page hears must not leave the machine: no sound until it has loaded
+  // (wallpapers fetch their libraries then), and no network from the first one.
+  if (!offline_) {
+    if (loading_ || !loaded_) return;
+    const qint64 sinceLoad = loadClock_.elapsed();
+    if (sinceLoad < kFetchGraceMs ||
+        (sinceLoad < kFetchLimitMs && interceptor_->quietFor() < kFetchGraceMs)) {
+      return;
+    }
+    offline_ = cutOffNetwork();
+    if (!offline_) {
+      std::fputs("ANISPAPER_AUDIO the network cannot be cut off: the page gets no sound\n",
+                 stderr);
+      audioWanted_ = false;
+      updateAudio();
+      return;
+    }
+  }
+  QStringList values;
+  values.reserve(static_cast<int>(bands.size()));
+  for (const float value : bands) values << QString::number(value, 'f', 3);
+  audioSent_.start();
+  QPointer<WebRenderer> self(this);
+  view_->page()->runJavaScript(
+      QStringLiteral("window.__anispaperAudio([%1])").arg(values.join(QLatin1Char(','))),
+      [self](const QVariant &listening) {
+        if (!self) return;
+        self->audioSent_.invalidate();
+        // The page navigated to a document with no listener.
+        if (listening.typeId() == QMetaType::Bool && !listening.toBool()) {
+          self->audioWanted_ = false;
+          self->updateAudio();
+        }
+      });
 }
 
 bool WebRenderer::settlingChange() const {

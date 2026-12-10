@@ -9,6 +9,29 @@ Updated for v0.2.0. This is the honest list — check here before filing a bug.
   in the catalog as experimental. **Supported types: Scene and Video.**
   A live-surface design (no screenshot readback) is the future fix, not
   scheduled.
+- **Web audio limits.** A web wallpaper that listens gets the default output's
+  sound (never a microphone) as 64 bands per channel from 43 Hz to 5.5 kHz, as
+  scene wallpapers do; higher notes are not shown. Muting the wallpaper does
+  not stop it listening, pausing does. After the sound server restarts, pause
+  and resume the wallpaper. Without PulseAudio it hears silence.
+- **A web wallpaper that listens goes offline.** So that what it hears cannot
+  leave the machine, its process loses the network from the first sound until
+  the wallpaper is stopped or restarted: no new internet connection, open ones
+  are cut and no host name is looked up. The sound starts once the page has
+  loaded and has asked the network for nothing new for 3 seconds (20 seconds
+  after load at the latest), so it can fetch its libraries first; anything it asks the
+  network for later (weather, a clock service, a file loaded on demand) fails.
+  Pages keep nothing across restarts. A web wallpaper has no desktop bus, so
+  it does not appear in the media controls. All this relies on QtWebEngine
+  doing its networking inside the web process (the web child test checks it;
+  run it after a Qt upgrade). What this does not cover: what the page draws and
+  plays is seen and heard like anything on screen, and local services reached
+  over Unix sockets (the sound server, the display) stay connected; a web page
+  has no way to address them itself. Sound is only delivered on x86_64
+  and aarch64. While it listens the audio output does not go to sleep, even
+  in silence. A page whose load never finishes (a remote file that does not
+  answer) gets no sound, and a sound server or X display reached over TCP
+  rather than a local socket is cut off with the rest.
 - **One wallpaper per output, shared across Activities.** Two Activities using
   AnisPaper Frame on the same screen show the same stream. Per-Activity
   wallpapers + pausing invisible outputs is tracked as issue #4.
@@ -78,8 +101,9 @@ Missing:
   (`Default Circle Size` -1, `Map Influence` 0).
 
 Also `static`, not counted above: 2640587477 (preset of the web audio visualiser
-793573691) turns the idle animation off, and web pages only receive silence;
-its frames change when the page is fed a test signal.
+793573691) turns the idle animation off, so it is still while nothing plays.
+Since the sweep, web pages hear the system's sound, so it moves with music, and
+"Animate when Silent" can be switched on in its options.
 
 ### Also seen
 

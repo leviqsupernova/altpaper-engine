@@ -51,6 +51,7 @@ find_package(Qt6 6.2 REQUIRED COMPONENTS Core Network Gui OpenGL Widgets WebEngi
 find_package(KF6Auth 6.0 QUIET)
 pkg_check_modules(MPV REQUIRED IMPORTED_TARGET mpv)
 pkg_check_modules(JPEG REQUIRED IMPORTED_TARGET libjpeg)
+pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
 find_package(ZLIB REQUIRED)
 pkg_check_modules(EGL REQUIRED IMPORTED_TARGET egl)
 find_package(OpenGL REQUIRED)
@@ -95,6 +96,8 @@ target_link_libraries(anispaper-bridge PUBLIC Qt6::Core Qt6::Gui)
 target_compile_options(anispaper-bridge PRIVATE -Wall -Wextra -Wpedantic)
 set_target_properties(anispaper-bridge PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# The scene engine's FFT, built into the daemon so it works without the engine.
+set(ANISPAPER_KISSFFT_DIR third_party/linux-wallpaperengine/src/External/kissfft)
 add_executable(anis-paperd
     src/daemon/main.cpp
     src/daemon/plasma_login_manager.h
@@ -119,6 +122,12 @@ add_executable(anis-paperd
     src/renderers/video_renderer.cpp
     src/renderers/web_renderer.h
     src/renderers/web_renderer.cpp
+    src/renderers/audio_spectrum.h
+    src/renderers/audio_spectrum.cpp
+    src/renderers/network_cutoff.h
+    src/renderers/network_cutoff.cpp
+    ${ANISPAPER_KISSFFT_DIR}/kiss_fft.c
+    ${ANISPAPER_KISSFFT_DIR}/kiss_fftr.c
     src/renderers/renderer_manager.h
     src/renderers/renderer_manager.cpp
     src/renderers/renderer_child.h
@@ -127,6 +136,7 @@ add_executable(anis-paperd
     src/renderers/dmabuf_publisher.cpp
 )
 target_compile_features(anis-paperd PRIVATE cxx_std_20)
+target_include_directories(anis-paperd PRIVATE ${ANISPAPER_KISSFFT_DIR})
 target_link_libraries(anis-paperd PRIVATE
     Qt6::Core
     Qt6::Network
@@ -144,6 +154,7 @@ target_link_libraries(anis-paperd PRIVATE
     PkgConfig::XRANDR
     PkgConfig::X11
     PkgConfig::MPV
+    PkgConfig::PULSE
     PkgConfig::EGL
     OpenGL::GL
 )

@@ -621,7 +621,10 @@ int main(int argc, char **argv) {
       {"d", QJsonValue::Null},
       {"e", "str"},
       {"f", QJsonObject{{"type", "color"}, {"text", "F"}, {"value", 7}, {"order", 4}}},
-      {"g", QJsonObject{{"type", "textinput"}, {"text", QJsonArray{1}}, {"value", QJsonObject{}}, {"order", 5}}}};
+      {"g", QJsonObject{{"type", "textinput"}, {"text", QJsonArray{1}}, {"value", QJsonObject{}}, {"order", 5}}},
+      {"h", QJsonObject{{"type", "combo"}, {"text", "H"}, {"value", true}, {"order", 6},
+                        {"options", QJsonArray{QJsonObject{{"label", "Yes"}, {"value", true}},
+                                               QJsonObject{{"label", "No"}, {"value", false}}}}}}};
   daemon.items = QJsonArray{QJsonObject{{"id", "local:weird"}, {"title", "Weird"}, {"type", "scene"}, {"properties", weird}},
                             QJsonObject{{"id", "local:big"}, {"title", "Big"}, {"type", "scene"}, {"properties", big}}};
   daemon.notify("catalog.changed");
@@ -629,7 +632,15 @@ int main(int argc, char **argv) {
   click("#libGrid .card[data-id=\"local:weird\"]");
   click(".acts [data-open=\"options\"]");
   PAGE("document.querySelector('#optSub').textContent === 'Weird'");
-  PAGE("document.querySelectorAll('#optRows .row').length === 5");
+  PAGE("document.querySelectorAll('#optRows .row').length === 6");
+  // A combo of booleans sends the boolean picked, not its text or index.
+  js(QStringLiteral("{ const s = document.querySelector('#optRows select[aria-label=H]');"
+                    " s.value = '1'; s.dispatchEvent(new Event('change')); }"));
+  REQUIRE(waitFor([&] {
+    const auto sent = daemon.paramsOf("wallpaper.setProperties");
+    return !sent.isEmpty() &&
+           sent.last().value("values").toObject() == QJsonObject{{"h", false}};
+  }));
   click("#libGrid .card[data-id=\"local:big\"]");
   PAGE("document.querySelector('#optCount').textContent === '198 options, 0 changed'");
   PAGE("document.querySelectorAll('#optRows .row:not([hidden])').length === 198");

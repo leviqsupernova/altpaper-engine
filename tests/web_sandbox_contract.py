@@ -38,4 +38,6 @@ require('flags += "--disable-gpu"' not in CHILD and
         "renderer child still forces --disable-gpu onto web wallpapers")
 require("WebRTC" in CHILD,
         "web child chromium flags no longer disable WebRTC")
+require('qputenv("DBUS_SESSION_BUS_ADDRESS", "disabled:")' in CHILD,
+        "a web page could publish a media title on the desktop bus")
 print("web_sandbox_contract: local-only main frame, cover capture, native size, no forced --disable-gpu")

@@ -1946,11 +1946,19 @@ class Daemon : public QObject {
         // The renderer passes values on as they are; a page given "yes" for a
         // bool would read it as true.
         const QString type = property.value("type").toString();
+        const QJsonArray options = property.value("options").toArray();
         if ((type == "bool" && !value.isBool()) || (type == "slider" && !value.isDouble()) ||
             ((type == "color" || type == "textinput") && !value.isString()) ||
-            (type == "combo" && !value.isString() && !value.isDouble())) {
+            (type == "combo" && options.isEmpty() && value.isBool())) {
           fail(-32602, QStringLiteral("%1 takes a %2 value").arg(key, type));
           return;
+        }
+        if (type == "combo" && !options.isEmpty()) {
+          value = WallpaperProperties::comboOption(options, value);
+          if (value.isUndefined()) {
+            fail(-32602, QStringLiteral("%1 takes one of its options").arg(key));
+            return;
+          }
         }
         if (WallpaperProperties::isFileProperty(property)) {
           // A field echoing what it was shown is not a pick: it must not make
