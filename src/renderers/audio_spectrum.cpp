@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <numbers>
 #include <string>
 
 namespace {
@@ -15,7 +16,7 @@ namespace {
 constexpr int kRate = 44100;
 constexpr int kFrames = 1024;  // one analysis window, as the scene engine's
 constexpr int kStaleUpdates = 6;
-constexpr double kPi = 3.14159265358979323846;
+constexpr double kPi = std::numbers::pi;
 
 void logUnavailable() {
   static bool logged = false;
@@ -36,12 +37,16 @@ struct AudioSpectrum::Capture {
   std::array<float, kFrames * 2> samples{};  // the latest window, interleaved
   int quiet = kStaleUpdates;                 // updates since sound last arrived
   kiss_fftr_cfg fft = kiss_fftr_alloc(kFrames, 0, nullptr, nullptr);
-  // ANISPAPER_FAKE_AUDIO="<left Hz>,<right Hz>": a test tone instead of capture.
-  double fakeHz[2] = {};
 
   Capture() {
+    // ANISPAPER_FAKE_AUDIO="<left Hz>,<right Hz>": a test tone instead of capture.
     if (const char *fake = std::getenv("ANISPAPER_FAKE_AUDIO")) {
-      std::sscanf(fake, "%lf,%lf", &fakeHz[0], &fakeHz[1]);
+      double hz[2] = {};
+      std::sscanf(fake, "%lf,%lf", &hz[0], &hz[1]);
+      for (int i = 0; i < kFrames * 2; ++i) {
+        samples[i] = static_cast<float>(0.05 * std::sin(2 * kPi * hz[i % 2] * (i / 2) / kRate));
+      }
+      quiet = 0;
       return;
     }
     loop = pa_mainloop_new();
@@ -73,16 +78,7 @@ struct AudioSpectrum::Capture {
   }
 
   void poll() {
-    if (!loop) {
-      for (int i = 0; i < kFrames; ++i) {
-        for (int channel = 0; channel < 2; ++channel) {
-          samples[i * 2 + channel] =
-              static_cast<float>(0.05 * std::sin(2 * kPi * fakeHz[channel] * i / kRate));
-        }
-      }
-      quiet = 0;
-      return;
-    }
+    if (!loop) return;  // the test tone stays
     ++quiet;
     for (int i = 0; i < 100 && pa_mainloop_iterate(loop, 0, nullptr) > 0; ++i) {
     }
@@ -137,10 +133,12 @@ struct AudioSpectrum::Capture {
     pa_stream_set_read_callback(self->stream, &Capture::onData, self);
     pa_buffer_attr attr;
     attr.maxlength = attr.tlength = attr.prebuf = attr.minreq = static_cast<uint32_t>(-1);
-    attr.fragsize = static_cast<uint32_t>(pa_bytes_per_second(&spec) / 60);
+    attr.fragsize = static_cast<uint32_t>(pa_bytes_per_second(&spec) / 30);
     // DONT_MOVE: losing the output must never move the capture to a microphone.
-    const auto flags =
-        static_cast<pa_stream_flags_t>(PA_STREAM_ADJUST_LATENCY | PA_STREAM_DONT_MOVE);
+    // Listening alone must not keep the output device awake.
+    const auto flags = static_cast<pa_stream_flags_t>(
+        PA_STREAM_ADJUST_LATENCY | PA_STREAM_DONT_MOVE |
+        PA_STREAM_DONT_INHIBIT_AUTO_SUSPEND);
     if (pa_stream_connect_record(self->stream, monitor.c_str(), &attr, flags) < 0) {
       logUnavailable();
     }

@@ -6,6 +6,8 @@ f2_renderer_child forces --disable-gpu, so it cannot see a GPU-process abort
 """
 
 import base64
+import contextlib
+import itertools
 import json
 import os
 import pathlib
@@ -61,6 +63,39 @@ SVG = ("<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'>"
        "<rect width='8' height='8' fill='red'/></svg>")
 
 
+@contextlib.contextmanager
+def web_child(binary, page, env, size=(640, 360), properties=None, stderr=subprocess.DEVNULL):
+    """A renderer child showing `page`, killed after 30 s whatever happens."""
+    command = [binary, "--renderer-child", "--type", "web", "--file", str(page),
+               "--width", str(size[0]), "--height", str(size[1]), "--fps", "10", "--volume", "0",
+               "--speed", "1", "--loop", "1", "--output", "TEST-NONE"]
+    if properties:
+        command += ["--properties-file", str(properties)]
+    child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=stderr, env=env)
+    watchdog = threading.Timer(30, child.kill)
+    watchdog.start()
+    try:
+        yield child
+    finally:
+        watchdog.cancel()
+        child.kill()
+        child.wait()
+
+
+def frames(child):
+    """The child's messages that carry a picture of the page."""
+    for line in child.stdout:
+        message = json.loads(line)
+        if message.get("event") == "frame" and not message.get("fallback"):
+            yield message
+
+
+def send(child, message):
+    child.stdin.write(json.dumps(message).encode() + b"\n")
+    child.stdin.flush()
+
+
 def real_frames_for(binary, html):
     with tempfile.TemporaryDirectory(prefix="anispaper-web-") as temporary:
         directory = pathlib.Path(temporary) / "page"
@@ -85,31 +120,11 @@ def real_frames_for(binary, html):
         env.pop("QTWEBENGINE_CHROMIUM_FLAGS", None)
         env.pop("QTWEBENGINE_FORCE_USE_GBM", None)
         env["ANISPAPER_FAKE_AUDIO"] = "0,0"
-        child = subprocess.Popen(
-            [binary, "--renderer-child", "--type", "web", "--file", str(page),
-             "--width", "640", "--height", "360", "--fps", "10", "--volume", "0",
-             "--speed", "1", "--loop", "1", "--output", "TEST-NONE",
-             "--properties-file", str(properties)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            env=env,
-        )
-        watchdog = threading.Timer(30, child.kill)
-        watchdog.start()
-        real_frames = 0
-        try:
-            for line in child.stdout:
-                message = json.loads(line)
-                if message.get("event") == "frame" and not message.get("fallback"):
-                    real_frames += 1
-                    # The abort comes with the first composited frames, so
-                    # one frame is not proof of survival.
-                    if real_frames == 20:
-                        break
-        finally:
-            watchdog.cancel()
+        with web_child(binary, page, env, properties=properties) as child:
+            # The abort comes with the first composited frames, so one frame
+            # is not proof of survival.
+            real_frames = sum(1 for _ in itertools.islice(frames(child), 20))
             code = child.poll()
-            child.kill()
-            child.wait()
         return real_frames, code
 
 
@@ -128,16 +143,8 @@ def change_property(binary, html):
         properties.write_text(json.dumps(schema))
         env = dict(os.environ, ANISPAPER_CHILD_SHM_TRANSPORT="0")
         env.pop("QTWEBENGINE_CHROMIUM_FLAGS", None)
-        child = subprocess.Popen(
-            [binary, "--renderer-child", "--type", "web", "--file", str(page),
-             "--width", "1280", "--height", "720", "--fps", "10", "--volume", "0",
-             "--speed", "1", "--loop", "1", "--output", "TEST-NONE",
-             "--properties-file", str(properties)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
-        watchdog = threading.Timer(30, child.kill)
-        watchdog.start()
         real = 0
-        try:
+        with web_child(binary, page, env, size=(1280, 720), properties=properties) as child:
             for line in child.stdout:
                 message = json.loads(line)
                 if message.get("event") == "restart-needed":
@@ -147,19 +154,14 @@ def change_property(binary, html):
                 real += 1
                 if real == 30:  # loaded and still
                     schema["tone"]["value"] = "on"
-                    child.stdin.write(json.dumps({"command": "properties", "properties": schema,
-                                                  "changed": ["tone"]}).encode() + b"\n")
-                    child.stdin.flush()
+                    send(child, {"command": "properties", "properties": schema,
+                                 "changed": ["tone"]})
                 if real > 30:
                     jpeg = base64.b64decode(message["jpeg"])
                     if brightness(jpeg) > 200:
                         return "repainted"
                     if real > 100:
                         return "unchanged"
-        finally:
-            watchdog.cancel()
-            child.kill()
-            child.wait()
         return "no frames"
 
 
@@ -203,39 +205,14 @@ def audio_run(binary, html, audio, steps):
         log = pathlib.Path(temporary) / "stderr"
         env = dict(os.environ, ANISPAPER_CHILD_SHM_TRANSPORT="0", **audio)
         env.pop("QTWEBENGINE_CHROMIUM_FLAGS", None)
-        with open(log, "wb") as errors:
-            child = subprocess.Popen(
-                [binary, "--renderer-child", "--type", "web", "--file", str(page),
-                 "--width", "640", "--height", "360", "--fps", "10", "--volume", "0",
-                 "--speed", "1", "--loop", "1", "--output", "TEST-NONE"],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, env=env)
-        watchdog = threading.Timer(30, child.kill)
-        watchdog.start()
-
-        def levels():
-            real = 0
-            for line in child.stdout:
-                message = json.loads(line)
-                if message.get("event") == "frame" and not message.get("fallback"):
-                    real += 1
-                    if real > 200:
-                        return
-                    yield brightness(base64.b64decode(message["jpeg"]))
-
-        def send(command):
-            child.stdin.write(json.dumps({"command": command}).encode() + b"\n")
-            child.stdin.flush()
-
         def said():
             return [line.split(" ", 1)[1] for line in log.read_text(errors="replace").splitlines()
                     if line.startswith("ANISPAPER_AUDIO ")]
 
-        try:
-            return steps(levels(), send, said)
-        finally:
-            watchdog.cancel()
-            child.kill()
-            child.wait()
+        with open(log, "wb") as errors, web_child(binary, page, env, stderr=errors) as child:
+            levels = (brightness(base64.b64decode(message["jpeg"]))
+                      for message in itertools.islice(frames(child), 200))
+            return steps(levels, lambda command: send(child, {"command": command}), said)
 
 
 def check_audio(binary):
@@ -261,9 +238,9 @@ def check_audio(binary):
             return f"want one unavailable line: {said()}"
 
     def quiet(levels, send, said):
-        frames = sum(1 for _, _ in zip(range(30), levels))
-        if frames < 30 or said():
-            return f"a page without a listener must not capture: {frames} frames, {said()}"
+        seen = len(list(itertools.islice(levels, 30)))
+        if seen < 30 or said():
+            return f"a page without a listener must not capture: {seen} frames, {said()}"
 
     def reload(levels, send, said):
         if not any(said() == ["capture started", "capture stopped"] for _ in levels):
@@ -291,9 +268,9 @@ def main():
         return 77
     failed = 0
     for name, html in PAGES.items():
-        frames, code = real_frames_for(sys.argv[1], html)
-        if frames < 20:
-            print(f"web_child: FAIL {name}: {frames} page frames, exit={code}",
+        seen, code = real_frames_for(sys.argv[1], html)
+        if seen < 20:
+            print(f"web_child: FAIL {name}: {seen} page frames, exit={code}",
                   file=sys.stderr)
             failed = 1
         else:
