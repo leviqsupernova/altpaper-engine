@@ -17,8 +17,9 @@ Updated for v0.2.0. This is the honest list — check here before filing a bug.
 - **A web wallpaper that listens goes offline.** So that what it hears cannot
   leave the machine, its process loses the network from the first sound until
   the wallpaper is stopped or restarted: no new internet connection, open ones
-  are cut and no host name is looked up. The sound starts 3 seconds after the
-  page has loaded, so it can fetch its libraries first; anything it asks the
+  are cut and no host name is looked up. The sound starts once the page has
+  loaded and has asked the network for nothing new for 3 seconds (20 seconds
+  after load at the latest), so it can fetch its libraries first; anything it asks the
   network for later (weather, a clock service, a file loaded on demand) fails.
   Pages keep nothing across restarts. A web wallpaper has no desktop bus, so
   it does not appear in the media controls. All this relies on QtWebEngine
@@ -28,7 +29,9 @@ Updated for v0.2.0. This is the honest list — check here before filing a bug.
   over Unix sockets (the sound server, the display) stay connected; a web page
   has no way to address them itself. Sound is only delivered on x86_64
   and aarch64. While it listens the audio output does not go to sleep, even
-  in silence.
+  in silence. A page whose load never finishes (a remote file that does not
+  answer) gets no sound, and a sound server or X display reached over TCP
+  rather than a local socket is cut off with the rest.
 - **One wallpaper per output, shared across Activities.** Two Activities using
   AnisPaper Frame on the same screen show the same stream. Per-Activity
   wallpapers + pausing invisible outputs is tracked as issue #4.

@@ -209,6 +209,13 @@ def local_server():
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             paths.append(self.path)
+            if self.path == "/unanswered":
+                try:
+                    if self.connection.recv(1) == b"":
+                        paths.append("/unanswered-cut")
+                except OSError:
+                    paths.append("/unanswered-cut")
+                return
             library = self.path == "/library"
             if library:
                 time.sleep(2)  # the page is still loading meanwhile
@@ -262,15 +269,35 @@ def network_page(web, port, listens):
            f"new WebSocket('ws://127.0.0.1:{port}/');"
            f"var p=new RTCPeerConnection({{iceServers:[{{urls:'stun:127.0.0.1:{port}'}}]}});"
            "p.createDataChannel('d');p.createOffer().then(function(o){p.setLocalDescription(o)});")
-    # Red if the sound came before the page had loaded.
-    heard = ("var n=0;window.wallpaperRegisterAudioListener(function(){if(n++)return;"
-             "d.style.background=window.library&&document.readyState==='complete'?'#fff':'#f00';"
-             + out + "});")
+    # Red if the sound came before the page had loaded, or if the request that
+    # was still waiting then has not failed a second later.
+    heard = ("var n=0,early;window.wallpaperRegisterAudioListener(function(){"
+             "if(n===0){early=!window.library||document.readyState!=='complete';" + out + "}"
+             "if(n++===30)d.style.background=early||!window.gaveUp?'#f00':'#fff'});")
     quiet = ("window.addEventListener('load',function(){setTimeout(function(){"
              "d.style.background='#fff';" + out + "},500)});")
+    # A request still waiting at the cut must fail, not hang; and requests that
+    # follow one another after load are all waited for.
+    loading = (f"window.addEventListener('load',function(){{new Image().src='{web}/before';"
+               + (f"fetch('{web}/unanswered',{{mode:'no-cors'}}).catch(function(){{"
+                  f"window.gaveUp=true}});"
+                  f"setTimeout(function(){{new Image().src='{web}/second'}},2000);"
+                  f"setTimeout(function(){{new Image().src='{web}/third'}},4000);" if listens else "")
+               + "});")
     return (AUDIO_HEAD.replace("<script>", f"<script src='{web}/library'></script><script>")
-            + f"window.addEventListener('load',function(){{new Image().src='{web}/before'}});"
-            + (heard if listens else quiet) + "</script>")
+            + loading + (heard if listens else quiet) + "</script>")
+
+
+def navigating_page(web):
+    """Listens, moves to a second document before it has been given sound, and
+    listens there while that one is still loading."""
+    return (AUDIO_HEAD +
+            "var main=!!location.search,n=0;"
+            "window.wallpaperRegisterAudioListener(function(){if(!main||n++)return;"
+            "d.style.background=window.library?'#fff':'#f00'});"
+            "if(!main)window.addEventListener('load',function(){"
+            "setTimeout(function(){location.search='?main'},1500)})</script>"
+            f"<script>if(location.search)document.write(\"<script src='{web}/library'><\\/script>\")</script>")
 
 
 def check_network(binary):
@@ -289,9 +316,11 @@ def check_network(binary):
 
             problem = audio_run(binary, network_page(web, port, listens),
                                 {"ANISPAPER_FAKE_AUDIO": "0,0"}, steps)
-            before, after = sorted(paths[:2]), sorted(paths[2:])
-            if not problem and before != ["/before", "/library"]:
-                problem = f"requests before listening must work: {paths}"
+            allowed = {"/library", "/before"} | (
+                {"/unanswered", "/unanswered-cut", "/second", "/third"} if listens else set())
+            before, after = set(paths) & allowed, sorted(set(paths) - allowed)
+            if not problem and before != allowed:
+                problem = f"requests before listening must work, and be cut: {paths}"
             if not problem and listens and (after or raw):
                 problem = f"got out after hearing: {after} {sorted(set(raw))}"
             if not problem and not listens and (
@@ -300,7 +329,19 @@ def check_network(binary):
         name = "after hearing" if listens else "control, not listening"
         print(f"web_child: network, {name}: {'FAIL ' + problem if problem else 'ok'}")
         failed |= bool(problem)
-    return failed
+    with local_server() as (web, _, paths, _):
+
+        def steps(levels, send, said):
+            for level in levels:
+                if level > 200:
+                    return
+                if 60 < level < 90:
+                    return f"cut while the next page was loading: {paths}"
+            return f"no sound after navigating: {paths}, {said()}"
+
+        problem = audio_run(binary, navigating_page(web), {"ANISPAPER_FAKE_AUDIO": "0,0"}, steps)
+    print(f"web_child: network, navigating page: {'FAIL ' + problem if problem else 'ok'}")
+    return failed | bool(problem)
 
 
 # Reports what it finds stored, stores, and looks again after a reload.

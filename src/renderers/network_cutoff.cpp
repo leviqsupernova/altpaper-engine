@@ -55,7 +55,9 @@ bool installFilter() {
          syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &program) == 0;
 }
 
-// Puts a socket nobody listens to in the place of every internet socket.
+// Shuts down every connection, which fails what is waiting on it, and puts a
+// socket nobody listens to in the place of every other internet socket (an
+// unconnected one could still connect or send).
 bool cutOpenSockets() {
   int dead[2];
   if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, dead) != 0) return false;
@@ -69,11 +71,16 @@ bool cutOpenSockets() {
   while (const dirent *entry = readdir(descriptors)) {
     const int fd = std::atoi(entry->d_name);
     int domain = 0;
+    int type = 0;
     socklen_t size = sizeof(domain);
-    if (getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &domain, &size) == 0 &&
-        (domain == AF_INET || domain == AF_INET6) && dup3(dead[0], fd, O_CLOEXEC) < 0) {
-      cut = false;
+    if (getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &domain, &size) != 0 ||
+        (domain != AF_INET && domain != AF_INET6)) {
+      continue;
     }
+    size = sizeof(type);
+    const bool connection = getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size) == 0 &&
+                            type == SOCK_STREAM && shutdown(fd, SHUT_RDWR) == 0;
+    if (!connection && dup3(dead[0], fd, O_CLOEXEC) < 0) cut = false;
   }
   closedir(descriptors);
   close(dead[0]);
@@ -101,6 +108,13 @@ extern "C" __attribute__((visibility("default"))) int getaddrinfo(const char *no
 bool networkRefused() { return g_offline; }
 
 bool cutOffNetwork() {
-  g_offline = true;
-  return installFilter() && cutOpenSockets();
+  static const bool done = [] {  // tried once
+    g_offline = true;
+    if (!installFilter()) {
+      g_offline = false;  // nothing was taken away: the page keeps its network
+      return false;
+    }
+    return cutOpenSockets();
+  }();
+  return done;
 }

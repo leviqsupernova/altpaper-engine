@@ -104,6 +104,7 @@ class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
     // Spine/CDN wallpapers fetch JS/atlas over https.  Keep the main document
     // on the local project; allow GET/HEAD subresources only.
     if (scheme == QLatin1String("http") || scheme == QLatin1String("https")) {
+      lastRequest_.start();
       const auto type = info.resourceType();
       if (type == QWebEngineUrlRequestInfo::ResourceTypeMainFrame ||
           type == QWebEngineUrlRequestInfo::ResourceTypeSubFrame) {
@@ -119,9 +120,16 @@ class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
   // Called on the UI thread, which is also where requests are intercepted.
   void setGranted(const QStringList &granted) { granted_ = granted; }
 
+  // Milliseconds since the page last asked the network for something.
+  qint64 quietFor() const {
+    return lastRequest_.isValid() ? lastRequest_.elapsed()
+                                  : std::numeric_limits<qint64>::max();
+  }
+
  private:
   QString rootPrefix_;
   QStringList granted_;
+  QElapsedTimer lastRequest_;
 };
 
 namespace {
@@ -153,9 +161,10 @@ class LoggingPage final : public QWebEnginePage {
 
 // After this long a dim frame is what the page really draws, not a boot screen.
 constexpr qint64 kBootGraceMs = 3000;
-// And this long after load, what it fetches from the network has arrived: then
-// it may be given sound, which ends its network.
+// Sound ends a page's network, so it waits this long after load and after the
+// page's latest request, but not past the limit for a page that polls.
 constexpr qint64 kFetchGraceMs = 3000;
+constexpr qint64 kFetchLimitMs = 20000;
 
 // grab() of the hidden view is complete under xcb; the Wayland platform can
 // paint a corner only, and then frames come from the canvas readback.
@@ -650,7 +659,9 @@ bool WebRenderer::start(QString *error) {
 
   injectScripts();
 
+  connect(view_.get(), &QWebEngineView::loadStarted, this, [this] { loading_ = true; });
   connect(view_.get(), &QWebEngineView::loadFinished, this, [this](bool ok) {
+    loading_ = false;
     loaded_ = ok;
     loadClock_.start();
     if (g_webProfiler.enabled) {
@@ -1362,7 +1373,12 @@ void WebRenderer::sendAudio() {
   // What a page hears must not leave the machine: no sound until it has loaded
   // (wallpapers fetch their libraries then), and no network from the first one.
   if (!offline_) {
-    if (!loaded_ || loadClock_.elapsed() < kFetchGraceMs) return;
+    if (loading_ || !loaded_) return;
+    const qint64 sinceLoad = loadClock_.elapsed();
+    if (sinceLoad < kFetchGraceMs ||
+        (sinceLoad < kFetchLimitMs && interceptor_->quietFor() < kFetchGraceMs)) {
+      return;
+    }
     offline_ = cutOffNetwork();
     if (!offline_) {
       std::fputs("ANISPAPER_AUDIO the network cannot be cut off: the page gets no sound\n",

@@ -100,6 +100,7 @@ class WebRenderer final : public Renderer {
   // A pause asked for before the first picture waits for it.
   bool pausePending_ = false;
   bool loaded_ = false;
+  bool loading_ = false;  // a document is on its way; loaded_ is the one shown
   bool fallback_ = true;
   bool grabWorks_ = false;
   bool jsInFlight_ = false;

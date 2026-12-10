@@ -7,5 +7,5 @@
 // which case nothing private may be given to what must not talk.
 bool cutOffNetwork();
 
-// True once cutOffNetwork() has been called, whether or not it succeeded.
+// True once the network has been cut off, wholly or in part.
 bool networkRefused();
