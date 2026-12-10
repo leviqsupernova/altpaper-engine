@@ -157,6 +157,15 @@ AudioStream::~AudioStream () {
     if (this->m_swrctx != nullptr) {
 	swr_free (&this->m_swrctx);
     }
+    // AnisPaper: free what is still queued, and the queue's lock; the reader has
+    // ended and the callback no longer sees this stream
+    if (this->m_queue != nullptr && this->m_queue->mutex != nullptr) {
+	while (this->m_decodePacket != nullptr && this->m_queue->packetList != nullptr && this->dequeuePacket ()) {
+	    av_packet_unref (this->m_decodePacket);
+	}
+	SDL_DestroyMutex (this->m_queue->mutex);
+	SDL_DestroyCond (this->m_queue->wait);
+    }
     if (this->m_decodePacket != nullptr) {
 	av_packet_free (&this->m_decodePacket);
     }
@@ -314,7 +323,8 @@ void AudioStream::queuePacket (AVPacket* pkt) {
     SDL_UnlockMutex (this->m_queue->mutex);
 
     if (!gotQueued) {
-	av_packet_free (&pkt);
+	// AnisPaper: the clone, not the reader's packet, which it reads into next
+	av_packet_free (&clone);
     }
 }
 
@@ -528,8 +538,12 @@ int AudioStream::resampleAudio (uint8_t* out_buf, const int out_size) {
 	return -1;
     }
 
-    // copy the resampled data to the output buffer up to out_size bytes
-    memcpy (out_buf, resampled_data[0], std::min (resampled_data_size, out_size));
+    // AnisPaper: return what was copied, not the whole frame. The callback plays
+    // that many bytes from the buffer, and one large frame (an 8 kHz FLAC frame of
+    // 16384 samples, or 8 kHz on a 5.1 device) read past its end and crashed.
+    // shortcut: the rest of such a frame is dropped; keep it in swr if it is ever audible.
+    resampled_data_size = std::min (resampled_data_size, out_size);
+    memcpy (out_buf, resampled_data[0], resampled_data_size);
 
     // memory cleanup
     if (resampled_data) {

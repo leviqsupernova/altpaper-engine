@@ -143,6 +143,9 @@ struct StageProfiler {
 StageProfiler g_profiler;
 
 std::atomic<bool> g_paused { false };
+// False while the scene loads. Loading never looks at keepRunning, and a large
+// scene takes longer than the daemon waits for a stop.
+std::atomic<bool> g_loaded { false };
 std::atomic<int> g_targetFps { 60 };
 ApplicationContext* g_context = nullptr;
 
@@ -668,6 +671,16 @@ void readbackNow (WallpaperApplication& app, int width, int height, uint64_t seq
     return ::std::nullopt;
 }
 
+// Before the first frame nothing is shared with the daemon yet (the transport and
+// the frame socket come after the warm-up frames), so leaving at once is clean.
+// _exit is async-signal-safe.
+void stopEngine (ApplicationContext* context) {
+    context->state.general.keepRunning = false;
+    if (!g_loaded) {
+        ::_exit (0);
+    }
+}
+
 void stdinCommandLoop (ApplicationContext* context) {
     char buffer [4096];
     ::std::string input;
@@ -677,7 +690,13 @@ void stdinCommandLoop (ApplicationContext* context) {
         const size_t newline = input.find ('\n');
         if (newline == ::std::string::npos) {
             const ssize_t count = ::read (STDIN_FILENO, buffer, sizeof (buffer));
-            if (count <= 0) {
+            if (count == 0) {
+                // The daemon is gone: no stop can ever arrive, and an orphan
+                // would play its sound for good.
+                stopEngine (context);
+                break;
+            }
+            if (count < 0) {
                 ::std::this_thread::sleep_for (::std::chrono::milliseconds (50));
                 continue;
             }
@@ -695,7 +714,7 @@ void stdinCommandLoop (ApplicationContext* context) {
             if (heldVolume >= 0) context->state.audio.volume = heldVolume;
             heldVolume = -1;
         } else if (pending.find ("\"stop\"") != ::std::string::npos) {
-            context->state.general.keepRunning = false;
+            stopEngine (context);
         } else if (pending.find ("\"configure\"") != ::std::string::npos) {
             const auto extractNumber = [&pending] (const char* key) -> double {
                 const auto pos = pending.find (key);
@@ -733,7 +752,7 @@ void stdinCommandLoop (ApplicationContext* context) {
 // Only sets the flag: logging or allocating in a signal handler can deadlock.
 void signalHandler (int) {
     if (g_context) {
-        g_context->state.general.keepRunning = false;
+        stopEngine (g_context);
     }
 }
 } // namespace
@@ -888,6 +907,7 @@ int main (int argc, char* argv []) {
         const auto held = [&] { return g_paused.load () && submitSeq >= 3; };
         bool heldInShm = false;
         app.setFrameCallback ([&] (WallpaperApplication& application) {
+            g_loaded = true;
             g_profiler.begin (StageProfiler::Clock::now ());
             constexpr int kWarmupFrames = 10;
             ++frameNo;
