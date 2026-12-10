@@ -198,10 +198,31 @@ def case_scripted_value(root):
     return renders, None
 
 
+def case_sloppy_annotations(root):
+    # Editor annotations as shipped on the Workshop: a missing quote and "01".
+    # Dropping either one leaves its value unset and the picture black.
+    frag = """
+// [COMBO] {"material":"m","combo":"LIT","type":"options","default":1,"options":{On":1}}
+uniform sampler2D g_Texture0;
+uniform float u_gain; // {"material":"gain","default":1,"range":[0,01]}
+in vec2 v_TexCoord;
+void main () {
+#if LIT
+    out_FragColor = texture (g_Texture0, v_TexCoord) * u_gain;
+#else
+    out_FragColor = vec4 (0.0);
+#endif
+}
+"""
+    project(root, files={"shaders/flat.frag": frag})
+    return renders, None
+
+
 CASES = {"plain": case_plain, "missing-composite": case_missing_composite,
          "untextured-particle": case_untextured_particle,
          "trailing-comma": case_trailing_comma, "filename-case": case_filename_case,
-         "scripted-value": case_scripted_value}
+         "scripted-value": case_scripted_value,
+         "sloppy-annotations": case_sloppy_annotations}
 
 
 def main():
