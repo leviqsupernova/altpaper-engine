@@ -505,8 +505,11 @@ int runRendererChild(int argc, char **argv) {
     fflush(stdout);
     return 2;
   }
-  // A video renderer replaces the requested size with the video's own.
-  protocol.enableTransport(renderer->spec().width, renderer->spec().height);
+  // A video renderer replaces the requested size with the video's own, a web
+  // renderer with a fixed-size page's once it has measured it.
+  renderer->whenSized([&] {
+    protocol.enableTransport(renderer->spec().width, renderer->spec().height);
+  });
   protocol.publishReady();
   const int result = app.exec();
   benchReportRenderFrames("final");

@@ -60,6 +60,11 @@ class Renderer : public QObject {
   // Child side: offer pictures as shared GPU buffers.  `announce` is called
   // once the buffers can be connected to; never when only shared memory works.
   virtual void startZeroCopy(std::function<void()> announce) { Q_UNUSED(announce); }
+  // Child side: run `then` once spec() holds the size of the published picture.
+  virtual void whenSized(std::function<void()> then) { then(); }
+  // A web page that does not follow the window is published at its own size;
+  // empty for everything else.
+  virtual QSize fixedPageSize() const { return {}; }
   // Frames reach Plasma as shared GPU buffers instead of CPU copies.
   virtual bool zeroCopy() const { return false; }
   virtual QString rendererName() const = 0;

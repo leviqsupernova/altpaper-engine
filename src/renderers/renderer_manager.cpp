@@ -1003,6 +1003,10 @@ QJsonObject RendererManager::statusFor(const Entry *entry) const {
                 entry->renderer && entry->renderer->zeroCopy() ? QStringLiteral("dmabuf")
                                                                : QStringLiteral("shm"));
   result.insert(QStringLiteral("bridge"), bridges_.statusFor(entry->output));
+  const QSize page = entry->renderer ? entry->renderer->fixedPageSize() : QSize();
+  if (!page.isEmpty()) {
+    result.insert(QStringLiteral("pageSize"), QJsonArray{page.width(), page.height()});
+  }
   return result;
 }
 

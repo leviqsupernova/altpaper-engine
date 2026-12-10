@@ -512,6 +512,13 @@ bool IsolatedRenderer::hasFrame() const {
   return (relay_ && relay_->hasFrame()) || Renderer::hasFrame();
 }
 
+QSize IsolatedRenderer::fixedPageSize() const {
+  const auto *header = sceneTransportView_.header;
+  if (spec_.type != QStringLiteral("web") || !header) return {};
+  const QSize size(static_cast<int>(header->width), static_cast<int>(header->height));
+  return size == QSize(spec_.width, spec_.height) ? QSize() : size;
+}
+
 void IsolatedRenderer::refreshCpuFrame() {
   const auto *header = sceneTransportView_.header;
   if (!header || !relay_->requestSnapshot()) return;

@@ -205,6 +205,46 @@ QImage decodeDataUrl(const QString &dataUrl) {
   return image.convertToFormat(QImage::Format_RGBA8888);
 }
 
+// A fixed-size page needs this long after load, and after a resize, to lay out.
+constexpr int kLayoutSettleMs = 250;
+// Published at the window's size if the page has not been measured by then.
+constexpr int kSizeDeadlineMs = 5000;
+
+// The box of a page that is one canvas, video, picture or painted block, as
+// [x, y, width, height]; null for anything else, which follows the window.
+const char kPageBoxScript[] = R"JS(
+(function(){
+  var body = document.body;
+  if (!body || getComputedStyle(document.documentElement).backgroundImage !== 'none'
+      || getComputedStyle(body).backgroundImage !== 'none') return null;
+  function media(n){ return /^(canvas|video|img|svg|object|embed|iframe)$/i.test(n.nodeName); }
+  function paints(n){
+    var s = getComputedStyle(n);
+    return s.backgroundImage !== 'none' || s.backgroundColor !== 'rgba(0, 0, 0, 0)';
+  }
+  function shown(n){
+    var s = getComputedStyle(n), r = n.getBoundingClientRect();
+    return s.visibility !== 'hidden' && +s.opacity > 0 && r.width > 1 && r.height > 1;
+  }
+  var e = body;
+  while (!media(e) && (e === body || !paints(e))) {
+    var kids = Array.prototype.filter.call(e.children, shown);
+    var text = Array.prototype.some.call(e.childNodes, function(n){
+      return n.nodeType === 3 && n.textContent.trim() !== '';
+    });
+    if (kids.length !== 1 || text) break;
+    e = kids[0];
+  }
+  if (e === body) return null;
+  var r = e.getBoundingClientRect();
+  return [r.left + window.scrollX, r.top + window.scrollY, r.width, r.height];
+})()
+)JS";
+
+bool sameSize(const QSize &a, const QSize &b) {
+  return qAbs(a.width() - b.width()) <= 1 && qAbs(a.height() - b.height()) <= 1;
+}
+
 // The canvas readback fallback needs the WebGL buffer kept between frames.
 // That changes what pages draw, so it is only forced where the fallback is used.
 // shortcut: a Wayland-platform child still forces it, so auto-clearing pages
@@ -570,12 +610,14 @@ bool WebRenderer::start(QString *error) {
     }
     if (!ok) {
       activateFallback(QStringLiteral("web load failed"));
+      settleSize({});
       return;
     }
     applyMediaVolume();
     if (view_ && view_->page() && !propertiesScript_.isEmpty()) {
       view_->page()->runJavaScript(propertiesScript_);
     }
+    QTimer::singleShot(kLayoutSettleMs, this, &WebRenderer::measurePage);
   });
   view_->load(QUrl::fromLocalFile(QFileInfo(spec_.file).absoluteFilePath()));
   view_->show();
@@ -591,9 +633,15 @@ bool WebRenderer::start(QString *error) {
   lastPushMs_ = 0;
   frameCount_ = 0;
   fpsEpochMs_ = QDateTime::currentMSecsSinceEpoch();
-  frame_ = placeholderFrame(QStringLiteral("ANISPAPER WEB"));
-  QTimer::singleShot(0, this, [this] { emit frameReady(frame_); });
-  frameTimer_.start(qMax(1, 1000 / qBound(1, spec_.fps, 60)));
+  frame_ = {};
+  sizeKnown_ = false;
+  page_ = {};
+  // The page is measured and cut out with grab(), which Wayland cannot do.
+  if (!grabIsComplete()) {
+    settleSize({});
+  } else {
+    QTimer::singleShot(kSizeDeadlineMs, this, [this] { settleSize({}); });
+  }
   if (g_webProfiler.enabled) {
     // Page-rate probe: reads the pump loop's rAF tick counter every 5 s.
     // Tells whether the page itself renders at 60 Hz or is throttled.
@@ -630,6 +678,79 @@ bool WebRenderer::start(QString *error) {
     rafProbe->start();
   }
   return true;
+}
+
+void WebRenderer::whenSized(std::function<void()> then) {
+  if (sizeKnown_) {
+    then();
+  } else {
+    sized_ = std::move(then);
+  }
+}
+
+void WebRenderer::readPageBox(std::function<void(const QRect &)> then) {
+  if (sizeKnown_ || !view_ || !view_->page()) return;
+  QPointer<WebRenderer> self(this);
+  view_->page()->runJavaScript(
+      QString::fromUtf8(kPageBoxScript), [self, then](const QVariant &result) {
+        if (!self || self->sizeKnown_ || !self->view_) return;
+        const QVariantList box = result.toList();
+        then(box.size() == 4
+                 ? QRectF(box[0].toDouble(), box[1].toDouble(), box[2].toDouble(),
+                          box[3].toDouble())
+                       .toRect()
+                 : QRect());
+      });
+}
+
+// A page that follows the window fills whatever area it is given, so every fit
+// shows it the same.  One whose box keeps its size when the window changes is a
+// picture of that size, which the views can place.
+void WebRenderer::measurePage() {
+  readPageBox([this](const QRect &first) {
+    const QSize window(spec_.width, spec_.height);
+    // Small boxes are widgets on a page, not the page.
+    if (first.isEmpty() || sameSize(first.size(), window) ||
+        qint64(first.width()) * first.height() * 10 <
+            qint64(window.width()) * window.height()) {
+      settleSize({});
+      return;
+    }
+    view_->resize(window * 3 / 4);
+    QTimer::singleShot(kLayoutSettleMs, this, [this, first, window] {
+      readPageBox([this, first, window](const QRect &second) {
+        const bool fixed = sameSize(first.size(), second.size());
+        // A page larger than the window needs a view that holds all of it.
+        const QSize room =
+            fixed ? window.expandedTo(QSize(qMax(first.width(), first.x() + first.width()),
+                                            qMax(first.height(), first.y() + first.height())))
+                        .boundedTo(QSize(3840, 2160))
+                  : window;
+        view_->resize(room);
+        QTimer::singleShot(kLayoutSettleMs, this, [this, fixed, room] {
+          readPageBox([this, fixed, room](const QRect &box) {
+            const QRect page = box.intersected(QRect(QPoint(0, 0), room));
+            settleSize(fixed && page.width() >= 64 && page.height() >= 64 ? page : QRect());
+          });
+        });
+      });
+    });
+  });
+}
+
+void WebRenderer::settleSize(const QRect &page) {
+  if (!running_ || sizeKnown_) return;
+  sizeKnown_ = true;
+  if (!page.isEmpty()) {
+    page_ = page;
+    spec_.width = page.width();
+    spec_.height = page.height();
+  }
+  if (frame_.isNull()) frame_ = placeholderFrame(QStringLiteral("ANISPAPER WEB"));
+  if (sized_) sized_();
+  sized_ = {};
+  QTimer::singleShot(0, this, [this] { emit frameReady(frame_); });
+  if (!paused_) frameTimer_.start(qMax(1, 1000 / qBound(1, spec_.fps, 60)));
 }
 
 void WebRenderer::startZeroCopy(std::function<void()> announce) {
@@ -726,9 +847,11 @@ void WebRenderer::onComposite() {
       gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, draw);
       gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
       gl->glDisable(GL_SCISSOR_TEST);
+      const QRect page = page_.isEmpty() ? QRect(QPoint(0, 0), source) : page_;
       // The view is bottom-up; a shared buffer holds the top row first.
-      gl->glBlitFramebuffer(0, 0, source.width(), source.height(), 0, spec_.height,
-                            spec_.width, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+      gl->glBlitFramebuffer(page.x(), source.height() - page.y() - page.height(),
+                            page.x() + page.width(), source.height() - page.y(), 0,
+                            spec_.height, spec_.width, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
       paintUnder(target, window_->color());
       publisher_.endFrame();
       shared_.start();
@@ -770,6 +893,7 @@ void WebRenderer::stop() {
   underlay_.reset();
   window_ = nullptr;
   announce_ = {};
+  sized_ = {};
   if (view_) {
     view_->close();
     view_.reset();
@@ -842,12 +966,13 @@ double WebRenderer::frameRate() const { return fps_; }
 void WebRenderer::applyPlayback(int fps, double volume) {
   Renderer::applyPlayback(fps, volume);
   applyMediaVolume();
-  if (running_ && !paused_) {
+  if (running_ && !paused_ && sizeKnown_) {
     frameTimer_.start(qMax(1, 1000 / qBound(1, spec_.fps, 60)));
   }
 }
 
 void WebRenderer::captureFrame() {
+  if (!sizeKnown_) return;
   if (pausePending_) pause();
   if (!running_ || paused_ || !view_ || !view_->page()) {
     return;
@@ -941,7 +1066,10 @@ bool WebRenderer::tryGrab() {
   }
   QElapsedTimer tGrab, tConv, tCheck;
   if (g_webProfiler.enabled) tGrab.start();
-  const QPixmap pixmap = view_->grab();
+  // Before the size is settled there is nothing to share (see captureFrame).
+  if (!sizeKnown_) return false;
+  const QPixmap pixmap =
+      view_->grab(page_.isEmpty() ? QRect(QPoint(0, 0), QSize(-1, -1)) : page_);
   if (g_webProfiler.enabled) {
     g_webProfiler.grabMs += tGrab.elapsed();
     tConv.start();

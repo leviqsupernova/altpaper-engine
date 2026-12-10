@@ -35,12 +35,18 @@ class WebRenderer final : public Renderer {
   double frameRate() const override;
   void applyPlayback(int fps, double volume) override;
   void startZeroCopy(std::function<void()> announce) override;
+  void whenSized(std::function<void()> then) override;
 
  public slots:
   void ingestCapturedFrame(const QString &dataUrl);
 
  private:
   void captureFrame();
+  // Decides whether the page follows the window or has a size of its own, then
+  // settles the published size (`page` within the view; empty: all of it).
+  void measurePage();
+  void readPageBox(std::function<void(const QRect &)> then);
+  void settleSize(const QRect &page);
   void watchComposites();
   void onComposite();
   void paintUnder(unsigned int framebuffer, const QColor &color);
@@ -60,6 +66,9 @@ class WebRenderer final : public Renderer {
   std::unique_ptr<QOpenGLShaderProgram> underlay_;
   std::unique_ptr<QOpenGLVertexArrayObject> underlayVao_;
   std::function<void()> announce_;
+  std::function<void()> sized_;
+  bool sizeKnown_ = false;
+  QRect page_;  // the published part of the view; empty: all of it
   QQuickWindow *window_ = nullptr;  // the view's, once composites are watched
   QElapsedTimer shared_;
   bool cpuWasNeeded_ = true;

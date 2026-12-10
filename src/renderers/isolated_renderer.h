@@ -32,6 +32,7 @@ class IsolatedRenderer final : public Renderer {
   qint64 processId() const override;
   double frameRate() const override;
   bool hasFrame() const override;
+  QSize fixedPageSize() const override;
   bool zeroCopy() const override { return relay_ && relay_->hasProducer(); }
   void applyPlayback(int fps, double volume) override;
 

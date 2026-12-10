@@ -90,6 +90,9 @@ assert.deepEqual(L.webPicture([[2560, 1440]]), { size: [2560, 1440], fixed: true
 assert.deepEqual(L.webPicture([[2560, 1440], [2560, 1440]]), { size: [2560, 1440], fixed: true });
 assert.deepEqual(L.webPicture([[1080, 1920], [2560, 1440]]), { size: [2560, 1440], fixed: false });
 assert.deepEqual(L.webPicture([[7680, 1440]]), { size: [3840, 720], fixed: false });
+// A page of a fixed size can be placed unless it is exactly the screen.
+assert.deepEqual(L.webPicture([[2560, 1440]], [1280, 720]), { size: [1280, 720], fixed: false });
+assert.deepEqual(L.webPicture([[1280, 720]], [1280, 720]), { size: [1280, 720], fixed: true });
 
 console.log("ui_logic_test: ok");
 
