@@ -117,7 +117,7 @@ install_build() {
     while [[ -n "$dir" && ! -d "$dir" ]]; do dir=${dir%/*}; done
     [[ -w "${dir:-/}" ]] || die "cannot write to ${dir:-/}"
   done <"$BACKUP_DIR/files"
-  printf 'Rollback: %q rollback %q\n' "$BACKUP_DIR/live-upgrade.sh" "$BACKUP_DIR/backup.tar" >&2
+  printf 'Rollback: systemctl --user stop anispaper.service; %q rollback %q\n' "$BACKUP_DIR/live-upgrade.sh" "$BACKUP_DIR/backup.tar" >&2
   # Always copy: "same mtime" must not leave an old file in place.
   # Unattended, a half install would stay until someone ran the rollback.
   if ! CMAKE_INSTALL_ALWAYS=1 cmake --install "$build" >&2; then

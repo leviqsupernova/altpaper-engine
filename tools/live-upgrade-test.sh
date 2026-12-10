@@ -69,6 +69,9 @@ cp -p "$ROOT/state" "$FAKE/.config/anispaper/wallpapers.json"
 exec 9<"$SO"
 "$UPGRADE" install "$ARCHIVE" "$BUILD" >/dev/null 2>"$ROOT/install.log" ||
   { cat "$ROOT/install.log"; fail "install"; }
+# The printed rollback must stop the daemon first; it would write over the restore.
+grep -qxF "$(printf 'Rollback: systemctl --user stop anispaper.service; %q rollback %q' \
+  "${ARCHIVE%/*}/live-upgrade.sh" "$ARCHIVE")" "$ROOT/install.log" || fail "rollback line"
 cmp -s /dev/fd/9 "$REAL_HOME/${SO#"$FAKE"/}" || fail "the plugin was overwritten in place"
 exec 9<&-
 
