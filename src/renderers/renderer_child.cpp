@@ -10,6 +10,7 @@
 #include <QBuffer>
 #include <QCommandLineParser>
 #include <QFile>
+#include <QJsonArray>
 #include <QIODevice>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -79,6 +80,8 @@ class ChildProtocol final : public QObject {
         stdinNotifier_(STDIN_FILENO, QSocketNotifier::Read, this) {
     connect(&stdinNotifier_, &QSocketNotifier::activated, this,
             &ChildProtocol::readCommands);
+    connect(renderer_, &Renderer::restartNeeded, this,
+            [this] { publish({{QStringLiteral("event"), QStringLiteral("restart-needed")}}); });
     connect(renderer_, &Renderer::frameReady, this,
             [this](const QImage &image) { publishFrame(image); });
     connect(renderer_, &Renderer::fatal, this, [this](const QString &reason) {
@@ -178,6 +181,16 @@ class ChildProtocol final : public QObject {
         const int fps = object.value(QStringLiteral("fps")).toInt(renderer_->spec().fps);
         const double volume = object.value(QStringLiteral("volume")).toDouble(renderer_->spec().volume);
         renderer_->applyPlayback(fps, volume);
+      } else if (command == QStringLiteral("properties")) {
+        RendererSpec next = renderer_->spec();
+        next.properties = document.object().value(QStringLiteral("properties")).toObject();
+        QStringList changed;
+        for (const auto &name : document.object().value(QStringLiteral("changed")).toArray()) {
+          changed << name.toString();
+        }
+        if (!renderer_->setProperties(next, changed)) {
+          publish({{QStringLiteral("event"), QStringLiteral("restart-needed")}});
+        }
       } else if (command == QStringLiteral("stop")) {
         renderer_->stop();
         QCoreApplication::quit();

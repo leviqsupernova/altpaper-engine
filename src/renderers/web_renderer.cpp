@@ -77,6 +77,8 @@ bool allowedLocalFile(const QUrl &url, const QString &rootPrefix,
   });
 }
 
+}  // namespace
+
 class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
  public:
   SandboxInterceptor(QString rootPrefix, QStringList granted, QObject *parent)
@@ -108,10 +110,16 @@ class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
     info.block(true);
   }
 
+  // Called on the UI thread, which is also where requests are intercepted.
+  void setGranted(const QStringList &granted) { granted_ = granted; }
+
  private:
   QString rootPrefix_;
   QStringList granted_;
 };
+
+namespace {
+
 
 // QWebEnginePage that mirrors page console output to a file when
 // ANISPAPER_WEB_CONSOLE=1.  Spina/boot failures otherwise die silently (the
@@ -204,6 +212,12 @@ QImage decodeDataUrl(const QString &dataUrl) {
   if (!image.loadFromData(raw)) return {};
   return image.convertToFormat(QImage::Format_RGBA8888);
 }
+
+// Without GBM (radeonsi before GFX9) a repaint after a still period can show an
+// old or unfinished buffer; animation does not, so a change repaints the whole
+// window for a while.
+bool staleRepaints() { return qgetenv("QTWEBENGINE_FORCE_USE_GBM") == "0"; }
+constexpr int kSettleChangeMs = 200;
 
 // A fixed-size page needs this long after load, and after a resize, to lay out.
 constexpr int kLayoutSettleMs = 250;
@@ -316,6 +330,22 @@ const char kBootstrapScript[] = R"JS(
       }, 33);
     }
     audioListener = cb;
+  };
+  // Repaints all of the window for two seconds (see staleRepaints()).
+  let repaintUntil = 0, veil = null;
+  window.__anispaperRepaint = function(){
+    repaintUntil = performance.now() + 2000;
+    if(veil) return;
+    veil = document.createElement('div');
+    veil.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647';
+    document.documentElement.appendChild(veil);
+    let n = 0;
+    (function step(){
+      // A colour, not opacity: only a repaint redraws the tiles below.
+      veil.style.background = (++n & 1) ? 'rgba(0,0,0,0.004)' : 'rgba(1,1,1,0.004)';
+      if(performance.now() < repaintUntil) requestAnimationFrame(step);
+      else { veil.remove(); veil = null; }
+    })();
   };
   window.wallpaperRequestAnimationFrame = window.wallpaperRequestAnimationFrame
       || function(cb){ return window.requestAnimationFrame(cb); };
@@ -534,10 +564,10 @@ bool WebRenderer::start(QString *error) {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
   profile_->setPushServiceEnabled(false);
 #endif
-  auto *interceptor = new SandboxInterceptor(
+  interceptor_ = new SandboxInterceptor(
       canonicalDirPrefix(spec_.file),
       WallpaperProperties::grantedPaths(spec_.properties), profile_.get());
-  profile_->setUrlRequestInterceptor(interceptor);
+  profile_->setUrlRequestInterceptor(interceptor_);
   QObject::connect(profile_.get(), &QWebEngineProfile::downloadRequested, this,
                    [](QWebEngineDownloadRequest *download) {
                      if (download) download->cancel();
@@ -616,6 +646,10 @@ bool WebRenderer::start(QString *error) {
     applyMediaVolume();
     if (view_ && view_->page() && !propertiesScript_.isEmpty()) {
       view_->page()->runJavaScript(propertiesScript_);
+    }
+    // A page that paints once after loading must not be caught on an old buffer.
+    if (staleRepaints()) {
+      view_->page()->runJavaScript(QStringLiteral("window.__anispaperRepaint&&window.__anispaperRepaint()"));
     }
     QTimer::singleShot(kLayoutSettleMs, this, &WebRenderer::measurePage);
   });
@@ -808,7 +842,7 @@ void WebRenderer::paintUnder(unsigned int framebuffer, const QColor &color) {
 // Runs inside the scene graph's frame, with its context current.
 void WebRenderer::onComposite() {
   // Paused: nothing new is shared, but preview.frame is still answered.
-  if (!announce_ || (paused_ && !snapshotPending_)) return;
+  if (!announce_ || (paused_ && !snapshotPending_) || settlingChange()) return;
   const int interval = 1000 / qBound(1, spec_.fps, 60);
   const qint64 wait = shared_.isValid() ? interval - 3 - shared_.elapsed() : 0;
   const auto retry = [this](int after) {
@@ -899,6 +933,7 @@ void WebRenderer::stop() {
     view_.reset();
   }
   profile_.reset();
+  interceptor_ = nullptr;
 }
 
 void WebRenderer::pause() {
@@ -974,7 +1009,7 @@ void WebRenderer::applyPlayback(int fps, double volume) {
 void WebRenderer::captureFrame() {
   if (!sizeKnown_) return;
   if (pausePending_) pause();
-  if (!running_ || paused_ || !view_ || !view_->page()) {
+  if (!running_ || paused_ || !view_ || !view_->page() || settlingChange()) {
     return;
   }
   if (g_webProfiler.enabled) {
@@ -1202,15 +1237,8 @@ QImage WebRenderer::placeholderFrame(const QString &reason) const {
 
 void WebRenderer::injectScripts() {
   if (!view_ || !view_->page()) return;
-  auto insert = [this](const QString &name, const QString &source) {
-    if (source.isEmpty()) return;
-    QWebEngineScript script;
-    script.setName(name);
-    script.setInjectionPoint(QWebEngineScript::DocumentCreation);
-    script.setWorldId(QWebEngineScript::MainWorld);
-    script.setRunsOnSubFrames(false);
-    script.setSourceCode(source);
-    view_->page()->scripts().insert(script);
+  const auto insert = [this](const QString &name, const QString &source) {
+    injectScript(name, source);
   };
   if (!grabIsComplete()) {
     insert(QStringLiteral("anispaper-keep-buffer"), QString::fromUtf8(kKeepBufferScript));
@@ -1227,6 +1255,56 @@ void WebRenderer::injectScripts() {
   // Built once: it lists the picked folders.
   propertiesScript_ = WallpaperProperties::applyUserPropertiesScript(spec_.properties);
   insert(QStringLiteral("anispaper-we-properties"), propertiesScript_);
+}
+
+// Runs `source` before the page's own scripts, replacing one of that name.
+void WebRenderer::injectScript(const QString &name, const QString &source) {
+  QWebEngineScriptCollection &scripts = view_->page()->scripts();
+  for (const QWebEngineScript &old : scripts.find(name)) scripts.remove(old);
+  if (source.isEmpty()) return;
+  QWebEngineScript script;
+  script.setName(name);
+  script.setInjectionPoint(QWebEngineScript::DocumentCreation);
+  script.setWorldId(QWebEngineScript::MainWorld);
+  script.setRunsOnSubFrames(false);
+  script.setSourceCode(source);
+  scripts.insert(script);
+}
+
+// As in Wallpaper Engine: the running page gets the changed properties.
+bool WebRenderer::setProperties(const RendererSpec &next, const QStringList &changed) {
+  if (!running_ || paused_ || !view_ || !view_->page()) return false;
+  spec_.properties = next.properties;
+  interceptor_->setGranted(WallpaperProperties::grantedPaths(spec_.properties));
+  // For a reload, and for a page still loading.
+  propertiesScript_ = WallpaperProperties::applyUserPropertiesScript(spec_.properties);
+  injectScript(QStringLiteral("anispaper-we-properties"), propertiesScript_);
+  if (!loaded_) return true;
+  // Not restarted while it runs, or a dragged slider would never show.
+  if (staleRepaints() && !settlingChange()) changeClock_.start();
+  QJsonObject delta;
+  for (const QString &name : changed) delta.insert(name, spec_.properties.value(name));
+  const QByteArray json =
+      QJsonDocument(WallpaperProperties::applyUserPropertiesPayload(delta))
+          .toJson(QJsonDocument::Compact);
+  QPointer<WebRenderer> self(this);
+  view_->page()->runJavaScript(
+      QStringLiteral("(function(){const l=window.wallpaperPropertyListener;"
+                     "if(!l||typeof l.applyUserProperties!=='function')return false;"
+                     "const p=%1;Object.assign(window.__anispaperUserProperties||{},p);"
+                     "try{l.applyUserProperties(p)}catch(e){}"
+                     "if(%2&&window.__anispaperRepaint)window.__anispaperRepaint();"
+                     "return true;})()")
+          .arg(QString::fromUtf8(json), staleRepaints() ? QStringLiteral("true")
+                                                        : QStringLiteral("false")),
+      [self](const QVariant &taken) {
+        if (self && !taken.toBool()) emit self->restartNeeded();
+      });
+  return true;
+}
+
+bool WebRenderer::settlingChange() const {
+  return changeClock_.isValid() && changeClock_.elapsed() < kSettleChangeMs;
 }
 
 void WebRenderer::applyMediaVolume(bool play) {

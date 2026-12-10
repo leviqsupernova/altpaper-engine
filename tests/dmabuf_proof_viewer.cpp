@@ -11,6 +11,7 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <algorithm>
 #include <cstdio>
 
 int main(int argc, char **argv) {
@@ -51,10 +52,12 @@ int main(int argc, char **argv) {
   if (qEnvironmentVariableIsSet("ANISPAPER_VIEWER_FULLSCREEN")) view.showFullScreen();
   else view.show();
 
-  // ANISPAPER_VIEWER_WATCH=1: report blank pictures (flashes) and path changes.
+  // ANISPAPER_VIEWER_WATCH=1: report blank pictures (flashes), path changes and
+  // every change of the mean colour.
   QTimer watch;
   int blank = 0, grabs = 0;
   bool wasActive = false;
+  int seen[3] = {-1000, -1000, -1000};
   QObject::connect(&watch, &QTimer::timeout, &app, [&] {
     const bool active = frame->property("active").toBool();
     if (active != wasActive) {
@@ -63,11 +66,23 @@ int main(int argc, char **argv) {
     }
     const QImage image = view.grabWindow().scaled(64, 36);
     if (image.isNull() || clock.elapsed() < 5000) return;
-    int dark = 0;
+    int dark = 0, mean[3] = {0, 0, 0};
     for (int y = 0; y < image.height(); ++y)
-      for (int x = 0; x < image.width(); ++x)
-        if (qGray(image.pixel(x, y)) < 16) ++dark;
+      for (int x = 0; x < image.width(); ++x) {
+        const QRgb pixel = image.pixel(x, y);
+        if (qGray(pixel) < 16) ++dark;
+        mean[0] += qRed(pixel);
+        mean[1] += qGreen(pixel);
+        mean[2] += qBlue(pixel);
+      }
     ++grabs;
+    for (int &channel : mean) channel /= image.width() * image.height();
+    if (qAbs(mean[0] - seen[0]) > 24 || qAbs(mean[1] - seen[1]) > 24 ||
+        qAbs(mean[2] - seen[2]) > 24) {
+      std::copy(mean, mean + 3, seen);
+      std::printf("watch: t=%.1f colour=%d,%d,%d\n", clock.elapsed() / 1000.0, mean[0],
+                  mean[1], mean[2]);
+    }
     if (dark > image.width() * image.height() * 9 / 10) {
       ++blank;
       std::printf("watch: t=%.1f BLANK\n", clock.elapsed() / 1000.0);

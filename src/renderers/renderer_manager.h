@@ -34,6 +34,11 @@ class RendererManager final : public QObject {
   // Only the reason "stopped" forgets the saved assignment.
   QJsonObject stop(const QString &output,
                    const QString &reason = QStringLiteral("stopped"));
+  // The wallpaper on `output` has new property values (`changed` names them).
+  // A web page takes them as it runs; anything else is restarted, with the old
+  // picture on screen until the new renderer has one.
+  bool setProperties(const QJsonObject &item, const QString &output,
+                     const RendererOptions &options, const QStringList &changed);
   // What the screen `output` shows: its picture, placed.
   QImage lastFrame(const QString &output) const;
   // Which renderer feeds each screen and where the picture goes on it.
@@ -97,6 +102,8 @@ class RendererManager final : public QObject {
   RendererSpec makeSpec(const QJsonObject &item, const QString &output,
                         const RendererOptions &options) const;
   void createRenderer(Entry *entry, bool staticFallback);
+  // A new renderer for the same bridge and views.
+  void restartInPlace(Entry *entry);
   void destroyRenderer(Entry *entry);
   // The output is being fed through shared memory again: drop its buffers.
   void endZeroCopy(const QString &output);

@@ -14,6 +14,7 @@ class QOpenGLVertexArrayObject;
 class QQuickWindow;
 class QWebEngineProfile;
 class QWebEngineView;
+class SandboxInterceptor;
 
 // Isolated QtWebEngine wallpaper.  Remote/network URLs are blocked; frames come
 // from a canvas readback (WebGL/2D) with QWidget::grab as a local-HTML fallback.
@@ -36,6 +37,7 @@ class WebRenderer final : public Renderer {
   void applyPlayback(int fps, double volume) override;
   void startZeroCopy(std::function<void()> announce) override;
   void whenSized(std::function<void()> then) override;
+  bool setProperties(const RendererSpec &next, const QStringList &changed) override;
 
  public slots:
   void ingestCapturedFrame(const QString &dataUrl);
@@ -58,9 +60,14 @@ class WebRenderer final : public Renderer {
   void activateFallback(const QString &reason);
   QImage placeholderFrame(const QString &reason) const;
   void injectScripts();
+  void injectScript(const QString &name, const QString &source);
   void applyMediaVolume(bool play = true);
+  // Just after a change on a GPU path that can hand out old buffers: nothing is
+  // published until the page has repainted a few times.
+  bool settlingChange() const;
 
   std::unique_ptr<QWebEngineProfile> profile_;
+  SandboxInterceptor *interceptor_ = nullptr;  // owned by profile_
   std::unique_ptr<QWebEngineView> view_;
   DmabufPublisher publisher_;
   std::unique_ptr<QOpenGLShaderProgram> underlay_;
@@ -86,6 +93,7 @@ class WebRenderer final : public Renderer {
   bool jsInFlight_ = false;
   QElapsedTimer jsClock_;
   QElapsedTimer loadClock_;
+  QElapsedTimer changeClock_;
   QString propertiesScript_;
   qint64 lastPushMs_ = 0;
   int frameCount_ = 0;

@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QSize>
 #include <QString>
+#include <QStringList>
 #include <QtGlobal>
 
 // The renderer contract is deliberately small.  It is shared by the isolated
@@ -82,12 +83,22 @@ class Renderer : public QObject {
     spec_.volume = qBound(0.0, volume, 1.0);
   }
 
+  // Hands changed wallpaper properties (`changed` names them within
+  // next.properties) to the running renderer.  False: it has to be restarted.
+  virtual bool setProperties(const RendererSpec &next, const QStringList &changed) {
+    Q_UNUSED(next);
+    Q_UNUSED(changed);
+    return false;
+  }
+
   const RendererSpec &spec() const { return spec_; }
 
  signals:
   void ready();
   void frameReady(const QImage &frame);
   void fatal(const QString &reason);
+  // setProperties() was accepted but the page cannot take the change after all.
+  void restartNeeded();
 
  protected:
   RendererSpec spec_;

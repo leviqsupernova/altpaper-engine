@@ -132,7 +132,8 @@ def check(binary, kind, source, size, animated=True, expect=()):
                 count += 1
             return count
 
-        drain(1.0)
+        # On radeonsi before GFX9 a page repaints for 2 s after loading.
+        drain(1.0 if animated else 2.5)
         list(child.events(0.2))
         published = drain(1.5)
         cpu = [e for e in child.events(0.2) if e.get("event") == "frame"]
