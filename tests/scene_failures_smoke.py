@@ -29,12 +29,13 @@ void main () {
 """
 FRAG = """
 uniform sampler2D g_Texture0;
+uniform vec3 g_Color;
 in vec2 v_TexCoord;
-void main () { out_FragColor = texture (g_Texture0, v_TexCoord); }
+void main () { out_FragColor = texture (g_Texture0, v_TexCoord) * vec4 (g_Color, 1.0); }
 """
 
 
-def texture(size=4):
+def texture(size=256):  # an image is drawn at its texture's size
     """An uncompressed RGBA .tex file."""
     pixels = bytes((200, 40, 40, 255)) * (size * size)
     return (b"TEXV0005\0TEXI0001\0" + struct.pack("<6I", 0, 0, size, size, size, size)
@@ -96,6 +97,15 @@ def pack(root, rename):
     (root / "scene.pkg").write_bytes(sized("PKGV0019") + struct.pack("<I", len(files)) + table + blob)
 
 
+def corner_pixel(events):
+    """RGB near a corner of the newest frame in the child's shared memory."""
+    path = next(e["path"] for e in events if e.get("event") == "transport")
+    data = pathlib.Path("/dev/shm", path.lstrip("/")).read_bytes()
+    index, width, height, stride = struct.unpack_from("<4I", data, 24)
+    offset = 64 + index * stride * height + 8 * stride + 8 * 4
+    return tuple(data[offset:offset + 3])
+
+
 def run(binary, root, assets):
     """Returns (events, exit code or None when still running at ready, log)."""
     env = dict(os.environ, ANISPAPER_WE_ASSETS=str(assets), ANISPAPER_SCENE_NO_DMABUF="1")
@@ -117,6 +127,8 @@ def run(binary, root, assets):
                 if any(e.get("event") == "ready" for e in events):
                     time.sleep(1)  # render-time crashes show after the first frames
                     code = child.poll()
+                    if code is None:
+                        events.append({"pixel": corner_pixel(events)})
                     break
                 if child.poll() is not None:
                     code = child.returncode
@@ -133,7 +145,9 @@ def run(binary, root, assets):
 
 
 def renders(events, code):
-    return code is None and any(e.get("event") == "ready" for e in events)
+    """Still running and showing the red texture."""
+    pixel = next((e["pixel"] for e in events if "pixel" in e), (0, 0, 0))
+    return code is None and pixel[0] > 120 and pixel[1] < 90
 
 
 def case_plain(root):
@@ -177,9 +191,17 @@ def case_filename_case(root):
     return renders, None
 
 
+def case_scripted_value(root):
+    # A property script must not wipe the authored value when it yields nothing.
+    script = "export function update(value) { return value; }"
+    project(root, objects=[image(1, color={"script": script, "value": "1.0 1.0 1.0"})])
+    return renders, None
+
+
 CASES = {"plain": case_plain, "missing-composite": case_missing_composite,
          "untextured-particle": case_untextured_particle,
-         "trailing-comma": case_trailing_comma, "filename-case": case_filename_case}
+         "trailing-comma": case_trailing_comma, "filename-case": case_filename_case,
+         "scripted-value": case_scripted_value}
 
 
 def main():
