@@ -178,6 +178,13 @@ def main():
                         str(video)], check=True)
         check(sys.argv[1], "video", video, (320, 240))
         print("dmabuf_child: video ok")
+        # Too wide for the transport, then too low: both limits must hold.
+        strip = pathlib.Path(directory) / "strip.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        "testsrc2=size=4000x60:rate=30:duration=2", "-pix_fmt", "yuv420p",
+                        str(strip)], check=True)
+        check(sys.argv[1], "video", strip, (3840, 64))
+        print("dmabuf_child: wide video ok")
         if not os.environ.get("DISPLAY"):
             print("dmabuf_child: web skipped, no X display")
             return 0

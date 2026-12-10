@@ -778,6 +778,8 @@ void VideoRenderer::adoptVideoSize() {
     if (size.width() < 64 || size.height() < 64) {
       size.scale(64, 64, Qt::KeepAspectRatioByExpanding);
     }
+    // A strip thinner than 1:60 cannot keep its aspect within both limits.
+    size = size.boundedTo(QSize(3840, 2160));
     spec_.width = size.width();
     spec_.height = size.height();
     return;
