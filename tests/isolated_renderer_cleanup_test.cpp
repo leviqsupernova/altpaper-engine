@@ -2,12 +2,16 @@
 #include "../src/renderers/isolated_renderer.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QTemporaryDir>
 
 #include <cstdio>
 #include <cstring>
 #include <vector>
 
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -64,6 +68,37 @@ class Transport final {
   void *mapping_ = nullptr;
   size_t size_ = 0;
 };
+// The scene engine can deadlock in audio shutdown. A child that ignores both
+// the stop command and SIGTERM must still be gone when stop() returns, so a
+// wallpaper change cannot hang on it.
+bool stopKillsStuckEngine() {
+  QTemporaryDir dir;
+  const QString engine = dir.filePath(QStringLiteral("stuck-engine"));
+  QFile script(engine);
+  if (!script.open(QIODevice::WriteOnly)) return false;
+  script.write("#!/bin/sh\ntrap '' TERM\nexec sleep 60\n");
+  script.close();
+  script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+  qputenv("ANISPAPER_SCENE_ENGINE_BIN", engine.toUtf8());
+  qputenv("DISPLAY", ":99");
+  qputenv("XDG_RUNTIME_DIR", dir.path().toUtf8());
+  qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
+
+  RendererSpec spec;
+  spec.type = QStringLiteral("scene");
+  spec.root = dir.path();
+  IsolatedRenderer renderer(spec);
+  QString error;
+  if (!require(renderer.start(&error), "stuck engine did not start")) return false;
+  const pid_t pid = static_cast<pid_t>(renderer.processId());
+  // Let the shell install its trap before the stop request arrives.
+  ::usleep(200000);
+  QElapsedTimer clock;
+  clock.start();
+  renderer.stop();
+  return require(clock.elapsed() < 5000, "stop() hung on a stuck engine") &&
+         require(pid > 0 && ::kill(pid, 0) != 0, "stuck engine survived stop()");
+}
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -86,6 +121,7 @@ int main(int argc, char **argv) {
   renderer.stop();
   ok = require(!renderer.hasSceneTransportForTesting(),
                "second NotRunning stop was not idempotent") && ok;
+  ok = stopKillsStuckEngine() && ok;
   if (ok) std::puts("isolated_renderer_cleanup_test: PASS");
   return ok ? 0 : 1;
 }
