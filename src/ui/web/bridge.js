@@ -34,7 +34,7 @@
     groups: [], sortOptions: [],
     monitors: [], renderers: [], target: "",
     settings: {}, layout: null,
-    applying: false, dl: null, pending: null, got: new Set(),
+    applying: false, failed: new Map(), dl: null, pending: null, got: new Set(),
     page: "home",
   };
 
@@ -99,10 +99,20 @@
     }));
   }
   const mode = () => (S.layout && outputs().length > 1 ? S.layout.mode : "separate");
-  const rowOf = (name) => S.renderers.find((r) => r.output === name);
+  // Clone and span have one renderer, "*", for every screen.
+  const rowOf = (name) => S.renderers.find((r) => r.output === name || r.output === "*");
   const wallpaperOf = (name) =>
     rowOf(name)?.wallpaperId || S.monitors.find((m) => m.name === name)?.currentWallpaperId || "";
   const shownOn = (id) => outputs().filter((o) => wallpaperOf(o.name) === id).map((o) => o.name);
+  // A wallpaper that did not start: its renderer gave up (safe mode), or the
+  // daemon refused the last Apply.  The error is shown as the daemon wrote it.
+  const crashedOn = (id) => outputs().map((o) => o.name)
+    .filter((n) => rowOf(n)?.safeMode && wallpaperOf(n) === id);
+  const failureOf = (id) => {
+    const [name] = crashedOn(id);
+    if (!name) return S.failed.get(id) || "";
+    return rowOf(name).error || "The renderer stopped after repeated crashes.";
+  };
   const isPaused = (row) => !!(row && (row.paused || row.gamingPaused));
   const fpsText = (row) => (!row ? "off" : isPaused(row) ? "paused" : Math.round(row.fps || 0) + " fps");
   const chosenOutput = () => {
@@ -132,6 +142,10 @@
     renderDetail();
     const { error } = await call("wallpaper.apply", { id: item.id, output });
     S.applying = false;
+    // "safe mode active" repeats what the status row already says; a lost
+    // connection says nothing about the wallpaper.
+    if (!error) S.failed.delete(item.id);
+    else if (client.online && !/^safe mode active/.test(error)) S.failed.set(item.id, String(error));
     if (error) {
       renderDetail();
       toast("Could not apply", explain(error));
@@ -197,21 +211,27 @@
     c.dataset.id = item.id;
     const missing = !!item.missingDependency;
     c.classList.toggle("missing", missing);
-    cardBody(c, item.preview, item.title || item.id,
-             missing ? "Needs Workshop item " + item.dependency
-                     : typeName(item.type) + (item.resolution ? " · " + res(item.resolution) : ""));
+    cardBody(c, item.preview, item.title || item.id, typeLine(item));
     paintBadge(c);
     c.onclick = () => select(item.id);
     c.ondblclick = () => { select(item.id); apply(); };
     return c;
   }
+  const typeLine = (item) => (item.missingDependency
+    ? "Needs Workshop item " + item.dependency
+    : typeName(item.type) + (item.resolution ? " · " + res(item.resolution) : ""));
   function paintBadge(card) {
-    const on = shownOn(card.dataset.id);
-    const text = on.length === 0 ? "" : on.length > 1 ? "On all screens" : "On " + on[0];
+    const id = card.dataset.id, on = shownOn(id), item = S.byId.get(id), why = failureOf(id);
+    if (item) {
+      card.querySelector(".typ").textContent = why || typeLine(item);
+      card.title = why;
+    }
+    const text = why ? "Failed" : on.length === 0 ? "" : on.length > 1 ? "On all screens" : "On " + on[0];
     let badge = card.querySelector(".badge");
     if (!text) { badge?.remove(); return; }
     if (!badge) { badge = el("span", "badge"); card.append(badge); }
     badge.textContent = text;
+    badge.classList.toggle("bad", !!why);
   }
 
   // Rebuilds a rail without losing the scroll position or the focused filter.
@@ -439,30 +459,34 @@
       const on = shownOn(item.id);
       const st = $("#dState");
       const paused = on.length > 0 && on.every((n) => isPaused(rowOf(n)));
-      const text = on.length ? (paused ? "Paused on " : "Playing on ") + on.join(" and ") : "Not on a screen";
+      const crashed = crashedOn(item.id), failure = failureOf(item.id);
+      const text = crashed.length ? "Did not start on " + crashed.join(" and ")
+        : on.length ? (paused ? "Paused on " : "Playing on ") + on.join(" and ") : "Not on a screen";
       if (st.textContent !== text) {
         st.textContent = "";
-        st.className = "state" + (on.length ? "" : " idle");
-        if (on.length) st.append(el("span", "dot"));
+        st.className = "state" + (crashed.length ? " bad" : on.length ? "" : " idle");
+        if (on.length && !crashed.length) st.append(el("span", "dot"));
         st.append(el("span", null, text));
       }
       const targets = mode() === "separate" ? [chosenOutput()] : outs.map((o) => o.name);
       const done = outs.length > 0 && targets.every((n) => on.includes(n));
       const missing = !!item.missingDependency;
       const why = $("#dWhy");
-      why.hidden = !missing;
       why.textContent = missing
-        ? "This preset needs Workshop item " + item.dependency + ", which is not installed." : "";
+        ? "This preset needs Workshop item " + item.dependency + ", which is not installed." : failure;
+      why.hidden = !why.textContent;
       $(".acts [data-open=options]").disabled = missing;
       const button = $("#applyBtn");
-      button.textContent = missing ? "Unavailable"
+      // Applying again is refused until the screen row below is stopped.
+      const stuck = targets.some((n) => crashed.includes(n));
+      button.textContent = stuck ? "Did not start" : missing ? "Unavailable"
         : done ? "Applied" : outs.length ? "Apply to " + targetText() : "Apply";
-      button.disabled = missing || done || S.applying || !outs.length;
-      button.className = "btn big" + (done || missing ? "" : " gold");
+      button.disabled = stuck || missing || done || S.applying || !outs.length;
+      button.className = "btn big" + (stuck || done || missing ? "" : " gold");
     }
 
-    const key = JSON.stringify(outs.map((o) => [o.name, wallpaperOf(o.name), !!rowOf(o.name),
-                                                 S.byId.get(wallpaperOf(o.name))?.title]));
+    const key = JSON.stringify([[...S.failed], outs.map((o) => [o.name, wallpaperOf(o.name), !!rowOf(o.name),
+      !!rowOf(o.name)?.safeMode, S.byId.get(wallpaperOf(o.name))?.title])]);
     const box = $("#dScreens");
     if (key !== screenRows) {
       screenRows = key;

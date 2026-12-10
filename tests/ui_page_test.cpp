@@ -43,6 +43,9 @@ class FakeDaemon : public QLocalServer {
   QList<QJsonObject> calls;
   QString playing;  // wallpaper on FAKE-1
   QString root;     // of steam:1
+  QString crash;    // the renderer gives up with this error
+  QString refuse;   // wallpaper.apply fails with this error
+  QString rowOutput = "FAKE-1";  // "*" is what clone and span report
   QPointer<QLocalSocket> peer;
 
   FakeDaemon() {
@@ -113,11 +116,18 @@ class FakeDaemon : public QLocalServer {
     } else if (method == "status.get") {
       QJsonArray renderers;
       if (!playing.isEmpty()) {
-        QJsonObject row{{"output", "FAKE-1"}, {"wallpaperId", playing}, {"fps", 60.0}, {"state", "running"}};
+        QJsonObject row{{"output", rowOutput}, {"wallpaperId", playing}, {"fps", 60.0}, {"state", "running"}};
         if (full) row.insert("zeroCopy", true);
+        if (!crash.isEmpty()) {
+          row.insert("state", "safe-mode");
+          row.insert("safeMode", true);
+          row.insert("error", crash);
+        }
         renderers.append(row);
       }
       result = QJsonObject{{"renderers", renderers}, {"catalog", QJsonObject{{"items", 2}}}};
+    } else if (method == "wallpaper.apply" && !refuse.isEmpty()) {
+      reply.insert("error", QJsonObject{{"code", -32001}, {"message", refuse}});
     } else if (method == "wallpaper.apply") {
       playing = params.value("id").toString();
     } else if (method == "wallpaper.stop") {
@@ -396,6 +406,44 @@ int main(int argc, char **argv) {
   REQUIRE(waitFor([&] { return daemon.paramsOf("layout.set").size() == 1; }));
   REQUIRE(daemon.paramsOf("layout.set").first().value("placement").toObject().value("FAKE-1")
               .toObject().value("fit").toString() == "fit");
+
+  // Clone and span report one renderer, "*": every screen row reads it.
+  daemon.rowOutput = QStringLiteral("*");
+  PAGE("/60 fps.*GPU direct/.test(document.querySelector('#scrRows .scr-row').textContent)");
+  daemon.playing = QStringLiteral("steam:2");
+  PAGE("document.querySelector('#scrRows .scr-row').textContent.includes('Calm water') && /60 fps/.test(document.querySelector('#scrRows .scr-row').textContent)");
+  daemon.playing = QStringLiteral("steam:1");
+  daemon.rowOutput = QStringLiteral("FAKE-1");
+  PAGE("!document.querySelector('#scrRows .scr-row').textContent.includes('Calm water')");
+
+  // A wallpaper that does not start says why; its screen row offers Stop.
+  click("#nav [data-open=\"home\"]");
+  click("#libGrid .card[data-id=\"steam:2\"]");
+  daemon.crash = QStringLiteral("scene failed: <b>no sky</b>");
+  click("#applyBtn");
+  PAGE("document.querySelector('#applyBtn').textContent === 'Did not start' && document.querySelector('#applyBtn').disabled");
+  PAGE("document.querySelector('#dState').textContent === 'Did not start on FAKE-1'");
+  PAGE("!document.querySelector('#dWhy').hidden && document.querySelector('#dWhy').textContent === 'scene failed: <b>no sky</b>'");
+  PAGE("document.querySelector('#libGrid .card[data-id=\"steam:2\"] .typ').textContent === 'scene failed: <b>no sky</b>'");
+  PAGE("document.querySelector('#libGrid .card[data-id=\"steam:2\"] .badge').textContent === 'Failed'");
+  daemon.calls.clear();
+  click("#dScreens .orow .btn");
+  PAGE("document.querySelector('#dState').textContent === 'Not on a screen'");
+  REQUIRE(daemon.paramsOf("wallpaper.stop") == QList<QJsonObject>{(QJsonObject{{"output", "FAKE-1"}})});
+  PAGE("document.querySelector('#dWhy').hidden");
+  PAGE("document.querySelector('#libGrid .card[data-id=\"steam:2\"] .typ').textContent === 'Video'");
+  daemon.crash.clear();
+
+  // A refused Apply stays on the card and in the panel until one succeeds.
+  daemon.refuse = QStringLiteral("INVALID_WALLPAPER: no scene.pkg");
+  click("#applyBtn");
+  PAGE("document.querySelector('#dWhy').textContent === 'INVALID_WALLPAPER: no scene.pkg' && !document.querySelector('#dWhy').hidden");
+  PAGE("document.querySelector('#libGrid .card[data-id=\"steam:2\"] .typ').textContent.startsWith('INVALID_WALLPAPER')");
+  PAGE("document.querySelector('#applyBtn').textContent === 'Apply to FAKE-1' && !document.querySelector('#applyBtn').disabled");
+  daemon.refuse.clear();
+  click("#applyBtn");
+  PAGE("document.querySelector('#applyBtn').textContent === 'Applied' && document.querySelector('#dWhy').hidden");
+  PAGE("document.querySelector('#libGrid .card[data-id=\"steam:2\"] .typ').textContent === 'Video'");
 
   // No daemon: say so, offer Retry.
   daemon.close();
