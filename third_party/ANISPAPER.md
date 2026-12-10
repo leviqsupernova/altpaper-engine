@@ -67,6 +67,9 @@ Known gaps (not fixed):
   `add*` methods return, global `Vec2`/`Vec3`/`Vec4` constructors and upstream
   `58a7f14`; further script errors remain after those. Scenes show the authored
   values instead (3265468347 is grey instead of its palette).
+  A layer whose authored value is off screen stays there: 3440956853 (particle
+  positions come from scripts) is black. The earlier null write happened to put
+  such layers in a corner.
 - Perspective (3D) scenes are not supported; `wallpaper.apply` refuses them.
 - Text: `CText.cpp` draws one glyph per byte, so non-ASCII text is garbled
   (3640636861, where most panel text is also missing).
