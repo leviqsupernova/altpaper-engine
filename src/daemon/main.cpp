@@ -126,7 +126,8 @@ void removeStaleSceneTransports() {
     const QByteArray command = cmdline.open(QIODevice::ReadOnly)
                                    ? cmdline.read(4096)
                                    : QByteArray();
-    if (command.contains("anis-paper-scene-engine")) continue;
+    // A live child of another daemon (web, video) owns its transport too.
+    if (command.contains("anis-paper-scene-engine") || command.contains("--renderer-child")) continue;
     const QByteArray nativeName = (QStringLiteral("/") + name).toLocal8Bit();
     if (::shm_unlink(nativeName.constData()) == 0) {
       qInfo().noquote() << "removed stale scene transport" << nativeName

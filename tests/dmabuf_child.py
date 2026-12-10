@@ -79,9 +79,10 @@ def signal(sock, kind, index=0, generation=0):
     sock.send(MESSAGE.pack(MAGIC, kind, generation, index, *([0] * 16)))
 
 
-def pixel(path, x, y):
+def pixel(shm, x, y):
     """RGB of the newest frame in a child's shared-memory transport."""
-    data = pathlib.Path("/dev/shm" + path).read_bytes()
+    shm.seek(0)
+    data = shm.read()
     index, _, height, stride = struct.unpack_from("=4I", data, 24)
     offset = 64 + index * stride * height + y * stride + x * 4
     return tuple(data[offset:offset + 3])
@@ -94,7 +95,9 @@ def check(binary, kind, source, size, animated=True, expect=()):
         for event in child.events(20):
             require(event.get("event") != "fatal", f"{kind}: {event}")
             if event.get("event") == "transport":
-                transport, path = (event["width"], event["height"]), event["path"]
+                transport = (event["width"], event["height"])
+                # Held open: a daemon starting elsewhere may unlink the name.
+                shm = open("/dev/shm" + event["path"], "rb")
             announced = announced or event.get("event") == "dmabuf"
             ready = ready or event.get("event") == "ready"
             if ready and announced:
@@ -145,7 +148,7 @@ def check(binary, kind, source, size, animated=True, expect=()):
 
         def expect_pixels(source):
             for x, y, want in expect:
-                got = pixel(path, x, y)
+                got = pixel(shm, x, y)
                 require(all(abs(a - b) <= 6 for a, b in zip(got, want)),
                         f"{kind}: {source} pixel {x},{y} is {got}, want {want}")
 
