@@ -192,4 +192,7 @@ private:
     [[nodiscard]] const base_type& base () const { return *static_cast<const base_type*> (this); }
 };
 
+/** JSON::parse() for Wallpaper Engine's files, which are not always valid JSON. */
+inline JSON parseLenient (const std::string& text) { return JSON::parse (lenientJson (text)); }
+
 } // namespace WallpaperEngine::Data::JSON

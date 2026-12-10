@@ -152,7 +152,6 @@ def renders(events, code):
 
 def case_plain(root):
     project(root)
-    return renders, None
 
 
 def case_missing_composite(root):
@@ -162,7 +161,6 @@ def case_missing_composite(root):
                                                  "index": 1}]}]}
     layer = image(1, effects=[{"file": "effects/e/effect.json", "id": 2, "visible": True}])
     project(root, objects=[layer], files={"effects/e/effect.json": effect})
-    return renders, None
 
 
 def case_untextured_particle(root):
@@ -174,7 +172,6 @@ def case_untextured_particle(root):
     project(root, objects=[image(1), {"id": 2, "name": "p", "particle": "particles/p.json",
                                       "origin": "128 128 0", "visible": True}],
             files={"particles/p.json": particle, "materials/p.json": untextured})
-    return renders, None
 
 
 def case_trailing_comma(root):
@@ -182,20 +179,17 @@ def case_trailing_comma(root):
               '"passes": [{"material": "materials/i.json",},],}')
     layer = image(1, effects=[{"file": "effects/e/effect.json", "id": 2, "visible": True}])
     project(root, objects=[layer], files={"effects/e/effect.json": effect})
-    return renders, None
 
 
 def case_filename_case(root):
     project(root)
     pack(root, {"materials/i.json": "materials/I.json"})
-    return renders, None
 
 
 def case_scripted_value(root):
     # A property script must not wipe the authored value when it yields nothing.
     script = "export function update(value) { return value; }"
     project(root, objects=[image(1, color={"script": script, "value": "1.0 1.0 1.0"})])
-    return renders, None
 
 
 def case_sloppy_annotations(root):
@@ -215,7 +209,6 @@ void main () {
 }
 """
     project(root, files={"shaders/flat.frag": frag})
-    return renders, None
 
 
 def case_hidden_group(root):
@@ -223,14 +216,13 @@ def case_hidden_group(root):
     group = {"id": 5, "name": "group", "visible": False}
     child = image(2, parent=5, color="0.0 1.0 0.0", origin="0 0 0")
     project(root, objects=[image(1), {**group, "origin": "128 128 0"}, child])
-    return renders, None
 
 
 def case_broken_shader(root):
     # Falls back to the unlit texture and says so in one line, without the source.
     project(root, files={"shaders/flat.frag": "void main () { marker_undeclared = 1.0; }\n"})
-    return renders, lambda log: ("marker_undeclared = 1.0" not in log
-                                 and log.count("Shader flat (fragment) failed to compile:") == 1)
+    return lambda log: ("marker_undeclared = 1.0" not in log
+                        and log.count("Shader flat (fragment) failed to compile:") == 1)
 
 
 CASES = {"plain": case_plain, "missing-composite": case_missing_composite,
@@ -253,9 +245,9 @@ def main():
         assets.mkdir()
         for name in names:
             root = pathlib.Path(work, name)
-            check, log_check = CASES[name](root)
+            log_check = CASES[name](root)  # only some cases look at the log
             events, code, log = run(binary, root, assets)
-            ok = check(events, code) and (log_check is None or log_check(log))
+            ok = renders(events, code) and (log_check is None or log_check(log))
             print(f"{'ok' if ok else 'FAIL'} {name}")
             if not ok:
                 failed += 1

@@ -374,7 +374,10 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	    continue;
 	}
 
-	cur->render ();
+	// AnisPaper: a hidden group hides its children, whatever their type.
+	if (!cur->isHiddenByParent ()) {
+	    cur->render ();
+	}
     }
 }
 

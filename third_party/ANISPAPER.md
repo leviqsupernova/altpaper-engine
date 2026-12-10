@@ -53,7 +53,7 @@ upstream fix as of upstream `a0ddce5` (2026-10-29):
   to case; an exact match still wins.
 - `ScriptEngine.cpp`: a property script that returns nothing keeps the authored
   value instead of writing null (black layers).
-- `CObject.{h,cpp}`, `CImage.cpp`, `CText.cpp`, `CParticle.cpp`: a hidden group
+- `CObject.{h,cpp}`, `CScene.cpp`: a hidden group
   hides its children.
 - `CPass.{h,cpp}`, `GLSLContext.cpp`, new `Shaders/ShaderLog.h`: one log line
   per failed shader; the full log and source only with `ANISPAPER_SCENE_DEBUG`.

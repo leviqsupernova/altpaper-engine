@@ -374,7 +374,7 @@ void CText::render () {
     if (!m_valid) {
 	return;
     }
-    if (!m_text.visible->value->getBool () || this->isHiddenByParent ()) {
+    if (!m_text.visible->value->getBool ()) {
 	return;
     }
 

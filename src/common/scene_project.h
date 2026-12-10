@@ -17,6 +17,9 @@ namespace anispaper {
 inline const QStringList kScenePackages{QStringLiteral("scene.pkg"),
                                         QStringLiteral("gifscene.pkg")};
 
+// Larger scene documents are left to the engine rather than read by the daemon.
+constexpr quint32 kMaxSceneBytes = 64u * 1024 * 1024;
+
 // One entry of a PKGV package, matched without regard to case. Empty when the
 // package is unreadable or has no such entry.
 inline QByteArray packageEntry(const QString &packagePath, const QString &name) {
@@ -50,7 +53,6 @@ inline QByteArray packageEntry(const QString &packagePath, const QString &name) 
       foundSize = size;
     }
   }
-  constexpr quint32 kMaxSceneBytes = 64u * 1024 * 1024;
   if (!found || stream.status() != QDataStream::Ok || foundSize > kMaxSceneBytes ||
       !file.seek(file.pos() + foundOffset))
     return {};
@@ -65,10 +67,9 @@ inline QString sceneProjectProblem(const QString &projectDir, const QString &sce
   const QFileInfo loose(sceneFile);
   bool usable = loose.isFile() && loose.size() > 0;
   QByteArray scene;
-  if (usable) {
-    QFile file(sceneFile);
-    if (file.open(QIODevice::ReadOnly)) scene = file.readAll();
-  }
+  if (QFile file(sceneFile);
+      usable && loose.size() <= kMaxSceneBytes && file.open(QIODevice::ReadOnly))
+    scene = file.readAll();
   for (const QString &package : kScenePackages) {
     const QFileInfo info(projectDir + QLatin1Char('/') + package);
     if (!info.isFile() || info.size() == 0) continue;
