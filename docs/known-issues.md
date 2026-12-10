@@ -14,6 +14,10 @@ Updated for v0.2.0. This is the honest list — check here before filing a bug.
   scene wallpapers do; higher notes are not shown. Muting the wallpaper does
   not stop it listening, pausing does. After the sound server restarts, pause
   and resume the wallpaper. Without PulseAudio it hears silence.
+- **A listening web wallpaper could send what it hears away.** Web pages may
+  load remote files, so one could put the 128 numbers (a coarse spectrum of
+  calls or music, not the sound itself) into a request. There is no switch
+  for this yet.
 - **One wallpaper per output, shared across Activities.** Two Activities using
   AnisPaper Frame on the same screen show the same stream. Per-Activity
   wallpapers + pausing invisible outputs is tracked as issue #4.

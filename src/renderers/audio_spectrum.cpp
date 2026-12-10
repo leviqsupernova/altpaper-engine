@@ -18,11 +18,11 @@ constexpr int kFrames = 1024;  // one analysis window, as the scene engine's
 constexpr int kStaleUpdates = 6;
 constexpr double kPi = std::numbers::pi;
 
-void logUnavailable() {
+void logSilence(const char *why) {
   static bool logged = false;
   if (logged) return;
   logged = true;
-  std::fputs("ANISPAPER_AUDIO PulseAudio unavailable: the page hears silence\n", stderr);
+  std::fprintf(stderr, "ANISPAPER_AUDIO %s: the page hears silence\n", why);
 }
 
 }  // namespace
@@ -53,7 +53,7 @@ struct AudioSpectrum::Capture {
     context = pa_context_new(pa_mainloop_get_api(loop), "AnisPaper");
     pa_context_set_state_callback(context, &Capture::onContext, this);
     if (pa_context_connect(context, nullptr, PA_CONTEXT_NOAUTOSPAWN, nullptr) < 0) {
-      logUnavailable();
+      logSilence("PulseAudio unavailable");
     }
   }
 
@@ -72,6 +72,7 @@ struct AudioSpectrum::Capture {
   void dropStream() {
     if (!stream) return;
     pa_stream_set_read_callback(stream, nullptr, nullptr);
+    pa_stream_set_state_callback(stream, nullptr, nullptr);
     pa_stream_disconnect(stream);
     pa_stream_unref(stream);
     stream = nullptr;
@@ -110,7 +111,7 @@ struct AudioSpectrum::Capture {
         break;
       }
       case PA_CONTEXT_FAILED:
-        logUnavailable();
+        logSilence("PulseAudio unavailable");
         break;
       default:
         break;
@@ -121,9 +122,11 @@ struct AudioSpectrum::Capture {
     auto *self = static_cast<Capture *>(data);
     if (!info || !info->default_sink_name) return;
     const std::string monitor = std::string(info->default_sink_name) + ".monitor";
-    if (self->stream && monitor == self->monitor &&
-        PA_STREAM_IS_GOOD(pa_stream_get_state(self->stream))) {
-      return;
+    if (self->stream) {
+      const pa_stream_state_t state = pa_stream_get_state(self->stream);
+      // Not to be disconnected before it is ready; onStream asks again then.
+      if (state == PA_STREAM_CREATING) return;
+      if (state == PA_STREAM_READY && monitor == self->monitor) return;
     }
     self->dropStream();
     self->monitor = monitor;
@@ -131,6 +134,7 @@ struct AudioSpectrum::Capture {
     self->stream = pa_stream_new(context, "Wallpaper audio visualiser", &spec, nullptr);
     if (!self->stream) return;
     pa_stream_set_read_callback(self->stream, &Capture::onData, self);
+    pa_stream_set_state_callback(self->stream, &Capture::onStream, self);
     pa_buffer_attr attr;
     attr.maxlength = attr.tlength = attr.prebuf = attr.minreq = static_cast<uint32_t>(-1);
     attr.fragsize = static_cast<uint32_t>(pa_bytes_per_second(&spec) / 30);
@@ -140,7 +144,20 @@ struct AudioSpectrum::Capture {
         PA_STREAM_ADJUST_LATENCY | PA_STREAM_DONT_MOVE |
         PA_STREAM_DONT_INHIBIT_AUTO_SUSPEND);
     if (pa_stream_connect_record(self->stream, monitor.c_str(), &attr, flags) < 0) {
-      logUnavailable();
+      logSilence("capture failed");
+    }
+  }
+
+  static void onStream(pa_stream *stream, void *data) {
+    switch (pa_stream_get_state(stream)) {
+      case PA_STREAM_READY:  // the default output may have changed meanwhile
+        static_cast<Capture *>(data)->queryServer();
+        break;
+      case PA_STREAM_FAILED:  // refused, or its output is gone
+        logSilence("capture failed");
+        break;
+      default:
+        break;
     }
   }
 
