@@ -482,10 +482,15 @@ void resolvePresets(QJsonArray &items, const QHash<QString, int> &manifestItems)
       const QJsonObject property = schema.value(it.key()).toObject();
       QJsonValue value = it.value();
       if (property.isEmpty() || !WallpaperProperties::validOverrideValue(value)) continue;
-      if (WallpaperProperties::isFileProperty(property) && !value.toString().isEmpty()) {
-        const QString path = safeChild(presetRoot, value.toString());
-        if (path.isEmpty() || !QFileInfo::exists(path)) continue;
-        value = WallpaperProperties::pickedPath(path);
+      if (WallpaperProperties::isFileProperty(property)) {
+        if (!value.isString()) continue;
+        if (!value.toString().isEmpty()) {
+          // Same rule as setProperties: a file for file types, a folder for directory.
+          const QString path = safeChild(presetRoot, value.toString());
+          const bool folder = property.value("type").toString() == QStringLiteral("directory");
+          if (path.isEmpty() || !(folder ? QFileInfo(path).isDir() : QFileInfo(path).isFile())) continue;
+          value = WallpaperProperties::pickedPath(path);
+        }
       }
       defaults.insert(it.key(), value);
     }
@@ -1603,12 +1608,26 @@ class Daemon : public QObject {
         }
         QJsonValue value = it.value();
         const QJsonObject property = schema.value(key).toObject();
+        // The renderer passes values on as they are; a page given "yes" for a
+        // bool would read it as true.
+        const QString type = property.value("type").toString();
+        if ((type == "bool" && !value.isBool()) || (type == "slider" && !value.isDouble()) ||
+            ((type == "color" || type == "textinput") && !value.isString()) ||
+            (type == "combo" && !value.isString() && !value.isDouble())) {
+          fail(-32602, QStringLiteral("%1 takes a %2 value").arg(key, type));
+          return;
+        }
         if (WallpaperProperties::isFileProperty(property)) {
           // A field echoing what it was shown is not a pick: it must not make
           // an author's default path readable.
           if (value == property.value("value")) continue;
           QString path = value.toString();
           if (path.startsWith(QStringLiteral("file:"))) path = QUrl(path).toLocalFile();
+          // Also an echo when spelled differently (file: URL, '//', trailing '/').
+          if (value.isString() && !path.isEmpty() &&
+              QDir::cleanPath(path) == QDir::cleanPath(property.value("value").toString())) {
+            continue;
+          }
           const bool folder = property.value("type").toString() == QStringLiteral("directory");
           const QFileInfo info(path);
           // The web page may read what is named here, so it must be a real
@@ -1624,12 +1643,15 @@ class Daemon : public QObject {
         }
         merged.insert(key, value);
       }
-      propertyOverrides_.insert(idValue, merged);
+      // Keep memory and disk in step: change memory only once the file is written.
+      QHash<QString, QJsonObject> next = propertyOverrides_;
+      next.insert(idValue, merged);
       QString saveError;
-      if (!saveWallpaperProperties(propertyOverrides_, &saveError)) {
+      if (!saveWallpaperProperties(next, &saveError)) {
         fail(-32603, "wallpaper properties write failed: " + saveError);
         return;
       }
+      propertyOverrides_ = next;
       RendererOptions options{qBound(1, settings_.fpsCap, 60), settings_.defaultVolume,
                               settings_.wallpaperScaleMode};
       QJsonArray applied;
