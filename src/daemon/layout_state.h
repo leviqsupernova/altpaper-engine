@@ -45,8 +45,12 @@ struct LayoutState {
     return result;
   }
 
-  // Applies a layout.set request; all or nothing.
-  bool patch(const QJsonObject &params, QString *error) {
+  // Applies a layout.set request; all or nothing.  Placement keys are "clone",
+  // "span" or one of `outputs`: nothing can remove a key, so made-up ones
+  // would fill the 64 slots for good.
+  bool patch(const QJsonObject &params, QString *error, const QJsonArray &outputs) {
+    QStringList keys{QStringLiteral("clone"), QStringLiteral("span")};
+    for (const QJsonValue &output : outputs) keys << output.toObject().value("name").toString();
     LayoutState next = *this;
     for (auto it = params.begin(); it != params.end(); ++it) {
       if (it.key() == QLatin1String("mode")) {
@@ -63,7 +67,11 @@ struct LayoutState {
     const QJsonObject entries = params.value("placement").toObject();
     for (auto it = entries.begin(); it != entries.end(); ++it) {
       const QJsonObject change = it.value().toObject();
-      bool valid = it.value().isObject() && !it.key().isEmpty() && it.key().size() <= 256;
+      if (!keys.contains(it.key()) && !placement.contains(it.key())) {
+        *error = QStringLiteral("no screen named %1").arg(it.key().left(64));
+        return false;
+      }
+      bool valid = it.value().isObject() && !it.key().isEmpty();
       for (auto field = change.begin(); valid && field != change.end(); ++field) {
         if (field.key() == QLatin1String("fit")) {
           valid = validFit(field.value().toString());
@@ -97,26 +105,38 @@ struct LayoutState {
 
   // Screen positions are the compositor's logical ones, sizes physical.  Each
   // x/y is converted with that screen's integer scale, which is all wl_output
-  // reports.
-  // shortcut: fractional scaling next to a second screen can leave span off by
-  // the scale ratio; use xdg-output logical sizes when that setup exists.
+  // reports.  layout.get shows these.
+  // shortcut: fractional scaling (wl_output rounds the scale up) can leave span
+  // off by the scale ratio; use xdg-output logical sizes when that setup exists.
   static QRect physicalRect(const QJsonObject &output) {
     const QRect g = geometry(output);
     const int scale = qMax(1, output.value("bufferScale").toInt(1));
     return {g.x() * scale, g.y() * scale, g.width(), g.height()};
   }
 
+  // Where the screen sits on the desktop, in the compositor's logical pixels.
+  static QRectF logicalRect(const QJsonObject &output) {
+    const QRect g = geometry(output);
+    const double scale = qMax(1, output.value("bufferScale").toInt(1));
+    return {double(g.x()), double(g.y()), g.width() / scale, g.height() / scale};
+  }
+
   QHash<QString, ScreenView> views(const QJsonArray &outputs) const {
-    QRect all;
-    for (const QJsonValue &value : outputs) all |= physicalRect(value.toObject());
+    // Span is laid out in logical pixels, so a scale-2 screen next to a
+    // scale-1 one shows the neighbouring part of the picture, not an overlap.
+    QRectF all;
+    for (const QJsonValue &value : outputs) all |= logicalRect(value.toObject());
     QHash<QString, ScreenView> result;
     for (const QJsonValue &value : outputs) {
       const QJsonObject output = value.toObject();
       const QString name = output.value("name").toString();
       const QRect rect = physicalRect(output);
       if (name.isEmpty() || rect.isEmpty()) continue;
+      const QRectF logical = logicalRect(output);
+      const double scale = rect.width() / logical.width();
       const QRectF frame = mode == QLatin1String("span")
-                               ? QRectF(all.translated(-rect.topLeft()))
+                               ? QRectF((all.x() - logical.x()) * scale, (all.y() - logical.y()) * scale,
+                                        all.width() * scale, all.height() * scale)
                                : QRectF(QPointF(0, 0), QSizeF(rect.size()));
       result.insert(name, {shared() ? kSharedOutput : name, rect.size(), frame,
                            placementFor(name)});

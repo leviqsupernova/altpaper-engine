@@ -1114,7 +1114,7 @@ class Daemon : public QObject {
   bool setLayout(const QJsonObject &params, QString *error) {
     if (outputs_.isEmpty()) refreshLayout();
     const anispaper::LayoutState before = g_layout;
-    if (!g_layout.patch(params, error)) return false;
+    if (!g_layout.patch(params, error, outputs_)) return false;
     if (before.shared() != g_layout.shared()) {
       if (!switchRenderers(error)) {
         // Back to the old mode rather than a blank desktop.

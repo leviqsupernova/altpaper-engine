@@ -62,8 +62,9 @@ bounding box in `span`, shrunk to 3840x2160 in the same shape) and
 
 ## Limits
 
-- Screen positions are converted with each screen's integer buffer scale, so
-  `span` across screens with fractional scaling can be off.
+- `span` is laid out in logical desktop pixels and each screen shows its part
+  at its own scale. wl_output reports fractional scales rounded up, so `span`
+  across screens with fractional scaling can be off.
 - The crash fallback picture (preview image) honours `span`, not offsets.
 - A video or web picture over 3840x2160 (span, 5K screen) is rendered smaller,
   so "centre" shows it smaller than its frame.
@@ -71,7 +72,10 @@ bounding box in `span`, shrunk to 3840x2160 in the same shape) and
 
 ## Testing
 
-`tests/layout_test.cpp` and `tests/layout_rpc_test.py` run in ctest.
-`tests/layout_e2e.py` checks the pixels (run by hand). In a disposable daemon,
+`tests/layout_test.cpp`, `tests/layout_rpc_test.py` and
+`tests/layout_attack_test.py` (bad input, floods, odd state files) run in ctest.
+`tests/layout_e2e.py` checks the pixels and `tests/layout_stress.py` mode
+switches, crashes, unplugged screens and restarts (both run by hand, GPU). In a disposable daemon,
 `ANISPAPER_TEST_OUTPUTS="A:2560x1440+0+0,B:1920x1080+2560+0"` replaces the
-screens and skips Plasma activation.
+screens and skips Plasma activation; `ANISPAPER_TEST_OUTPUTS=@/path` reads
+that list from a file on every probe, so a test can unplug and plug screens.
