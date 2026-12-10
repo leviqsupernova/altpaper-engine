@@ -60,20 +60,28 @@ upstream fix as of upstream `a0ddce5` (2026-10-29):
 - `CPass.{h,cpp}`, `GLSLContext.cpp`, new `Shaders/ShaderLog.h`: one log line
   per failed shader; the full log and source only with `ANISPAPER_SCENE_DEBUG`.
 
+Property scripts (they never ran: `JS_Eval` returns a promise for a module, and
+upstream still does the same):
+
+- `Scripting/ScriptEngine.{h,cpp}`: scripts run from the module namespace,
+  results are applied only when they fit the property's type, a 200 ms interrupt
+  budget, one log line per failing script, `engine.canvasSize`,
+  `screenResolution` and `isScreensaver`.
+- `Scripting/ScriptPropertiesObject.cpp`, `ScriptableObject.cpp`,
+  `EngineObject.cpp`, `Adapters/`: `createScriptProperties`, vector
+  constructors and methods, timers, and values owned by the script objects that
+  hold them (no use-after-free at shutdown).
+- `Scripting/Modules/`: `WEMath` and `WEColor` exports are set when the module
+  initialises; before, every one was undefined.
+- `CScene.cpp`: scripts on groups run. `CParticle.{h,cpp}`: a moved origin moves
+  the emitter.
+- `DynamicValueParser.cpp`: only numbers make a vector, so `"0, 0, 0"` and names
+  with spaces stay text.
+
+What scripts can and cannot do: `docs/known-issues.md`.
+
 Known gaps (not fixed):
 
-- Property scripts (`color`, `origin`, `visible` and so on) never run:
-  `queueScript()` looks for `update` on the promise `JS_Eval` returns for a
-  module. Making them run also needs `createScriptProperties` registered as
-  `JS_CFUNC_generic_magic`, a `JS_DupValue` of the borrowed `this_val` its
-  `add*` methods return, global `Vec2`/`Vec3`/`Vec4` constructors and upstream
-  `58a7f14`; further script errors remain after those. Scenes show the authored
-  values instead (3265468347 is grey instead of its palette).
-  A layer whose authored value is off screen stays there: 3440956853 (particle
-  positions come from scripts) is black. The earlier null write happened to put
-  such layers in a corner.
-  For the same reason placeholders that scripts would move or hide show where
-  the editor left them (2938612768 album art and bar).
 - Perspective (3D) scenes are not supported; `wallpaper.apply` refuses them.
 - Text: `CText.cpp` draws one glyph per byte, so non-ASCII text is garbled
   (3640636861, where most panel text is also missing).
