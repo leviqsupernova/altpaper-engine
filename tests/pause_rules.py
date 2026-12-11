@@ -267,10 +267,7 @@ def check(binary, measure, dbus):
             # the login screen, in the user's data dir and the shared login dir.
             for still in (root / "data/anispaper/wallpaper-still.png",
                           root / "login/wallpaper-still.png"):
-                end = time.monotonic() + 15
-                while not still.exists():
-                    require(time.monotonic() < end, f"no wallpaper still at {still}")
-                    time.sleep(0.2)
+                daemon.wait(f"wallpaper still at {still}", lambda _: still.exists(), 15)
                 header = still.read_bytes()[:24]
                 require(header[:8] == b"\x89PNG\r\n\x1a\n" and
                         (int.from_bytes(header[16:20], "big"),

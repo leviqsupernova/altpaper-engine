@@ -32,9 +32,9 @@ die() { printf 'anispaper-login-setup: %s\n' "$*" >&2; exit 1; }
 # The SDDM theme in use: the last Current= in the config dirs, as SDDM reads it.
 sddm_theme_dir() {
   local theme
-  theme=$(cat /usr/lib/sddm/sddm.conf.d/*.conf /etc/sddm.conf /etc/sddm.conf.d/*.conf \
-            2>/dev/null | sed -n 's/^[[:space:]]*Current[[:space:]]*=[[:space:]]*//p' \
-            | sed '/^$/d' | tail -n 1)
+  theme=$(sed -n 's/^[[:space:]]*Current[[:space:]]*=[[:space:]]*\(..*\)/\1/p' \
+            /usr/lib/sddm/sddm.conf.d/*.conf /etc/sddm.conf /etc/sddm.conf.d/*.conf \
+            2>/dev/null | tail -n 1)
   theme=${theme:-breeze}
   [[ $theme != */* ]] || die "unexpected SDDM theme name: $theme"
   for dir in /usr/local/share/sddm/themes /usr/share/sddm/themes; do
@@ -45,30 +45,18 @@ sddm_theme_dir() {
 
 # --- root part: only fixed paths, for the user sudo names ------------------
 root_enable() {
-  local user=$1 autologin=$2 theme conf
-  local group
-  group=$(id -gn -- "$user")
-  install -d -o "$user" -g "$group" -m 0755 -- "$LOGIN_DIR"
-  theme=$(sddm_theme_dir)
-  conf="$theme/theme.conf.user"
+  local user=$1 autologin=$2 conf
+  install -d -o "$user" -g "$(id -gn -- "$user")" -m 0755 -- "$LOGIN_DIR"
+  conf="$(sddm_theme_dir)/theme.conf.user"
   if [[ -f $conf && ! -e $conf$THEME_BACKUP_SUFFIX ]]; then
     cp -p -- "$conf" "$conf$THEME_BACKUP_SUFFIX"
   fi
-  {
-    if [[ -f $conf$THEME_BACKUP_SUFFIX ]]; then
-      grep -v -E '^[[:space:]]*(background|type)[[:space:]]*=' "$conf$THEME_BACKUP_SUFFIX" \
-        | grep -v -F '[General]' || true
-    fi
-  } > "$conf.tmp"
-  { printf '[General]\ntype=image\nbackground=%s\n' "$STILL"; cat "$conf.tmp"; } > "$conf.new"
-  rm -f -- "$conf.tmp"
-  chmod 0644 -- "$conf.new"
-  mv -f -- "$conf.new" "$conf"
+  kwriteconfig6 --file "$conf" --group General --key type image
+  kwriteconfig6 --file "$conf" --group General --key background "$STILL"
+  chmod 0644 -- "$conf"  # SDDM runs as its own user
   if [[ $autologin == yes ]]; then
-    install -d -m 0755 /etc/sddm.conf.d
-    printf '[Autologin]\nUser=%s\nSession=plasma.desktop\n' "$user" > "$AUTOLOGIN_CONF.new"
-    chmod 0644 -- "$AUTOLOGIN_CONF.new"
-    mv -f -- "$AUTOLOGIN_CONF.new" "$AUTOLOGIN_CONF"
+    printf '[Autologin]\nUser=%s\nSession=plasma.desktop\n' "$user" |
+      install -D -m 0644 /dev/stdin "$AUTOLOGIN_CONF"
   else
     rm -f -- "$AUTOLOGIN_CONF"
   fi
@@ -89,6 +77,8 @@ root_disable() {
 
 if [[ ${1:-} == --root ]]; then
   [[ $EUID -eq 0 && -n ${SUDO_USER:-} ]] || die '--root is for the sudo step only'
+  PATH=/usr/sbin:/usr/bin:/sbin:/bin
+  umask 022
   id -- "$SUDO_USER" >/dev/null 2>&1 || die "unknown user $SUDO_USER"
   case ${2:-} in
     enable) root_enable "$SUDO_USER" "${3:-no}" ;;
@@ -111,12 +101,14 @@ set_lockrc() {
     kwriteconfig6 --file kscreenlockerrc --group "$1" --key "$2" --delete
   fi
 }
+backed_up() { sed -n "s/^$1=//p" "$BACKUP"; }
+data=${XDG_DATA_HOME:-$HOME/.local/share}
 
 case ${1:-} in
   enable)
     autologin=no
     [[ ${2:-} == --autologin ]] && autologin=yes
-    [[ -d ${XDG_DATA_HOME:-$HOME/.local/share}/plasma/wallpapers/$PLUGIN ]] ||
+    [[ -d $data/plasma/wallpapers/$PLUGIN ]] ||
       die "the $PLUGIN wallpaper plugin is not installed"
     sudo -- "$self" --root enable "$autologin"
     if [[ ! -f $BACKUP ]]; then
@@ -128,15 +120,14 @@ case ${1:-} in
     if [[ $autologin == yes ]]; then
       set_lockrc Daemon LockOnStart true
     else
-      set_lockrc Daemon LockOnStart "$(sed -n 's/^LockOnStart=//p' "$BACKUP")"
+      set_lockrc Daemon LockOnStart "$(backed_up LockOnStart)"
     fi
     # Breeze shows white, not its colour, when the image is missing: keep a
     # picture there until the daemon writes the next still.
-    data=${XDG_DATA_HOME:-$HOME/.local/share}/anispaper
-    if [[ -f $data/wallpaper-still.png ]]; then
-      install -m 0644 -- "$data/wallpaper-still.png" "$STILL"
-    elif [[ ! -f $STILL && -f $data/fallback.jpg ]]; then
-      install -m 0644 -- "$data/fallback.jpg" "$STILL"  # Qt reads JPEG data in a .png
+    if [[ -f $data/anispaper/wallpaper-still.png ]]; then
+      install -m 0644 -- "$data/anispaper/wallpaper-still.png" "$STILL"
+    elif [[ ! -f $STILL && -f $data/anispaper/fallback.jpg ]]; then
+      install -m 0644 -- "$data/anispaper/fallback.jpg" "$STILL"  # Qt reads JPEG data in a .png
     fi
     echo "enabled: lock screen and login screen show the AnisPaper wallpaper" \
          "$([[ $autologin == yes ]] && echo '+ autologin into a locked session')"
@@ -144,8 +135,8 @@ case ${1:-} in
   disable)
     sudo -- "$self" --root disable
     if [[ -f $BACKUP ]]; then
-      set_lockrc Greeter WallpaperPlugin "$(sed -n 's/^WallpaperPlugin=//p' "$BACKUP")"
-      set_lockrc Daemon LockOnStart "$(sed -n 's/^LockOnStart=//p' "$BACKUP")"
+      set_lockrc Greeter WallpaperPlugin "$(backed_up WallpaperPlugin)"
+      set_lockrc Daemon LockOnStart "$(backed_up LockOnStart)"
       rm -f -- "$BACKUP"
     else
       set_lockrc Greeter WallpaperPlugin ''

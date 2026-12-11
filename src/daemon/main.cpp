@@ -975,26 +975,34 @@ class Daemon : public QObject {
   // daemon down), and the login screen reads the copy in the shared login dir
   // (/var/lib/anispaper, made by anispaper-login-setup; skipped if absent).
   void saveWallpaperStill(const QString &output) {
-    QTimer::singleShot(5000, this, [this, output] {
+    const int generation = ++stillGeneration_[output];
+    QTimer::singleShot(5000, this, [this, output, generation] {
+      if (stillGeneration_.value(output) != generation) return;  // a newer wallpaper took over
       const QImage frame = renderers_->lastFrame(output);
       if (frame.isNull()) return;
-      const QString data =
-          QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/anispaper";
-      QDir().mkpath(data);
-      QString login = qEnvironmentVariable("ANISPAPER_LOGIN_DIR");
-      if (login.isEmpty()) login = QStringLiteral("/var/lib/anispaper");
-      for (const QString &dir : {data, login}) {
-        if (!QFileInfo(dir).isWritable()) continue;
-        const QString path = dir + "/wallpaper-still.png";
-        QSaveFile file(path);
-        if (!file.open(QIODevice::WriteOnly) || !frame.save(&file, "PNG") || !file.commit()) {
-          qWarning().noquote() << "could not save the wallpaper still to" << path;
-          continue;
+      pool_.start([frame] {  // a screen-size PNG encode takes too long for the event loop
+        QByteArray png;
+        QBuffer buffer(&png);
+        if (!buffer.open(QIODevice::WriteOnly) || !frame.save(&buffer, "PNG")) return;
+        const QString data =
+            QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/anispaper";
+        QDir().mkpath(data);
+        QString login = qEnvironmentVariable("ANISPAPER_LOGIN_DIR");
+        if (login.isEmpty()) login = QStringLiteral("/var/lib/anispaper");
+        for (const QString &dir : {data, login}) {
+          if (!QFileInfo(dir).isWritable()) continue;
+          const QString path = dir + "/wallpaper-still.png";
+          QSaveFile file(path);
+          if (!file.open(QIODevice::WriteOnly) || file.write(png) != png.size() ||
+              !file.commit()) {
+            qWarning().noquote() << "could not save the wallpaper still to" << path;
+            continue;
+          }
+          // The login screen runs as another user.
+          QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner |
+                                          QFile::ReadGroup | QFile::ReadOther);
         }
-        // The login screen runs as another user.
-        QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner |
-                                        QFile::ReadGroup | QFile::ReadOther);
-      }
+      });
     });
   }
 
@@ -2431,6 +2439,7 @@ class Daemon : public QObject {
   Settings settings_;
   QHash<QString, QString> savedWallpapers_;
   QHash<QString, QString> savedWallpaperIdentities_;
+  QHash<QString, int> stillGeneration_;  // saveWallpaperStill: newest request per output
   QJsonArray outputs_;  // screens the layout was last computed for
   QTimer stateTimer_;
   QTimer layoutTimer_;
