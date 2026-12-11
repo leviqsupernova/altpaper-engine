@@ -86,7 +86,7 @@ void daemonSignalHandler(int signalNumber, siginfo_t *signalInfo, void *) {
   char buffer[256];
   size_t length = 0;
   appendSignalText(buffer, &length, sizeof(buffer),
-                   "ANISPAPER_DAEMON_SIGNAL signal=");
+                   "ALTPAPER_DAEMON_SIGNAL signal=");
   appendSignalUnsigned(buffer, &length, sizeof(buffer),
                        static_cast<unsigned long long>(signalNumber));
   struct timespec timestamp {};
@@ -120,9 +120,9 @@ void daemonSignalHandler(int signalNumber, siginfo_t *signalInfo, void *) {
 void removeStaleSceneTransports() {
   const QDir shmDir(QStringLiteral("/dev/shm"));
   const QStringList names = shmDir.entryList(
-      {QStringLiteral("anispaper-scene-*")}, QDir::System | QDir::Files);
+      {QStringLiteral("altpaper-scene-*")}, QDir::System | QDir::Files);
   static const QRegularExpression namePattern(
-      QStringLiteral("^anispaper-scene-([0-9]+)$"));
+      QStringLiteral("^altpaper-scene-([0-9]+)$"));
   for (const QString &name : names) {
     const auto match = namePattern.match(name);
     if (!match.hasMatch()) continue;
@@ -133,7 +133,7 @@ void removeStaleSceneTransports() {
                                    ? cmdline.read(4096)
                                    : QByteArray();
     // A live child of another daemon (web, video) owns its transport too.
-    if (command.contains("anis-paper-scene-engine") || command.contains("--renderer-child")) continue;
+    if (command.contains("altpaper-scene-engine") || command.contains("--renderer-child")) continue;
     const QByteArray nativeName = (QStringLiteral("/") + name).toLocal8Bit();
     if (::shm_unlink(nativeName.constData()) == 0) {
       qInfo().noquote() << "removed stale scene transport" << nativeName
@@ -148,11 +148,11 @@ constexpr qint64 kMaxPending = 4LL * 1024 * 1024;
 constexpr int kMaxConnections = 32;
 
 QString configHome() { auto v=qEnvironmentVariable("XDG_CONFIG_HOME"); return v.isEmpty()?QDir::homePath()+"/.config":v; }
-QString settingsPath() { return configHome()+"/anispaper/settings.json"; }
-QString wallpaperStatePath() { return configHome()+"/anispaper/wallpapers.json"; }
-QString wallpaperPropertiesPath() { return configHome()+"/anispaper/wallpaper-properties.json"; }
+QString settingsPath() { return configHome()+"/altpaper/settings.json"; }
+QString wallpaperStatePath() { return configHome()+"/altpaper/wallpapers.json"; }
+QString wallpaperPropertiesPath() { return configHome()+"/altpaper/wallpaper-properties.json"; }
 QString runtimeDir() { return qEnvironmentVariable("XDG_RUNTIME_DIR"); }
-QString socketPath() { return runtimeDir()+"/anispaper.sock"; }
+QString socketPath() { return runtimeDir()+"/altpaper.sock"; }
 bool isWithin(const QString &root, const QString &path) { return path==root || path.startsWith(root+QDir::separator()); }
 bool integerJson(const QJsonValue &v, int low, int high) { if(!v.isDouble()) return false; const double n=v.toDouble(); return std::isfinite(n) && std::floor(n)==n && n>=low && n<=high; }
 bool validScaleMode(const QString &value) {
@@ -273,7 +273,7 @@ class SettingsStore {
   }
   bool save(const Settings&s, QString *error) {
     static bool testFailureConsumed=false;
-    if(qEnvironmentVariable("ANISPAPER_TEST_FAIL_SAVE_ONCE")=="1"&&!testFailureConsumed) { testFailureConsumed=true; *error="test forced save failure"; return false; }
+    if(qEnvironmentVariable("ALTPAPER_TEST_FAIL_SAVE_ONCE")=="1"&&!testFailureConsumed) { testFailureConsumed=true; *error="test forced save failure"; return false; }
     QDir().mkpath(QFileInfo(settingsPath()).absolutePath()); QSaveFile f(settingsPath());
     if(!f.open(QIODevice::WriteOnly)) { *error=f.errorString(); return false; }
     if(f.write(QJsonDocument(asJson(s)).toJson(QJsonDocument::Compact))<0 || !f.commit()) { *error=f.errorString(); return false; } return true;
@@ -283,7 +283,7 @@ class SettingsStore {
 
 
 // ---- layout state (part of wallpapers.json) ----
-anispaper::LayoutState g_layout;
+altpaper::LayoutState g_layout;
 
 QString fitForScaleMode(const QString &scaleMode) {
   return scaleMode == QStringLiteral("cover") ? QStringLiteral("fill") : scaleMode;
@@ -585,9 +585,9 @@ QJsonObject projectItem(const QString &root, const QString &projectPath, const Q
   return item;
 }
 QStringList configuredVdfPaths() {
-  QStringList out; auto e=qEnvironmentVariable("ANISPAPER_STEAM_VDF"); if(!e.isEmpty()) out<<e;
+  QStringList out; auto e=qEnvironmentVariable("ALTPAPER_STEAM_VDF"); if(!e.isEmpty()) out<<e;
   else { const auto home=QDir::homePath(); out<<home+"/.steam/steam/steamapps/libraryfolders.vdf"<<home+"/.local/share/Steam/steamapps/libraryfolders.vdf"; }
-  const auto extra=qEnvironmentVariable("ANISPAPER_TEST_EXTRA_VDF"); if(!extra.isEmpty()) out<<extra;
+  const auto extra=qEnvironmentVariable("ALTPAPER_TEST_EXTRA_VDF"); if(!extra.isEmpty()) out<<extra;
   QStringList lexical;
   for(const auto &path:out) lexical<<QDir::cleanPath(QFileInfo(path).absoluteFilePath());
   lexical.removeDuplicates(); return lexical;
@@ -621,7 +621,7 @@ void addMissingPathWatch(const QString &target, QStringList &watchDirs, QHash<QS
   watchDirs<<ancestor; filters[ancestor].insert(child);
 }
 // --- F6 SDDM + F7 Steam helpers (fail-closed; no contract renames) ---------
-QString sddmConfigDir() { return configHome()+"/anispaper"; }
+QString sddmConfigDir() { return configHome()+"/altpaper"; }
 
 bool copyRecursive(const QString &src, const QString &dst) {
   QDir source(src);
@@ -665,13 +665,13 @@ QString activeSddmThemeDir() {
 }
 
 QString resolveSddmHelper() {
-  const auto env = qEnvironmentVariable("ANISPAPER_SDDM_HELPER");
+  const auto env = qEnvironmentVariable("ALTPAPER_SDDM_HELPER");
   QStringList candidates;
   if (!env.isEmpty()) candidates << env;
-  candidates << QCoreApplication::applicationDirPath() + "/anispaper-sddm-install"
-             << QDir::homePath() + "/.local/libexec/anispaper/anispaper-sddm-install"
-             << QStringLiteral("/usr/local/libexec/anispaper/anispaper-sddm-install")
-             << QCoreApplication::applicationDirPath() + "/../tools/sddm/anispaper-sddm-install";
+  candidates << QCoreApplication::applicationDirPath() + "/altpaper-sddm-install"
+             << QDir::homePath() + "/.local/libexec/altpaper/altpaper-sddm-install"
+             << QStringLiteral("/usr/local/libexec/altpaper/altpaper-sddm-install")
+             << QCoreApplication::applicationDirPath() + "/../tools/sddm/altpaper-sddm-install";
   for (const auto &candidate : candidates) {
     const QString canonical = QFileInfo(candidate).canonicalFilePath();
     if (!canonical.isEmpty() && QFileInfo(canonical).isExecutable()) return canonical;
@@ -725,7 +725,7 @@ class Watcher : public QObject {
   struct Record { QString path; QSet<QString> childFilters; };
   explicit Watcher(std::function<void()> changed, QObject *parent=nullptr):QObject(parent), changed_(std::move(changed)) { fd_=inotify_init1(IN_NONBLOCK|IN_CLOEXEC); if(fd_>=0) notifier_=new QSocketNotifier(fd_,QSocketNotifier::Read,this), connect(notifier_,&QSocketNotifier::activated,this,&Watcher::read); timer_.setSingleShot(true); timer_.setInterval(500); connect(&timer_,&QTimer::timeout,this,[this]{changed_();}); }
   ~Watcher(){ if(fd_>=0) ::close(fd_); }
-  Update setPaths(const QStringList &paths, const QHash<QString,QSet<QString>> &requestedFilters={}) { Update result; if(fd_<0)return result; QHash<QString,QSet<QString>> wanted; QHash<QString,QString> canonicalForIdentity; for(const auto &raw:paths) { QFileInfo fi(raw); const auto canonical=fi.canonicalFilePath(); const auto identity=canonical.isEmpty()?QString():filesystemIdentity(canonical); if(canonical.isEmpty()||identity.isEmpty()) continue; const auto filters=requestedFilters.value(canonical); if(canonicalForIdentity.contains(identity)) { const auto chosen=canonicalForIdentity.value(identity); if(filters.isEmpty()) wanted[chosen].clear(); else if(!wanted.value(chosen).isEmpty()) wanted[chosen].unite(filters); continue; } canonicalForIdentity.insert(identity,canonical); wanted.insert(canonical,filters); } for(auto it=paths_.begin();it!=paths_.end();) { if(!wanted.contains(it.value().path)) { if(inotify_rm_watch(fd_,it.key())==0) { suppress_.insert(it.key()); result.armedChanged=true; } it=paths_.erase(it); } else { it.value().childFilters=wanted.value(it.value().path); ++it; } } QStringList toAdd; for(auto it=wanted.cbegin();it!=wanted.cend();++it) { bool exists=false; for(const auto &record:paths_) if(record.path==it.key()){exists=true;break;} if(!exists) toAdd<<it.key(); } const int delay=qEnvironmentVariableIntValue("ANISPAPER_TEST_DELAY_BEFORE_WATCH_MS"); if(!toAdd.isEmpty()&&delay>0) { const QString marker=qEnvironmentVariable("ANISPAPER_TEST_WATCH_ARM_MARKER"); if(!marker.isEmpty()) { QFile f(marker); if(f.open(QIODevice::WriteOnly)) f.write("arming\n"); } QThread::msleep(static_cast<unsigned long>(delay)); } constexpr uint32_t m=IN_CREATE|IN_DELETE|IN_MOVED_TO|IN_MOVED_FROM|IN_CLOSE_WRITE|IN_IGNORED|IN_DELETE_SELF|IN_MOVE_SELF; for(const auto&p:toAdd) { auto b=p.toUtf8(); int wd=inotify_add_watch(fd_,b.constData(),m); if(wd>=0) { if(paths_.contains(wd)) { /* Same kernel object/WD: retain the established canonical mapping. */ } else { paths_.insert(wd,{p,wanted.value(p)}); result.armedChanged=true; } } else ++result.failures; } lastFailures_=result.failures; return result; }
+  Update setPaths(const QStringList &paths, const QHash<QString,QSet<QString>> &requestedFilters={}) { Update result; if(fd_<0)return result; QHash<QString,QSet<QString>> wanted; QHash<QString,QString> canonicalForIdentity; for(const auto &raw:paths) { QFileInfo fi(raw); const auto canonical=fi.canonicalFilePath(); const auto identity=canonical.isEmpty()?QString():filesystemIdentity(canonical); if(canonical.isEmpty()||identity.isEmpty()) continue; const auto filters=requestedFilters.value(canonical); if(canonicalForIdentity.contains(identity)) { const auto chosen=canonicalForIdentity.value(identity); if(filters.isEmpty()) wanted[chosen].clear(); else if(!wanted.value(chosen).isEmpty()) wanted[chosen].unite(filters); continue; } canonicalForIdentity.insert(identity,canonical); wanted.insert(canonical,filters); } for(auto it=paths_.begin();it!=paths_.end();) { if(!wanted.contains(it.value().path)) { if(inotify_rm_watch(fd_,it.key())==0) { suppress_.insert(it.key()); result.armedChanged=true; } it=paths_.erase(it); } else { it.value().childFilters=wanted.value(it.value().path); ++it; } } QStringList toAdd; for(auto it=wanted.cbegin();it!=wanted.cend();++it) { bool exists=false; for(const auto &record:paths_) if(record.path==it.key()){exists=true;break;} if(!exists) toAdd<<it.key(); } const int delay=qEnvironmentVariableIntValue("ALTPAPER_TEST_DELAY_BEFORE_WATCH_MS"); if(!toAdd.isEmpty()&&delay>0) { const QString marker=qEnvironmentVariable("ALTPAPER_TEST_WATCH_ARM_MARKER"); if(!marker.isEmpty()) { QFile f(marker); if(f.open(QIODevice::WriteOnly)) f.write("arming\n"); } QThread::msleep(static_cast<unsigned long>(delay)); } constexpr uint32_t m=IN_CREATE|IN_DELETE|IN_MOVED_TO|IN_MOVED_FROM|IN_CLOSE_WRITE|IN_IGNORED|IN_DELETE_SELF|IN_MOVE_SELF; for(const auto&p:toAdd) { auto b=p.toUtf8(); int wd=inotify_add_watch(fd_,b.constData(),m); if(wd>=0) { if(paths_.contains(wd)) { /* Same kernel object/WD: retain the established canonical mapping. */ } else { paths_.insert(wd,{p,wanted.value(p)}); result.armedChanged=true; } } else ++result.failures; } lastFailures_=result.failures; return result; }
   bool active() const { return fd_>=0; }
   int watchCount() const { return paths_.size(); }
   int failures() const { return lastFailures_; }
@@ -743,7 +743,7 @@ class Watcher : public QObject {
 // titles, no geometry, nothing that could identify what the user is running.
 class GamingDbusAdaptor : public QObject {
   Q_OBJECT
-  Q_CLASSINFO("D-Bus Interface", "org.anispaper.Gaming")
+  Q_CLASSINFO("D-Bus Interface", "org.altpaper.Gaming")
 
  public:
   explicit GamingDbusAdaptor(RendererManager *renderers, QObject *parent = nullptr)
@@ -898,7 +898,7 @@ class Daemon : public QObject {
       QLocalSocket probe;
       probe.connectToServer(path);
       if (probe.waitForConnected(150)) {
-        *error = "anispaper daemon already active";
+        *error = "altpaper daemon already active";
         return false;
       }
       if (::unlink(path.toUtf8().constData()) != 0) {
@@ -982,23 +982,23 @@ class Daemon : public QObject {
   void registerGamingBus() {
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) {
-      qInfo().noquote() << "ANISPAPER_GAMING_BUS unavailable: no session bus;"
+      qInfo().noquote() << "ALTPAPER_GAMING_BUS unavailable: no session bus;"
                         << "fullscreen pause disabled";
       return;
     }
     gamingAdaptor_ = new GamingDbusAdaptor(renderers_, this);
     if (!bus.registerObject(QStringLiteral("/Gaming"), gamingAdaptor_,
                             QDBusConnection::ExportAllSlots)) {
-      qWarning().noquote() << "ANISPAPER_GAMING_BUS could not export /Gaming";
+      qWarning().noquote() << "ALTPAPER_GAMING_BUS could not export /Gaming";
       return;
     }
-    if (!bus.registerService(QStringLiteral("org.anispaper.Daemon"))) {
+    if (!bus.registerService(QStringLiteral("org.altpaper.Daemon"))) {
       qWarning().noquote()
-          << "ANISPAPER_GAMING_BUS could not own org.anispaper.Daemon"
+          << "ALTPAPER_GAMING_BUS could not own org.altpaper.Daemon"
           << bus.lastError().message();
       return;
     }
-    qInfo().noquote() << "ANISPAPER_GAMING_BUS ready on org.anispaper.Daemon /Gaming";
+    qInfo().noquote() << "ALTPAPER_GAMING_BUS ready on org.altpaper.Daemon /Gaming";
   }
 
   void applyScan(ScanResult result) {
@@ -1113,7 +1113,7 @@ class Daemon : public QObject {
     });
     QString error;
     if (added && g_layout.shared() &&
-        renderers_->outputs().contains(anispaper::kSharedOutput) && !activatePlasma(&error))
+        renderers_->outputs().contains(altpaper::kSharedOutput) && !activatePlasma(&error))
       qWarning().noquote() << "Plasma activation failed for a new screen:" << error;
   }
 
@@ -1134,9 +1134,9 @@ class Daemon : public QObject {
     }
   }
 
-  // Points the Plasma wallpaper of every screen at AnisPaper.
+  // Points the Plasma wallpaper of every screen at Altpaper Engine.
   bool activatePlasma(QString *error) const {
-    if (!qEnvironmentVariableIsEmpty("ANISPAPER_TEST_OUTPUTS")) return true;
+    if (!qEnvironmentVariableIsEmpty("ALTPAPER_TEST_OUTPUTS")) return true;
     for (const auto &value : outputs_) {
       PlasmaDbusTransport transport;
       PlasmaWallpaperActivator activator(&transport);
@@ -1154,13 +1154,13 @@ class Daemon : public QObject {
   // wallpaper.apply in clone and span.
   bool applyShared(const QJsonObject &item, QString *error, int *code) {
     refreshLayout();
-    if (!renderers_->apply(item, anispaper::kSharedOutput, rendererOptions(), error, code))
+    if (!renderers_->apply(item, altpaper::kSharedOutput, rendererOptions(), error, code))
       return false;
     QString plasmaError;
     if (!activatePlasma(&plasmaError)) {
       const QString id = item.value("id").toString();
-      renderers_->stop(anispaper::kSharedOutput, QStringLiteral("layout"));
-      savedWallpapers_.insert(anispaper::kSharedOutput, id);
+      renderers_->stop(altpaper::kSharedOutput, QStringLiteral("layout"));
+      savedWallpapers_.insert(altpaper::kSharedOutput, id);
       saveState();
       *code = -32003;
       *error = QStringLiteral("Plasma activation failed: %1").arg(plasmaError);
@@ -1188,13 +1188,13 @@ class Daemon : public QObject {
       for (const auto &value : outputs_) {
         const QJsonObject output = value.toObject();
         const QString name = output.value("name").toString();
-        const int x = anispaper::LayoutState::geometry(output).x();
+        const int x = altpaper::LayoutState::geometry(output).x();
         if (current.contains(name) && x < left) {
           id = current.value(name);
           left = x;
         }
       }
-      if (id.isEmpty()) id = savedWallpapers_.value(anispaper::kSharedOutput);
+      if (id.isEmpty()) id = savedWallpapers_.value(altpaper::kSharedOutput);
       if (id.isEmpty() && !savedWallpapers_.isEmpty()) id = savedWallpapers_.cbegin().value();
       const QJsonObject item = catalogItem(id);
       if (!item.isEmpty() && !applyShared(item, error, &code)) {
@@ -1205,7 +1205,7 @@ class Daemon : public QObject {
       for (const auto &value : outputs_) {
         const QString name = value.toObject().value("name").toString();
         QString id = savedWallpapers_.value(name);
-        if (id.isEmpty()) id = current.value(anispaper::kSharedOutput);
+        if (id.isEmpty()) id = current.value(altpaper::kSharedOutput);
         const QJsonObject item = catalogItem(id);
         QString screenError;  // one screen failing does not undo the switch
         if (!item.isEmpty() &&
@@ -1221,7 +1221,7 @@ class Daemon : public QObject {
   // calls this continuously.  layoutTimer_ follows screen changes.
   bool setLayout(const QJsonObject &params, QString *error) {
     if (outputs_.isEmpty()) refreshLayout();
-    const anispaper::LayoutState before = g_layout;
+    const altpaper::LayoutState before = g_layout;
     if (!g_layout.patch(params, error, outputs_)) return false;
     if (before.shared() != g_layout.shared()) {
       if (!switchRenderers(error)) {
@@ -1242,7 +1242,7 @@ class Daemon : public QObject {
   void stopAll() {
     for (const QString &output : renderers_->outputs()) renderers_->stop(output);
     // The other layout mode keeps what it had.
-    const auto active = [](auto it) { return (it.key() == anispaper::kSharedOutput) == g_layout.shared(); };
+    const auto active = [](auto it) { return (it.key() == altpaper::kSharedOutput) == g_layout.shared(); };
     savedWallpapers_.removeIf(active);
     savedWallpaperIdentities_.removeIf(active);
     saveState();
@@ -1274,7 +1274,7 @@ class Daemon : public QObject {
       const QString wallpaperId = it.value();
 
       // The assignments of the other layout mode are kept, not restored.
-      const bool sharedEntry = savedOutput == anispaper::kSharedOutput;
+      const bool sharedEntry = savedOutput == altpaper::kSharedOutput;
       if (sharedEntry != g_layout.shared()) continue;
       if (sharedEntry) {
         if (!renderers_->wallpaperId(savedOutput).isEmpty()) continue;
@@ -1882,11 +1882,11 @@ class Daemon : public QObject {
           fail(sharedCode, sharedError);
           return;
         }
-        reply(QJsonObject{{"id", idValue}, {"output", anispaper::kSharedOutput},
-                          {"safeMode", renderers_->safeMode(anispaper::kSharedOutput)}});
+        reply(QJsonObject{{"id", idValue}, {"output", altpaper::kSharedOutput},
+                          {"safeMode", renderers_->safeMode(altpaper::kSharedOutput)}});
         return;
       }
-      if (output == anispaper::kSharedOutput) {
+      if (output == altpaper::kSharedOutput) {
         fail(-32602, "output * needs layout mode clone or span");
         return;
       }
@@ -1901,7 +1901,7 @@ class Daemon : public QObject {
       std::optional<PlasmaDbusTransport> plasmaTransport;
       std::optional<PlasmaWallpaperActivator> plasmaActivator;
       if (!connectedOutput.isEmpty() &&
-          qEnvironmentVariableIsEmpty("ANISPAPER_TEST_OUTPUTS")) {
+          qEnvironmentVariableIsEmpty("ALTPAPER_TEST_OUTPUTS")) {
         plasmaTransport.emplace();
         plasmaActivator.emplace(&*plasmaTransport);
         QString plasmaError;
@@ -2062,7 +2062,7 @@ class Daemon : public QObject {
       }
       const QString stopOutput = params.toObject().value("output").toString();
       // Clone and span have one picture: stopping any screen stops it.
-      if (stopOutput == anispaper::kSharedOutput || g_layout.shared()) {
+      if (stopOutput == altpaper::kSharedOutput || g_layout.shared()) {
         const bool any = !renderers_->outputs().isEmpty();
         stopAll();
         reply(QJsonObject{{"output", stopOutput}, {"stopped", any}});
@@ -2144,7 +2144,7 @@ class Daemon : public QObject {
         if (requested.isEmpty() || !QDir::isAbsolutePath(requested) ||
             !requested.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive) ||
             root.isEmpty() || !isWithin(root, requested)) {
-          fail(-32602, managerError("destPath debe ser un .png dentro de ~/.config/anispaper"));
+          fail(-32602, managerError("destPath debe ser un .png dentro de ~/.config/altpaper"));
           return;
         }
         dest = requested;
@@ -2250,7 +2250,7 @@ class Daemon : public QObject {
             });
         return;
       }
-      const QString stage = sddmConfigDir() + "/sddm-theme/anis-star";
+      const QString stage = sddmConfigDir() + "/sddm-theme/altpaper";
       QDir(stage).removeRecursively();
       const QString base = activeSddmThemeDir();
       if (base.isEmpty() || !copyRecursive(base, stage)) {
@@ -2289,7 +2289,7 @@ class Daemon : public QObject {
       }
       const QString helper = resolveSddmHelper();
       if (helper.isEmpty()) {
-        fail(-32001, managerError("helper anispaper-sddm-install no encontrado o sin permiso de ejecución"));
+        fail(-32001, managerError("helper altpaper-sddm-install no encontrado o sin permiso de ejecución"));
         return;
       }
       QProcess process;
@@ -2305,7 +2305,7 @@ class Daemon : public QObject {
                           QString::number(process.exitCode()) + ")"));
         return;
       }
-      reply(QJsonObject{{"theme", "anis-star"},
+      reply(QJsonObject{{"theme", "altpaper"},
                         {"installed", true}, {"staged", stage},
                         {"manager", displayManagerId(manager.kind)},
                         {"managerLabel", displayManagerLabel(manager.kind)},
@@ -2326,14 +2326,14 @@ class Daemon : public QObject {
         fail(-32602, "id debe ser numérico");
         return;
       }
-      const auto envCmd = qEnvironmentVariable("ANISPAPER_STEAMCMD");
+      const auto envCmd = qEnvironmentVariable("ALTPAPER_STEAMCMD");
       QString steamcmd = !envCmd.isEmpty()
           ? envCmd
           : QStandardPaths::findExecutable(QStringLiteral("steamcmd"));
       if (steamcmd.isEmpty()) {
         const QString home = QDir::homePath();
         const QStringList candidates{
-            home + "/.local/share/anispaper/steamcmd/steamcmd.sh",
+            home + "/.local/share/altpaper/steamcmd/steamcmd.sh",
             home + "/.steam/steamcmd/steamcmd.sh",
             home + "/.local/share/Steam/steamcmd/steamcmd.sh"};
         for (const auto &candidate : candidates) {
@@ -2421,7 +2421,7 @@ int main(int argc, char **argv) {
 
   int shutdownPipe[2] = {-1, -1};
   if (::pipe2(shutdownPipe, O_CLOEXEC | O_NONBLOCK) != 0) {
-    fprintf(stderr, "anis-paperd: cannot create shutdown pipe: %s\n",
+    fprintf(stderr, "altpaperd: cannot create shutdown pipe: %s\n",
             std::strerror(errno));
     return 1;
   }
@@ -2446,7 +2446,7 @@ int main(int argc, char **argv) {
   Daemon daemon;
   QString error;
   if (!daemon.start(&error)) {
-    fprintf(stderr, "anis-paperd: %s\n", error.toUtf8().constData());
+    fprintf(stderr, "altpaperd: %s\n", error.toUtf8().constData());
     g_shutdownPipeWrite = -1;
     ::close(shutdownPipe[0]);
     ::close(shutdownPipe[1]);

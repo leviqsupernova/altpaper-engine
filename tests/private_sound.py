@@ -17,7 +17,7 @@ import threading
 import time
 
 WIREPLUMBER = """wireplumber.profiles = {
-  anispaper-test = {
+  altpaper-test = {
     inherits = [ main, mixin.systemwide-session, mixin.stateless ]
     hardware.audio = disabled
     hardware.bluetooth = disabled
@@ -63,7 +63,7 @@ class Server:
     def start(self):
         log = open(os.path.join(self.root, "server.log"), "ab")
         for name, command in (("pipewire", ["pipewire"]),
-                              ("wireplumber", ["wireplumber", "-p", "anispaper-test"]),
+                              ("wireplumber", ["wireplumber", "-p", "altpaper-test"]),
                               ("pulse", ["pipewire-pulse"])):
             self.processes[name] = subprocess.Popen(command, env=self.env, stdout=log,
                                                     stderr=log, stdin=subprocess.DEVNULL)
@@ -168,7 +168,7 @@ class Server:
 
 @contextlib.contextmanager
 def private_sound():
-    root = tempfile.mkdtemp(prefix="anispaper-sound-")
+    root = tempfile.mkdtemp(prefix="altpaper-sound-")
     server = Server(root)
     try:
         server.start()

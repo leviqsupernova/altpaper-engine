@@ -9,9 +9,9 @@ RPC names and values are in the UI contract: `layout.get`, `layout.set`, and
   or smaller when no screen needs that much (`--picture WxH`,
   `src/common/picture_size.h`; `0x0` for "centre").
 - The **views** place it. The daemon writes
-  `$XDG_RUNTIME_DIR/anispaper-layout.json`; `AnisPaperView.qml` reads it. So a
+  `$XDG_RUNTIME_DIR/altpaper-layout.json`; `AltpaperView.qml` reads it. So a
   new position or fit moves the picture at once and restarts nothing.
-- `anispaper::placeRect()` (`src/common/layout.h`) is the only placement maths:
+- `altpaper::placeRect()` (`src/common/layout.h`) is the only placement maths:
   desktop views, `preview.frame` and `sddm.snapshot` all use it. It is `geom()`
   from the UI mockup.
 
@@ -77,9 +77,9 @@ the window.
 `tests/layout_attack_test.py` (bad input, floods, odd state files) run in ctest.
 `tests/layout_e2e.py` checks the pixels and `tests/layout_stress.py` mode
 switches, crashes, unplugged screens and restarts (both run by hand, GPU). In a disposable daemon,
-`ANISPAPER_TEST_OUTPUTS="A:2560x1440+0+0,B:1920x1080+2560+0"` replaces the
-screens and skips Plasma activation; `ANISPAPER_TEST_OUTPUTS=@/path` reads
+`ALTPAPER_TEST_OUTPUTS="A:2560x1440+0+0,B:1920x1080+2560+0"` replaces the
+screens and skips Plasma activation; `ALTPAPER_TEST_OUTPUTS=@/path` reads
 that list from a file on every probe, so a test can unplug and plug screens.
 A daemon with its own `XDG_RUNTIME_DIR` (any disposable one) names its
-pictures in `/dev/shm` `anispaper-<hash>-<output>` (`bridgeShmName()`), so
+pictures in `/dev/shm` `altpaper-<hash>-<output>` (`bridgeShmName()`), so
 daemons in parallel checkouts, and the session's own, never share one.

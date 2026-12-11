@@ -37,11 +37,11 @@ Updated 2026-12-10. This is the honest list — check here before filing a bug.
   answer) gets no sound, and a sound server or X display reached over TCP
   rather than a local socket is cut off with the rest.
 - **One wallpaper per output, shared across Activities.** Two Activities using
-  AnisPaper Frame on the same screen show the same stream. Per-Activity
+  Altpaper Engine Frame on the same screen show the same stream. Per-Activity
   wallpapers are tracked as issue #4.
 - **Pause rules.** A screen pauses under a fullscreen window
   (`pauseOnFullscreen`, on by default) or a maximised one (`pauseOnMaximized`,
-  off by default); both need Wayland and the `anispaper-fullscreen` KWin script
+  off by default); both need Wayland and the `altpaper-fullscreen` KWin script
   enabled (System Settings → Window Management → KWin Scripts). A screen that is
   off and a locked session always pause.
 - **Gaming Mode pauses every screen.** In `auto` it looks for Steam, Proton and
@@ -196,9 +196,9 @@ PC debe comprobarse en el próximo login normal.
 
 - **Estado**: ✅ RESUELTO. Los wallpapers `type:"scene"` se renderizan
   animados mediante el motor `almamu/linux-wallpaperengine` vendorizado en
-  `third_party/linux-wallpaperengine` (ver `third_party/ANISPAPER.md` y
+  `third_party/linux-wallpaperengine` (ver `third_party/ALTPAPER.md` y
   `docs/scene-renderer.md`).
-- **Backend**: proceso hijo aislado `anis-paper-scene-engine` (ventana GLFW
+- **Backend**: proceso hijo aislado `altpaper-scene-engine` (ventana GLFW
   X11 oculta, nunca mapeada; el motor renderiza a su FBO interno y leemos
   píxeles RGBA). La ruta normal usa `SceneTransport` SHM de triple buffer
   hacia el daemon y luego el bridge SHM; JPEG/base64 queda sólo como fallback
@@ -209,7 +209,7 @@ PC debe comprobarse en el próximo login normal.
 - **Notas conocidas**: el coste exacto extremo a extremo depende de la escena
   y del output; hay que medirlo por output antes de cambiar de nuevo la ruta
   SHM. Escena con soporte requerido: `wallpaper_engine/assets` de Steam
-  (autodetectado) o `ANISPAPER_WE_ASSETS`.
+  (autodetectado) o `ALTPAPER_WE_ASSETS`.
 
 ## F9 — 2026-08-11 — contenido Workshop inválido
 
@@ -222,7 +222,7 @@ PC debe comprobarse en el próximo login normal.
 - **Proyecto con manifiesto vacío**: `steam:3439763465` (error JSON de entrada
   vacía).
 - **Acción necesaria**: verificar o volver a descargar esos seis Workshop
-  items si se quiere animación nativa. AnisPaper los mantiene fail-closed en
+  items si se quiere animación nativa. Altpaper Engine los mantiene fail-closed en
   fallback estático en vez de reiniciar el renderer.
 
 ## Greeter Plasma Login — activación pendiente de autorización
@@ -255,7 +255,7 @@ PC debe comprobarse en el próximo login normal.
   grabbers; la auditoría encontró cero `xprop`, `xwininfo`, `xdotool`, `slop`,
   `xkill`, `XGrabPointer` o `XGrabKeyboard` en el código ejecutable.
 - **Validación**: stop dejó cero hijos; start/restart restauró exactamente un
-  `anis-paper-scene-engine` en DP-2 y un `anis-paperd --renderer-child --type
+  `altpaper-scene-engine` en DP-2 y un `altpaperd --renderer-child --type
   video` en HDMI-A-1. Los cambios de wallpaper reemplazaron cada hijo sin
   duplicados y el servicio quedó estable.
 
@@ -270,7 +270,7 @@ PC debe comprobarse en el próximo login normal.
   `safeMode=false`, `crashes=0`.
 - La muestra real disponible no expone un contador FPS (MangoHud no está
   instalado), por lo que el FPS de SMITE no se declara numéricamente. La carga
-  de AnisPaper sí cayó a ~0–3% por proceso y `plasmashell` a ~1% mientras el
+  de Altpaper Engine sí cayó a ~0–3% por proceso y `plasmashell` a ~1% mientras el
   juego consumía ~644–685% en la convención de `top` por core.
 - `preview.frame` acepta límites opcionales y la UI pide 960×540; sin límites
   mantiene la respuesta 1920×1080 para compatibilidad. El proveedor Plasma
@@ -281,7 +281,7 @@ PC debe comprobarse en el próximo login normal.
 ## P1 — crecimiento de memoria en vídeo libmpv/OpenGL — abierto 2026-08-13
 
 - **Medición**: el soak posterior de 4 h pasó de 280283 kB a 414558 kB PSS en
-  el único `anis-paperd --renderer-child --type video` activo
+  el único `altpaperd --renderer-child --type video` activo
   (33609,7 kB/h). El daemon, la escena y los bridges permanecieron estables.
 - **Aislamiento**: un hijo sin loop de archivo creció 3947 kB en 7,5 min
   (≈31 MiB/h); saltar `glReadPixels` no eliminó el crecimiento y saltar
@@ -298,7 +298,7 @@ PC debe comprobarse en el próximo login normal.
   `MPV_RENDER_UPDATE_FRAME`. En el reproducer mínimo mantuvo el plateau cuando
   el archivo no se recargaba; en el soak integrado de 15 min redujo la pendiente
   de +33,6 a +8,54 MiB/h y bajó renders redundantes. No es una cura: con
-  `loop-file=inf` el reproducer mínimo, sin AnisPaper, subió +62,5 MiB/h PSS
+  `loop-file=inf` el reproducer mínimo, sin Altpaper Engine, subió +62,5 MiB/h PSS
   (+30,7 MiB/h privado) en 540 s útiles. La retención restante queda atribuida
   a libmpv/Mesa/AMD y sigue requiriendo seguimiento upstream.
 - **Mitigación instalada**: el hijo ahora intercambia las filas RGBA con un
@@ -370,7 +370,7 @@ PC debe comprobarse en el próximo login normal.
   únicamente escrituras busy esperadas: DP-2 publicó 364 muestras sin ninguna
   regresión de secuencia y HDMI-A-1 383, también sin regresiones. El estado
   final conserva un solo renderer por output, `hasFrame=true`, watchdog 0 y
-  sólo `/dev/shm/anispaper-scene-366657` más los dos bridges físicos.
+  sólo `/dev/shm/altpaper-scene-366657` más los dos bridges físicos.
 - Videos: el catálogo contiene 219. La muestra representativa (4K60, 4K30,
   1440p25, 1080p60/30, 720p30/60 y vertical) fue 8/8 PASS en output sintético;
   cada preview fue JPEG válido, la secuencia avanzó y el cleanup quedó limpio.
@@ -392,7 +392,7 @@ PC debe comprobarse en el próximo login normal.
   timeout, respuesta inválida y cancelación en errores indistinguibles; además,
   una llamada de lectura podía quedar esperando una conexión rota durante el
   reconnect. Ahora el socket se resuelve una sola vez como
-  `$XDG_RUNTIME_DIR/anispaper.sock`, se registra una vez en `anis-paper-ui`, las
+  `$XDG_RUNTIME_DIR/altpaper.sock`, se registra una vez en `altpaper-ui`, las
   clases de transporte se conservan y sólo lecturas idempotentes reintentan una
   vez. Las respuestas entrantes también exigen `jsonrpc: "2.0"`, un `id`
   válido y separación estricta entre notificaciones y respuestas; lo demás se
@@ -401,14 +401,14 @@ PC debe comprobarse en el próximo login normal.
   output de preview. Eso mutaba el daemon desde el ciclo de vida de la UI.
   La UI Qt no envía `wallpaper.stop` al desconectarse; sólo la acción explícita
   Detener lo hace.
-- **Gaming Mode**: la detección `/proc` excluye explícitamente AnisPaper y
-  `anis-paper-ui` antes de evaluar Steam/Proton. Al cambiar de
+- **Gaming Mode**: la detección `/proc` excluye explícitamente Altpaper Engine y
+  `altpaper-ui` antes de evaluar Steam/Proton. Al cambiar de
   estado registra PID, PPID, ejecutable, SteamAppId y motivo.
 - **Evidencia real**: con UI abierta y cerrada, DP-2 y HDMI-A-1 conservaron los
   mismos PIDs, `frameNo` siguió avanzando, `gamingPaused=false`,
   `hasFrame=true`, `watchdog.count=0` y `safeMode=false`; la UI reabrió contra
   el mismo socket sin reiniciar los renderers. No se reinició Plasma ni KWin.
-- La sala de control nativa es `anis-paper-ui`. Electron quedó retirado.
+- La sala de control nativa es `altpaper-ui`. Electron quedó retirado.
 
 ## P0.7 — audio/FPS y Gaming Mode — corregido 2026-08-15
 
@@ -426,7 +426,7 @@ PC debe comprobarse en el próximo login normal.
   vídeo sigue limitado por el FPS real del contenedor, por lo que una fuente
   30 FPS sigue produciendo ~30 y no se inventan frames.
 - **Fullscreen**: el engine de escenas recibe
-  `ANISPAPER_SCENE_NO_FULLSCREEN_PAUSE=1`; una ventana IDE/fullscreen genérica
+  `ALTPAPER_SCENE_NO_FULLSCREEN_PAUSE=1`; una ventana IDE/fullscreen genérica
   ya no pausa la escena. La pausa queda delegada a Gaming Mode, que exige
   evidencia de runtime Steam/Proton (`steamapps/common`, `compatdata`, Proton,
   Wine, gamescope o pressure-vessel) y no acepta sólo `SteamAppId` heredado.
@@ -443,7 +443,7 @@ PC debe comprobarse en el próximo login normal.
 - **Estado real tras deploy**: catálogo 545, DP-2 scene ~58.9 FPS, HDMI-A-1
   vídeo ~29.9 FPS, `crashes=0`, `safeMode=false`, `watch_failures=0`, ambos
   `hasFrame=true`. PipeWire mostró streams activos de
-  `anis-paper-scene-engine` y `mpv`.
+  `altpaper-scene-engine` y `mpv`.
 - **CPU comparable (top, 12 muestras de 1 s)**: daemon 75.6%, vídeo 33.8%,
   scene 5.8%, plasmashell 17.0%, KWin 0.1% en el estado actual. La línea base
   de la sesión problemática era aproximadamente daemon 98%, vídeo 67%, scene
@@ -459,7 +459,7 @@ PC debe comprobarse en el próximo login normal.
 
 - **SIGTERM**: las terminaciones observadas en el journal son cierres limpios
   ordenados por `systemd[866]`; el reinicio controlado registró literalmente:
-  `ANISPAPER_DAEMON_SIGNAL signal=15 ... pid=2745364 sender_pid=866
+  `ALTPAPER_DAEMON_SIGNAL signal=15 ... pid=2745364 sender_pid=866
   sender_uid=1000`. El daemon ahora instala `SA_SIGINFO` y escribe timestamp,
   PID propio, PID/UID emisor en stderr antes de despertar el pipe de shutdown.
   No se cambió `Restart=on-failure`: un stop manual sigue siendo un stop
@@ -487,5 +487,5 @@ PC debe comprobarse en el próximo login normal.
 - **Estado después de restaurar**: `gamingMode=auto`, ambos PIDs se
   conservaron durante pause/resume (`DP-2=2766755`, `HDMI-A-1=2762587`),
   `hasFrame=true`, `crashes=0`, `safeMode=false`, `watchdog.count=0`, socket
-  `/run/user/1000/anispaper.sock` presente. FPS: scene ~58.6, video 30. La
+  `/run/user/1000/altpaper.sock` presente. FPS: scene ~58.6, video 30. La
   fuente de video confirma `r_frame_rate=30/1`, por lo que no se fuerza 60.

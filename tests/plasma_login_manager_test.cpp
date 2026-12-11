@@ -20,8 +20,8 @@ void check(const bool condition, const char *message)
 int main(int argc, char **argv)
 {
   QCoreApplication app(argc, argv);
-  qunsetenv("ANISPAPER_DISPLAY_MANAGER_UNIT");
-  qunsetenv("ANISPAPER_TEST_DISPLAY_MANAGER_UNIT");
+  qunsetenv("ALTPAPER_DISPLAY_MANAGER_UNIT");
+  qunsetenv("ALTPAPER_TEST_DISPLAY_MANAGER_UNIT");
 
   const auto plasmalogin = detectDisplayManager([](const QString &path) {
     return path.startsWith(QStringLiteral("/run/"))
@@ -49,13 +49,13 @@ int main(int argc, char **argv)
   check(displayManagerId(missing.kind) == QStringLiteral("unknown"),
         "unknown manager id is explicit");
 
-  qputenv("ANISPAPER_DISPLAY_MANAGER_UNIT", QByteArray("sddm.service;plasmalogin.service"));
+  qputenv("ALTPAPER_DISPLAY_MANAGER_UNIT", QByteArray("sddm.service;plasmalogin.service"));
   const auto hostile = detectDisplayManager([](const QString &) {
     return QStringLiteral("/usr/lib/systemd/system/plasmalogin.service");
   });
   check(hostile.kind == DisplayManagerKind::Unknown,
         "unit override is basename/argument-safe and rejects compound values");
-  qunsetenv("ANISPAPER_DISPLAY_MANAGER_UNIT");
+  qunsetenv("ALTPAPER_DISPLAY_MANAGER_UNIT");
 
   QTextStream(stdout) << (failures == 0 ? "plasma_login_manager: PASS\n"
                                        : "plasma_login_manager: FAIL\n");

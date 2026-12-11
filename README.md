@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="assets/banner-anispaper.svg" alt="AnisPaper banner" width="100%" />
+<img src="assets/banner-altpaper.svg" alt="Altpaper Engine banner" width="100%" />
 
-# AnisPaper
+# Altpaper Engine
 
 **Live wallpapers for KDE Plasma 6** — the heavy renderer runs outside `plasmashell`,
 so a broken wallpaper doesn't take the desktop down with it.
@@ -11,7 +11,7 @@ so a broken wallpaper doesn't take the desktop down with it.
 [![Plasma 6](https://img.shields.io/badge/Plasma-6-1D99F3.svg)](#)
 [![Wayland](https://img.shields.io/badge/Wayland-supported-222222.svg)](#)
 
-[Releases](https://github.com/NixaXI/AnisPaper/releases) · [Issues](https://github.com/NixaXI/AnisPaper/issues) · [Known issues](docs/known-issues.md)
+A fork of [Altpaper Engine](https://github.com/NixaXI/AnisPaper) by NixaXI · [Known issues](docs/known-issues.md)
 
 </div>
 
@@ -21,8 +21,8 @@ so a broken wallpaper doesn't take the desktop down with it.
 
 <div align="center">
 
-<img src="assets/anispaper-demo.gif"
-     alt="AnisPaper running a live wallpaper on KDE Plasma 6"
+<img src="assets/altpaper-demo.gif"
+     alt="Altpaper Engine running a live wallpaper on KDE Plasma 6"
      width="900" />
 
 </div>
@@ -33,14 +33,14 @@ so a broken wallpaper doesn't take the desktop down with it.
 
 ## What it does
 
-AnisPaper splits the stack so the shell does not do the expensive work:
+Altpaper Engine splits the stack so the shell does not do the expensive work:
 
 | Piece | Role |
 | --- | --- |
-| **anis-paper-ui** | Qt Quick control room (no Electron) |
-| **anis-paperd** | Daemon / catalog / monitor mapping |
+| **altpaper-ui** | Qt Quick control room (no Electron) |
+| **altpaperd** | Daemon / catalog / monitor mapping |
 | Isolated renderers | Scene · video · web |
-| **AnisPaper Frame** | Thin Plasma plugin — shows frames via shared memory |
+| **Altpaper Engine Frame** | Thin Plasma plugin — shows frames via shared memory |
 
 Heavy rendering stays in separate processes. Plasma mostly displays the current frame.
 
@@ -53,7 +53,7 @@ isolated renderer
         ↓
 shared-memory transport
         ↓
-AnisPaper Frame → KDE Plasma
+Altpaper Engine Frame → KDE Plasma
 ```
 
 ---
@@ -72,7 +72,7 @@ AnisPaper Frame → KDE Plasma
 | Packaged installer / AppImage | In progress |
 | Gaming Mode | Working — pauses every screen while a game runs |
 
-AnisPaper does **not** ship Steam Workshop content or Wallpaper Engine proprietary assets. You need your own Steam + Wallpaper Engine install for Scene Workshop items.
+Altpaper Engine does **not** ship Steam Workshop content or Wallpaper Engine proprietary assets. You need your own Steam + Wallpaper Engine install for Scene Workshop items.
 
 ---
 
@@ -94,7 +94,7 @@ two monitors (DP + HDMI, 1080p).
 ## Limitations (honest list)
 
 - **One wallpaper per output, shared across Activities.** If Activity A and B both
-  use AnisPaper Frame on the same screen, they show the same stream. Per-Activity
+  use Altpaper Engine Frame on the same screen, they show the same stream. Per-Activity
   wallpapers are future work (see issue #4).
 - **Web wallpapers have limits.** A page that listens to sound goes offline, and
   fit and position work only on pages of a fixed size.
@@ -105,10 +105,6 @@ two monitors (DP + HDMI, 1080p).
 ---
 
 ## Install
-
-### Packaged build
-
-Check [Releases](https://github.com/NixaXI/AnisPaper/releases) for tagged archives (`v0.2.0` is a Linux x86_64 tarball). An **AppImage** is in the works.
 
 ### Build from source (Arch / CachyOS)
 
@@ -123,8 +119,7 @@ sudo pacman -S --needed \
   libx11 libxrandr libxinerama libxcursor libxi libxxf86vm \
   noto-fonts-cjk
 
-git clone https://github.com/NixaXI/AnisPaper.git
-cd AnisPaper
+# from this checkout
 
 cmake -S . -B build \
   -DCMAKE_BUILD_TYPE=Release \
@@ -140,21 +135,21 @@ Other distros: use CMake’s missing-package errors as the source of truth for p
 
 ```bash
 systemctl --user daemon-reload
-systemctl --user enable --now anispaper.service
-systemctl --user status anispaper.service
+systemctl --user enable --now altpaper.service
+systemctl --user status altpaper.service
 ```
 
 Logs:
 
 ```bash
-journalctl --user -u anispaper.service -f
+journalctl --user -u altpaper.service -f
 ```
 
 ### Use it
 
-1. Open **AnisPaper** from the app menu, or run `anis-paper-ui`.
-2. Desktop → Configure Desktop and Wallpaper → wallpaper type → **AnisPaper Frame**.
-3. Pick a wallpaper in the AnisPaper UI and apply it to an output (`DP-1`, `HDMI-A-1`, …).
+1. Open **Altpaper Engine** from the app menu, or run `altpaper-ui`.
+2. Desktop → Configure Desktop and Wallpaper → wallpaper type → **Altpaper Engine Frame**.
+3. Pick a wallpaper in the Altpaper Engine UI and apply it to an output (`DP-1`, `HDMI-A-1`, …).
 
 Local install lands under `~/.local` (binaries, Plasma plugin, user systemd unit). No `sudo` for that prefix.
 
@@ -162,17 +157,17 @@ Local install lands under `~/.local` (binaries, Plasma plugin, user systemd unit
 
 ## Steam / Wallpaper Engine
 
-AnisPaper looks for `libraryfolders.vdf` in common places (`~/.steam/...`, `~/.local/share/Steam/...`) and can span multiple libraries.
+Altpaper Engine looks for `libraryfolders.vdf` in common places (`~/.steam/...`, `~/.local/share/Steam/...`) and can span multiple libraries.
 
 If Steam lives somewhere odd:
 
 ```bash
-systemctl --user edit anispaper.service
+systemctl --user edit altpaper.service
 ```
 
 ```ini
 [Service]
-Environment="ANISPAPER_STEAM_VDF=/path/to/steamapps/libraryfolders.vdf"
+Environment="ALTPAPER_STEAM_VDF=/path/to/steamapps/libraryfolders.vdf"
 ```
 
 Then reload and restart the user service.
@@ -183,10 +178,10 @@ Then reload and restart the user service.
 
 | Symptom | Things to try |
 | --- | --- |
-| AnisPaper Frame missing | `ls ~/.local/share/plasma/wallpapers/org.anispaper.frame` — reopen wallpaper settings |
-| Daemon won’t start | `systemctl --user status anispaper.service` + journal; `which anis-paperd` |
-| Steam wallpapers missing | Confirm VDF path / `ANISPAPER_STEAM_VDF`; Workshop download finished |
-| Scene `renderer unavailable` | Logs; `ls ~/.local/bin/anis-paper-scene-engine`; try another scene; re-download Workshop item |
+| Altpaper Engine Frame missing | `ls ~/.local/share/plasma/wallpapers/org.altpaper.frame` — reopen wallpaper settings |
+| Daemon won’t start | `systemctl --user status altpaper.service` + journal; `which altpaperd` |
+| Steam wallpapers missing | Confirm VDF path / `ALTPAPER_STEAM_VDF`; Workshop download finished |
+| Scene `renderer unavailable` | Logs; `ls ~/.local/bin/altpaper-scene-engine`; try another scene; re-download Workshop item |
 | Noisy UI renderer errors | Known cleanup area — note if the wallpaper still draws |
 
 When filing a bug, include distro, Plasma version, Wayland/X11, GPU/driver, outputs, wallpaper type/ID, and recent journal lines. Don’t attach copyrighted Workshop project files.
@@ -206,14 +201,14 @@ Help wanted especially around: more GPUs, Scene compatibility reports, packaging
 ## Uninstall
 
 ```bash
-systemctl --user disable --now anispaper.service
+systemctl --user disable --now altpaper.service
 
-rm -f ~/.local/bin/anis-paperd \
-      ~/.local/bin/anis-paper-scene-engine \
-      ~/.local/bin/anispaper-plasma-output-map
-rm -rf ~/.local/share/plasma/wallpapers/org.anispaper.frame
-rm -f ~/.local/share/systemd/user/anispaper.service
-rm -rf ~/.local/libexec/anispaper ~/.local/share/anispaper
+rm -f ~/.local/bin/altpaperd \
+      ~/.local/bin/altpaper-scene-engine \
+      ~/.local/bin/altpaper-plasma-output-map
+rm -rf ~/.local/share/plasma/wallpapers/org.altpaper.frame
+rm -f ~/.local/share/systemd/user/altpaper.service
+rm -rf ~/.local/libexec/altpaper ~/.local/share/altpaper
 
 systemctl --user daemon-reload
 ```
@@ -222,16 +217,16 @@ systemctl --user daemon-reload
 
 ## License / third-party
 
-AnisPaper is licensed under the **GNU General Public License v3.0 or later** — see [LICENSE](LICENSE).
+Altpaper Engine is licensed under the **GNU General Public License v3.0 or later** — see [LICENSE](LICENSE).
 
-This is required because the Scene path statically links [Almamu/linux-wallpaperengine](https://github.com/Almamu/linux-wallpaperengine) (GPL-3.0-or-later) into `anis-paper-scene-engine` (`-Wl,--whole-archive wallpaperengine-core`). That makes the combined work a GPL-3.0-or-later derivative when distributed. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The Scene path vendors/customizes that upstream — keep those licenses intact.
+This is required because the Scene path statically links [Almamu/linux-wallpaperengine](https://github.com/Almamu/linux-wallpaperengine) (GPL-3.0-or-later) into `altpaper-scene-engine` (`-Wl,--whole-archive wallpaperengine-core`). That makes the combined work a GPL-3.0-or-later derivative when distributed. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The Scene path vendors/customizes that upstream — keep those licenses intact.
 
-Wallpaper Engine / Steam Workshop assets stay under their own terms and are **not** redistributed here. AnisPaper is independent and not affiliated with Valve, Steam, Wallpaper Engine, or KDE.
+Wallpaper Engine / Steam Workshop assets stay under their own terms and are **not** redistributed here. Altpaper Engine is independent and not affiliated with Valve, Steam, Wallpaper Engine, or KDE.
 
 ---
 
 <div align="center">
 
-[Releases](https://github.com/NixaXI/AnisPaper/releases) · [Issues](https://github.com/NixaXI/AnisPaper/issues) · [Known issues](docs/known-issues.md)
+A fork of [Altpaper Engine](https://github.com/NixaXI/AnisPaper) by NixaXI · [Known issues](docs/known-issues.md)
 
 </div>

@@ -16,7 +16,7 @@
 #include <GL/gl.h>
 #include <GL/glext.h>
 #define EGL_NO_X11
-#define ANISPAPER_GL_PROTOTYPES
+#define ALTPAPER_GL_PROTOTYPES
 #include "../scene_engine/dmabuf_export.h"
 
 struct DmabufPublisher::Impl {
@@ -25,8 +25,8 @@ struct DmabufPublisher::Impl {
   ~Impl() {
     qDeleteAll(clients);
     server.close();
-    glDeleteFramebuffers(anispaper::DmabufRing::kCount, ring.fbo);
-    glDeleteTextures(anispaper::DmabufRing::kCount, ring.texture);
+    glDeleteFramebuffers(altpaper::DmabufRing::kCount, ring.fbo);
+    glDeleteTextures(altpaper::DmabufRing::kCount, ring.texture);
   }
 
   void service() {
@@ -60,8 +60,8 @@ struct DmabufPublisher::Impl {
   }
 
   DmabufPublisher *owner;
-  anispaper::DmabufRing ring;
-  anispaper::dmabuf::Server server;
+  altpaper::DmabufRing ring;
+  altpaper::dmabuf::Server server;
   std::unique_ptr<QSocketNotifier> listen;
   QHash<int, QSocketNotifier *> clients;
   int width = 0;
@@ -75,15 +75,15 @@ DmabufPublisher::DmabufPublisher() = default;
 DmabufPublisher::~DmabufPublisher() = default;
 
 bool DmabufPublisher::start(int width, int height) {
-  if (qEnvironmentVariableIntValue("ANISPAPER_NO_DMABUF") != 0) return false;
+  if (qEnvironmentVariableIntValue("ALTPAPER_NO_DMABUF") != 0) return false;
   auto impl = std::make_unique<Impl>(this);
   impl->width = width;
   impl->height = height;
-  std::vector<anispaper::dmabuf::Buffer> buffers;
-  const std::string path = anispaper::dmabuf::socketPath(
+  std::vector<altpaper::dmabuf::Buffer> buffers;
+  const std::string path = altpaper::dmabuf::socketPath(
       "producer-" + std::to_string(::getpid()));
   if (!impl->ring.initialize(width, height, buffers) || !impl->server.listen(path)) {
-    anispaper::dmabuf::closeFds(buffers);
+    altpaper::dmabuf::closeFds(buffers);
     return false;
   }
   impl->server.setBuffers(std::move(buffers));

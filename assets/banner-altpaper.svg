@@ -1,0 +1,39 @@
+<svg width="1400" height="420" viewBox="0 0 1400 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Altpaper Engine — live wallpapers for KDE Plasma 6">
+  <defs>
+    <radialGradient id="glow" cx=".3" cy=".55" r=".6">
+      <stop offset="0" stop-color="#e45a9a" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#e45a9a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1400" height="420" rx="28" fill="#0c1418"/>
+  <rect width="1400" height="420" rx="28" fill="url(#glow)"/>
+  <g transform="translate(250 98) scale(.875)">
+  <defs>
+    <linearGradient id="m-tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16232b"/>
+      <stop offset="1" stop-color="#0a1115"/>
+    </linearGradient>
+    <linearGradient id="m-sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e45a9a"/>
+      <stop offset=".62" stop-color="#f0846e"/>
+      <stop offset="1" stop-color="#e8b423"/>
+    </linearGradient>
+    <linearGradient id="m-back" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#9be3f5"/>
+      <stop offset="1" stop-color="#4fb3d1"/>
+    </linearGradient>
+    <clipPath id="m-front"><rect x="40" y="96" width="152" height="116" rx="18"/></clipPath>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#m-tile)"/>
+  <rect x="84" y="44" width="132" height="100" rx="16" fill="url(#m-back)"/>
+  <!-- the gap: front pane drawn over a tile-coloured outline -->
+  <rect x="34" y="90" width="164" height="128" rx="24" fill="#0f1a20"/>
+  <g clip-path="url(#m-front)">
+    <rect x="40" y="96" width="152" height="116" fill="url(#m-sky)"/>
+    <circle cx="128" cy="176" r="30" fill="#fff1c9"/>
+    <path d="M40 178c22-14 44-18 66-10s42 14 62 4c10-5 18-6 24-5v45H40z" fill="#3b1f3f"/>
+  </g>
+  </g>
+  <text x="520" y="214" fill="#f7f4f0" font-family="system-ui, 'Noto Sans', 'Segoe UI', sans-serif" font-size="84" font-weight="700" letter-spacing="-1.5">Altpaper <tspan font-weight="400" fill="#f7f4f0" fill-opacity=".68">Engine</tspan></text>
+  <text x="524" y="272" fill="#f7f4f0" fill-opacity=".68" font-family="system-ui, 'Noto Sans', 'Segoe UI', sans-serif" font-size="30">Live wallpapers for KDE Plasma 6</text>
+</svg>

@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# One-time switch of a running ~/.local AnisPaper install to Altpaper Engine.
+# Install the Altpaper Engine build first (docs/live-upgrade.md); the old files
+# stay where they are, so going back needs no backup.
+#
+#   migrate-from-anispaper.sh migrate                 settings, desktop, KWin script, service
+#   migrate-from-anispaper.sh rollback                back to anispaper.service and its plugin
+#   migrate-from-anispaper.sh cleanup <old manifest>  delete the old files, after a good migrate
+#
+# The old manifest is install_manifest.txt of the build AnisPaper was installed from.
+set -euo pipefail
+
+OLD=anispaper NEW=altpaper
+die() { printf 'migrate: %s\n' "$*" >&2; exit 1; }
+
+# Points every desktop that shows plugin $1 at plugin $2, keeping its Output.
+switch_plugin() {
+  qdbus6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "
+    for (const d of desktops()) {
+      if (d.wallpaperPlugin !== 'org.$1.frame') continue;
+      d.currentConfigGroup = ['Wallpaper', 'org.$1.frame', 'General'];
+      const output = d.readConfig('Output');
+      d.wallpaperPlugin = 'org.$2.frame';
+      d.currentConfigGroup = ['Wallpaper', 'org.$2.frame', 'General'];
+      d.writeConfig('Output', output);
+      print(d.id + ': ' + output + '\n');
+    }"
+}
+
+switch_kwin_script() {
+  kwriteconfig6 --file kwinrc --group Plugins --key "$1-fullscreenEnabled" --delete
+  kwriteconfig6 --file kwinrc --group Plugins --key "$2-fullscreenEnabled" true
+  qdbus6 org.kde.KWin /KWin reconfigure
+}
+
+migrate() {
+  [[ -f "$HOME/.local/share/systemd/user/$NEW.service" ]] ||
+    die "install the Altpaper Engine build first"
+  systemctl --user disable --now "$OLD.service"
+  # Copies, so rollback finds the old settings untouched. backups/ belongs to the old install.
+  if [[ -d "$HOME/.config/$OLD" && ! -e "$HOME/.config/$NEW" ]]; then
+    cp -a -- "$HOME/.config/$OLD" "$HOME/.config/$NEW"
+  fi
+  local item
+  for item in "$HOME/.local/share/$OLD"/*; do
+    [[ -e "$item" && "${item##*/}" != backups ]] || continue
+    cp -a -n -- "$item" "$HOME/.local/share/$NEW/"
+  done
+  switch_kwin_script "$OLD" "$NEW"
+  systemctl --user daemon-reload
+  systemctl --user enable --now "$NEW.service"
+  switch_plugin "$OLD" "$NEW"
+  systemctl --user restart plasma-plasmashell.service
+  echo "Done. If anything is wrong: $0 rollback"
+}
+
+rollback() {
+  systemctl --user disable --now "$NEW.service" || true
+  switch_kwin_script "$NEW" "$OLD"
+  systemctl --user enable --now "$OLD.service"
+  switch_plugin "$NEW" "$OLD"
+  systemctl --user restart plasma-plasmashell.service
+  echo "Back on AnisPaper. ~/.config/$NEW and ~/.local/share/$NEW are left in place."
+}
+
+cleanup() {
+  local manifest=$1 path
+  [[ -f "$manifest" ]] || die "no such manifest: $manifest"
+  [[ "$(systemctl --user is-active "$NEW.service")" == active ]] ||
+    die "$NEW.service is not running; not deleting the old install"
+  while IFS= read -r path || [[ -n "$path" ]]; do
+    # Only the old install's own files under ~/.local, never the new ones.
+    [[ "$path" == "$HOME/.local/"* && "$path" == *anis* ]] || die "unexpected path in manifest: $path"
+    rm -f -- "$path"
+  done <"$manifest"
+  find "$HOME/.local/share/plasma/wallpapers/org.$OLD.frame" "$HOME/.local/share/kwin/scripts/$OLD-fullscreen" \
+    "$HOME/.local/libexec/$OLD" -depth -type d -empty -delete 2>/dev/null || true
+  systemctl --user daemon-reload
+  echo "Old files removed. Kept: ~/.config/$OLD and ~/.local/share/$OLD (settings, logins, backups)."
+}
+
+case "${1:-}:$#" in
+  migrate:1) migrate ;;
+  rollback:1) rollback ;;
+  cleanup:2) cleanup "$2" ;;
+  *) die "usage: migrate | rollback | cleanup <old install_manifest.txt>" ;;
+esac

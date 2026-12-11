@@ -143,7 +143,7 @@ bool rawX11OutputOrder(QStringList *order, QString *error) {
 
 int main(int argc, char **argv) {
   QGuiApplication app(argc, argv);
-  const QString session = qEnvironmentVariable("ANISPAPER_SESSION_TYPE",
+  const QString session = qEnvironmentVariable("ALTPAPER_SESSION_TYPE",
                                                 qEnvironmentVariable("XDG_SESSION_TYPE")).toLower();
   const bool x11 = session == QStringLiteral("x11") ||
                    (session.isEmpty() && !qEnvironmentVariableIsEmpty("DISPLAY") &&

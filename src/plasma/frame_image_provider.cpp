@@ -29,8 +29,8 @@ struct FrameImageProvider::MappedRegion {
 };
 
 namespace {
-constexpr quint32 kMaxWidth = anispaper::kMaxPictureSide;
-constexpr quint32 kMaxHeight = anispaper::kMaxPictureSide;
+constexpr quint32 kMaxWidth = altpaper::kMaxPictureSide;
+constexpr quint32 kMaxHeight = altpaper::kMaxPictureSide;
 
 quint64 requestedFrameNo(const QString &id) {
   const int question = id.indexOf(QLatin1Char('?'));
@@ -123,12 +123,12 @@ void FrameImageProvider::updateProfilingState() {
   const QString runtime =
       QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
   const bool enabled = !runtime.isEmpty() &&
-                       QFileInfo::exists(runtime + QStringLiteral("/anispaper-frame-profile"));
+                       QFileInfo::exists(runtime + QStringLiteral("/altpaper-frame-profile"));
   if (enabled == profilingEnabled_) return;
   profilingEnabled_ = enabled;
   profileCounters_.clear();
   if (enabled) profileClock_.restart();
-  qInfo().noquote() << "ANISPAPER_PLASMA_PROVIDER_PROFILE"
+  qInfo().noquote() << "ALTPAPER_PLASMA_PROVIDER_PROFILE"
                     << (enabled ? "enabled" : "disabled");
 }
 
@@ -154,7 +154,7 @@ void FrameImageProvider::recordProfile(const QString &output,
                                : static_cast<double>(counters.totalRequestNs) /
                                      static_cast<double>(counters.requests) / 1.0e6;
   qInfo().noquote()
-      << QStringLiteral("ANISPAPER_PLASMA_PROVIDER_TIMING output=%1 window_ms=%2 requests=%3 new_sequences_returned=%4 repeated_sequences=%5 avg_request_ms=%6 max_request_ms=%7")
+      << QStringLiteral("ALTPAPER_PLASMA_PROVIDER_TIMING output=%1 window_ms=%2 requests=%3 new_sequences_returned=%4 repeated_sequences=%5 avg_request_ms=%6 max_request_ms=%7")
              .arg(output)
              .arg(windowMs)
              .arg(counters.requests)
@@ -203,7 +203,7 @@ QImage FrameImageProvider::readFrame(const QString &output, quint64 expectedFram
     if (!cached.mapping && !mapBridge()) return {};
     const MappedRegion &region = *cached.mapping;
     const auto *header = static_cast<const FrameHeader *>(region.data);
-    if (std::memcmp(header->magic, "ANIS", 4) != 0 ||
+    if (std::memcmp(header->magic, "ALTP", 4) != 0 ||
         header->width == 0 || header->height == 0 ||
         header->width > kMaxWidth || header->height > kMaxHeight ||
         header->stride < header->width * 4U) {
@@ -238,7 +238,7 @@ QImage FrameImageProvider::readFrame(const QString &output, quint64 expectedFram
                 QImage::Format_RGBA8888_Premultiplied);
     const QImage copy = view.copy();
     const quint64 after = loadFrameNo(header);
-    if (before == after && std::memcmp(header->magic, "ANIS", 4) == 0) {
+    if (before == after && std::memcmp(header->magic, "ALTP", 4) == 0) {
       if (actualFrame) *actualFrame = after;
       return copy;
     }
@@ -248,7 +248,7 @@ QImage FrameImageProvider::readFrame(const QString &output, quint64 expectedFram
 
 QImage FrameImageProvider::fallback(const QSize &requestedSize) const {
   const QString installed = QStandardPaths::locate(
-      QStandardPaths::GenericDataLocation, QStringLiteral("anispaper/fallback.jpg"),
+      QStandardPaths::GenericDataLocation, QStringLiteral("altpaper/fallback.jpg"),
       QStandardPaths::LocateFile);
   QImage image;
   if (!installed.isEmpty() && QFileInfo::exists(installed)) {
@@ -269,7 +269,7 @@ QImage FrameImageProvider::fallback(const QSize &requestedSize) const {
     font.setPointSize(qMax(12, image.height() / 16));
     painter.setFont(font);
     painter.drawText(image.rect(), Qt::AlignCenter,
-                     QStringLiteral("ANISPAPER BRIDGE"));
+                     QStringLiteral("ALTPAPER BRIDGE"));
   }
   return image.convertToFormat(QImage::Format_RGBA8888);
 }

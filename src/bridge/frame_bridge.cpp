@@ -19,8 +19,8 @@
 namespace {
 constexpr int kMinDimension = 64;
 // Pictures and span frames can be larger than one screen (picture_size.h).
-constexpr int kMaxWidth = anispaper::kMaxPictureSide;
-constexpr int kMaxHeight = anispaper::kMaxPictureSide;
+constexpr int kMaxWidth = altpaper::kMaxPictureSide;
+constexpr int kMaxHeight = altpaper::kMaxPictureSide;
 
 QString errnoText() { return QString::fromLocal8Bit(strerror(errno)); }
 
@@ -73,7 +73,7 @@ QImage rgbaForBridge(const QImage &input, const QSize &target,
   return canvas;
 }
 
-#ifdef ANISPAPER_BRIDGE_TESTING
+#ifdef ALTPAPER_BRIDGE_TESTING
 std::function<void()> g_sceneCopyHook;
 #endif
 
@@ -105,7 +105,7 @@ QString bridgeShmName(const QString &output) {
                 QCryptographicHash::hash(runtime.toUtf8(), QCryptographicHash::Md5).toHex().left(8)) +
             QLatin1Char('-');
   }
-  return QStringLiteral("/anispaper-") + scope + sanitizeBridgeOutput(output);
+  return QStringLiteral("/altpaper-") + scope + sanitizeBridgeOutput(output);
 }
 
 FrameBridge::~FrameBridge() { close(); }
@@ -179,7 +179,7 @@ bool FrameBridge::mapForSize(const QSize &size, QString *error) {
   header_->width = static_cast<quint32>(size.width());
   header_->height = static_cast<quint32>(size.height());
   header_->stride = stride_;
-  std::memcpy(header_->magic, "ANIS", 4);
+  std::memcpy(header_->magic, "ALTP", 4);
   return true;
 }
 
@@ -248,7 +248,7 @@ SceneTransportPublishResult FrameBridge::publishSceneTransport(
     }
     uchar *destination = reinterpret_cast<uchar *>(mapping_) + sizeof(FrameHeader);
     const uchar *slot = source.slotData + static_cast<size_t>(expectedIndex) * source.slotBytes;
-#ifdef ANISPAPER_BRIDGE_TESTING
+#ifdef ALTPAPER_BRIDGE_TESTING
     if (g_sceneCopyHook) {
       for (int row = 0; row < size_.height(); ++row) {
         std::memcpy(destination + static_cast<size_t>(row) * stride_,
@@ -291,7 +291,7 @@ QImage FrameBridge::snapshot() const {
   return {};
 }
 
-#ifdef ANISPAPER_BRIDGE_TESTING
+#ifdef ALTPAPER_BRIDGE_TESTING
 void FrameBridge::setSceneCopyHookForTesting(std::function<void()> hook) {
   g_sceneCopyHook = std::move(hook);
 }

@@ -38,7 +38,7 @@
 #define FULLSCREEN_CHECK_WAIT_TIME 250
 
 float g_Time;
-float g_TimeScale = 1.0f;  // AnisPaper: playback speed of the scene clock
+float g_TimeScale = 1.0f;  // Altpaper Engine: playback speed of the scene clock
 float g_TimeLast;
 float g_Daytime;
 
@@ -231,7 +231,7 @@ void WallpaperApplication::loadBackgrounds () {
 
 ProjectUniquePtr WallpaperApplication::loadBackground (const std::string& bg) {
     auto container = this->setupAssetLocator (bg);
-    // AnisPaper: project.json is read as leniently as the scene files
+    // Altpaper Engine: project.json is read as leniently as the scene files
     auto json = WallpaperEngine::Data::JSON::parseLenient (container->readString ("project.json"));
 
     // when a background is loaded, reset the screenshot variables
@@ -862,25 +862,25 @@ void WallpaperApplication::setup () {
 void WallpaperApplication::render () {
     static time_t seconds;
     static struct tm* timeinfo;
-    static const bool anispaperProfile = std::getenv ("ANISPAPER_SCENE_PROFILE") != nullptr;
-    static std::vector<double> anispaperFramePeriodMs, anispaperRenderWorkMs,
-	    anispaperCaptureCallbackMs, anispaperPacerWaitMs, anispaperPacerLateMs;
-    static auto anispaperPreviousFrameStart = std::chrono::steady_clock::time_point {};
-    // AnisPaper: pace the COMPLETE offscreen frame, including the capture callback.
-    const auto anispaperFrameStart = std::chrono::steady_clock::now ();
-    auto anispaperAfterCapture = anispaperFrameStart;
-    auto anispaperPacerStart = anispaperFrameStart;
-    auto anispaperPacerEnd = anispaperFrameStart;
-    auto anispaperDeadline = anispaperFrameStart;
+    static const bool altpaperProfile = std::getenv ("ALTPAPER_SCENE_PROFILE") != nullptr;
+    static std::vector<double> altpaperFramePeriodMs, altpaperRenderWorkMs,
+	    altpaperCaptureCallbackMs, altpaperPacerWaitMs, altpaperPacerLateMs;
+    static auto altpaperPreviousFrameStart = std::chrono::steady_clock::time_point {};
+    // Altpaper Engine: pace the COMPLETE offscreen frame, including the capture callback.
+    const auto altpaperFrameStart = std::chrono::steady_clock::now ();
+    auto altpaperAfterCapture = altpaperFrameStart;
+    auto altpaperPacerStart = altpaperFrameStart;
+    auto altpaperPacerEnd = altpaperFrameStart;
+    auto altpaperDeadline = altpaperFrameStart;
 
-    // AnisPaper: the host may hold the picture; nothing is drawn meanwhile.
-    const bool anispaperHeld = this->m_externalPause && this->m_externalPause ();
+    // Altpaper Engine: the host may hold the picture; nothing is drawn meanwhile.
+    const bool altpaperHeld = this->m_externalPause && this->m_externalPause ();
 
     if (this->m_isPaused) {
 	// The host still serves snapshots and new viewers while it holds us.
-	if (anispaperHeld && this->m_frameCallback) this->m_frameCallback (*this);
-	usleep (anispaperHeld ? 50 * 1000 : FULLSCREEN_CHECK_WAIT_TIME);
-	if ((anispaperHeld || this->m_fullScreenDetector->anythingFullscreen ())
+	if (altpaperHeld && this->m_frameCallback) this->m_frameCallback (*this);
+	usleep (altpaperHeld ? 50 * 1000 : FULLSCREEN_CHECK_WAIT_TIME);
+	if ((altpaperHeld || this->m_fullScreenDetector->anythingFullscreen ())
 	    && this->m_context.state.general.keepRunning) {
 	    return;
 	}
@@ -952,7 +952,7 @@ void WallpaperApplication::render () {
 	}
 #endif /* DEMOMODE */
 	// check for fullscreen windows and wait until there's none fullscreen
-	if ((anispaperHeld || this->m_fullScreenDetector->anythingFullscreen ())
+	if ((altpaperHeld || this->m_fullScreenDetector->anythingFullscreen ())
 	    && this->m_context.state.general.keepRunning) {
 	    this->m_isPaused = true;
 	    this->m_pauseStart = std::chrono::steady_clock::now ();
@@ -965,41 +965,41 @@ void WallpaperApplication::render () {
 
     this->updatePlaylists ();
 
-    // AnisPaper: offscreen capture hook, after a full frame was dispatched
-    const auto anispaperCaptureStart = std::chrono::steady_clock::now ();
+    // Altpaper Engine: offscreen capture hook, after a full frame was dispatched
+    const auto altpaperCaptureStart = std::chrono::steady_clock::now ();
     if (this->m_frameCallback && this->m_context.state.general.keepRunning && !this->m_isPaused) {
 	this->m_frameCallback (*this);
     }
-    anispaperAfterCapture = std::chrono::steady_clock::now ();
-    const auto anispaperCaptureDuration = anispaperAfterCapture - anispaperCaptureStart;
-    const auto anispaperRenderWorkDuration = anispaperCaptureStart - anispaperFrameStart;
+    altpaperAfterCapture = std::chrono::steady_clock::now ();
+    const auto altpaperCaptureDuration = altpaperAfterCapture - altpaperCaptureStart;
+    const auto altpaperRenderWorkDuration = altpaperCaptureStart - altpaperFrameStart;
 
     if (this->m_context.settings.render.offscreen && !this->m_isPaused
 	&& this->m_context.settings.render.maximumFPS > 0) {
 	const auto period = std::chrono::duration<double> (
 	    1.0 / static_cast<double> (this->m_context.settings.render.maximumFPS));
-	anispaperDeadline = anispaperFrameStart +
+	altpaperDeadline = altpaperFrameStart +
 	    std::chrono::duration_cast<std::chrono::steady_clock::duration> (period);
-	anispaperPacerStart = std::chrono::steady_clock::now ();
-	if (anispaperPacerStart < anispaperDeadline) {
-	    std::this_thread::sleep_until (anispaperDeadline);
+	altpaperPacerStart = std::chrono::steady_clock::now ();
+	if (altpaperPacerStart < altpaperDeadline) {
+	    std::this_thread::sleep_until (altpaperDeadline);
 	}
-	anispaperPacerEnd = std::chrono::steady_clock::now ();
+	altpaperPacerEnd = std::chrono::steady_clock::now ();
     }
 
-    if (anispaperProfile && this->m_context.settings.render.offscreen && !this->m_isPaused) {
+    if (altpaperProfile && this->m_context.settings.render.offscreen && !this->m_isPaused) {
         const auto ms = [] (std::chrono::steady_clock::duration value) {
             return std::chrono::duration<double, std::milli> (value).count ();
         };
-        if (anispaperPreviousFrameStart.time_since_epoch ().count () != 0) {
-            anispaperFramePeriodMs.push_back (ms (anispaperFrameStart - anispaperPreviousFrameStart));
+        if (altpaperPreviousFrameStart.time_since_epoch ().count () != 0) {
+            altpaperFramePeriodMs.push_back (ms (altpaperFrameStart - altpaperPreviousFrameStart));
         }
-        anispaperPreviousFrameStart = anispaperFrameStart;
-        anispaperRenderWorkMs.push_back (ms (anispaperRenderWorkDuration));
-        anispaperCaptureCallbackMs.push_back (ms (anispaperCaptureDuration));
-        anispaperPacerWaitMs.push_back (ms (anispaperPacerEnd - anispaperPacerStart));
-        anispaperPacerLateMs.push_back (std::max (0.0, ms (anispaperPacerEnd - anispaperDeadline)));
-        if (anispaperCaptureCallbackMs.size () >= 120) {
+        altpaperPreviousFrameStart = altpaperFrameStart;
+        altpaperRenderWorkMs.push_back (ms (altpaperRenderWorkDuration));
+        altpaperCaptureCallbackMs.push_back (ms (altpaperCaptureDuration));
+        altpaperPacerWaitMs.push_back (ms (altpaperPacerEnd - altpaperPacerStart));
+        altpaperPacerLateMs.push_back (std::max (0.0, ms (altpaperPacerEnd - altpaperDeadline)));
+        if (altpaperCaptureCallbackMs.size () >= 120) {
             const auto print = [] (const char* name, const std::vector<double>& values) {
                 if (values.empty ()) return;
                 auto sorted = values;
@@ -1012,18 +1012,18 @@ void WallpaperApplication::render () {
                               name, average, p95, sorted.back (), sorted.size ());
             };
             std::fprintf (stderr, "[scene-loop-profile] window of %zu frames:\n",
-                          anispaperCaptureCallbackMs.size ());
-            print ("frame period", anispaperFramePeriodMs);
-            print ("render before capture", anispaperRenderWorkMs);
-            print ("capture callback", anispaperCaptureCallbackMs);
-            print ("pacer wait", anispaperPacerWaitMs);
-            print ("pacer wake late", anispaperPacerLateMs);
+                          altpaperCaptureCallbackMs.size ());
+            print ("frame period", altpaperFramePeriodMs);
+            print ("render before capture", altpaperRenderWorkMs);
+            print ("capture callback", altpaperCaptureCallbackMs);
+            print ("pacer wait", altpaperPacerWaitMs);
+            print ("pacer wake late", altpaperPacerLateMs);
             std::fflush (stderr);
-            anispaperFramePeriodMs.clear ();
-            anispaperRenderWorkMs.clear ();
-            anispaperCaptureCallbackMs.clear ();
-            anispaperPacerWaitMs.clear ();
-            anispaperPacerLateMs.clear ();
+            altpaperFramePeriodMs.clear ();
+            altpaperRenderWorkMs.clear ();
+            altpaperCaptureCallbackMs.clear ();
+            altpaperPacerWaitMs.clear ();
+            altpaperPacerLateMs.clear ();
         }
     }
 
@@ -1046,11 +1046,11 @@ void WallpaperApplication::cleanup () {
     close_encoder ();
 #endif /* DEMOMODE */
 
-    // AnisPaper: nothing draws any more, and a video's teardown waits up to 200 ms
+    // Altpaper Engine: nothing draws any more, and a video's teardown waits up to 200 ms
     // for its queued frame. Pause them all first, so those waits run out together.
     WallpaperEngine::VideoPlayback::MPV::GLPlayer::holdAll (true);
 
-    // AnisPaper: no SDL_Quit() here. It runs before the scenes are freed, and after
+    // Altpaper Engine: no SDL_Quit() here. It runs before the scenes are freed, and after
     // it SDL_WaitThread() returns at once (SDL3 underneath): audio reader threads
     // outlived their streams and crashed. ~SDLAudioDriver closes audio later.
 }

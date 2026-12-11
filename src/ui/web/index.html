@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AnisPaper</title>
+<title>Altpaper Engine</title>
 <style>
 :root{
   --bg:#0c1418; --surface:#101418; --rail:#0e1216; --raise:#161d23;
@@ -152,8 +152,10 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 
 /* ===== dock ===== */
 .dock{position:absolute;left:12px;right:12px;bottom:12px;height:var(--dock);z-index:60;display:flex;align-items:center;gap:14px;padding:0 14px 0 12px;border-radius:16px;background:var(--raise);border:1px solid var(--line);box-shadow:0 14px 34px rgba(0,0,0,.4)}
-.avatar{width:38px;height:38px;border-radius:50%;object-fit:cover;max-width:none;flex:none}
-.brand{font-weight:700;font-size:15px;letter-spacing:-.01em}
+.avatar{width:38px;height:38px;border-radius:50%;object-fit:cover;max-width:none;flex:none;transition:border-radius var(--t2) var(--eo)}
+.avatar.mark{border-radius:10px}
+.brand{font-weight:700;font-size:15px;letter-spacing:-.01em;white-space:nowrap}
+.brand span{font-weight:450;color:var(--soft)}
 .nav{display:flex;gap:2px;margin-left:8px;padding-left:14px;border-left:1px solid var(--line);position:relative}
 .nav button{height:34px;padding:0 13px;border-radius:9px;font-weight:550;color:var(--soft);position:relative;z-index:1;transition:color var(--t) var(--eo)}
 .nav button:hover{color:var(--text)}
@@ -272,6 +274,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .detail[hidden]{display:none}
 .offline{position:absolute;inset:0;z-index:100;background:var(--bg);display:grid;place-content:center}
 .offline[hidden]{display:none}
+.offline .logo{width:56px;height:56px;margin:0 auto 18px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}}
 @media (max-width:1160px){.rail{width:196px}.detail{width:320px}.rail.right{width:264px}.chrome .field{width:220px}.vol input{width:64px}}
 </style>
@@ -442,7 +445,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
     </div>
     <div class="right">
       <h2 id="loginH">Sign in to Steam</h2>
-      <p class="ds" style="font-size:13px;margin-top:6px">Needed once, so AnisPaper can download Workshop wallpapers without the Steam client running.</p>
+      <p class="ds" style="font-size:13px;margin-top:6px">Needed once, so Altpaper Engine can download Workshop wallpapers without the Steam client running.</p>
       <ol class="steps">
         <li>Open the Steam app on your phone.</li>
         <li>Tap the shield icon, then <b>Scan a QR code</b>.</li>
@@ -461,7 +464,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 
   <footer class="dock">
     <img class="avatar" id="avatar" alt="">
-    <span class="brand">AnisPaper</span>
+    <span class="brand">Altpaper <span>Engine</span></span>
     <nav class="nav" id="nav" aria-label="Sections">
       <span class="ink" id="ink"></span>
       <button data-open="home">Library</button><button data-open="workshop">Workshop</button><button data-open="screens">Screens</button><button data-open="settings">Settings</button>
@@ -473,7 +476,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
   </footer>
 </div>
 
-<div class="offline" id="offline"><div class="empty" role="status"><b id="offTitle">Connecting</b><p id="offText">Looking for the AnisPaper service.</p><div class="acts"><button class="btn gold" id="offRetry" hidden>Retry</button></div></div></div>
+<div class="offline" id="offline"><div class="empty" role="status"><img class="logo" src="qrc:/altpaper.png" alt=""><b id="offTitle">Connecting</b><p id="offText">Looking for the Altpaper Engine service.</p><div class="acts"><button class="btn gold" id="offRetry" hidden>Retry</button></div></div></div>
 
 <template id="icoX"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 6l12 12M18 6L6 18"/></svg></template>
 <template id="icoSpk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9.5h3l5-4v13l-5-4H4z"/><path d="M16 9a4 4 0 010 6M18.5 6.5a8 8 0 010 11"/></svg></template>

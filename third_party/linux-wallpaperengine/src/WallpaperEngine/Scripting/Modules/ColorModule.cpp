@@ -69,7 +69,7 @@ JSValue wecolor_rgb2hsv (JSContext* ctx, JSValueConst this_val, int argc, JSValu
 
     JSValue value = it->second.getEngine ().getAdapters ().vec3->instantiate ();
 
-    // AnisPaper: hue runs from 0 to 1 in Wallpaper Engine, here and in hsv2rgb
+    // Altpaper Engine: hue runs from 0 to 1 in Wallpaper Engine, here and in hsv2rgb
     JS_SetPropertyStr (ctx, value, "x", JS_NewFloat64 (ctx, h / 360.0f));
     JS_SetPropertyStr (ctx, value, "y", JS_NewFloat64 (ctx, s));
     JS_SetPropertyStr (ctx, value, "z", JS_NewFloat64 (ctx, v));

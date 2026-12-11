@@ -14,8 +14,8 @@ unset DESTDIR CMAKE_INSTALL_MODE
 
 PREFIX="$HOME/.local"
 # Resolved, so a symlinked config directory is saved and restored by its contents.
-CONFIG="$(realpath -m -- "$HOME/.config/anispaper")"
-BACKUPS="$PREFIX/share/anispaper/backups"
+CONFIG="$(realpath -m -- "$HOME/.config/altpaper")"
+BACKUPS="$PREFIX/share/altpaper/backups"
 SCRATCH="$(mktemp -d)"
 PARTIAL=
 trap 'rm -rf -- "$SCRATCH" ${PARTIAL:+"$PARTIAL"}' EXIT
@@ -27,7 +27,7 @@ follow_up() {
 
 Now run these (this script does not):
   systemctl --user daemon-reload
-  systemctl --user restart anispaper.service
+  systemctl --user restart altpaper.service
   systemctl --user restart plasma-plasmashell.service
 EOF
 }
@@ -117,7 +117,7 @@ install_build() {
     while [[ -n "$dir" && ! -d "$dir" ]]; do dir=${dir%/*}; done
     [[ -w "${dir:-/}" ]] || die "cannot write to ${dir:-/}"
   done <"$BACKUP_DIR/files"
-  printf 'Rollback: systemctl --user stop anispaper.service; %q rollback %q\n' "$BACKUP_DIR/live-upgrade.sh" "$BACKUP_DIR/backup.tar" >&2
+  printf 'Rollback: systemctl --user stop altpaper.service; %q rollback %q\n' "$BACKUP_DIR/live-upgrade.sh" "$BACKUP_DIR/backup.tar" >&2
   # Always copy: "same mtime" must not leave an old file in place.
   # Unattended, a half install would stay until someone ran the rollback.
   if ! CMAKE_INSTALL_ALWAYS=1 cmake --install "$build" >&2; then
@@ -136,7 +136,7 @@ rollback() {
   while IFS= read -r path; do rmdir -- "$path" 2>/dev/null || true; done <"$BACKUP_DIR/added-dirs"
   # Keep the upgraded config: it may hold choices made since the install.
   if [[ -d "$CONFIG" ]]; then
-    mv -- "$CONFIG" "$(mktemp -d "$BACKUP_DIR/config-replaced.XXXXXX")/anispaper"
+    mv -- "$CONFIG" "$(mktemp -d "$BACKUP_DIR/config-replaced.XXXXXX")/altpaper"
   fi
   # unlink-first: a running daemon or plasmashell keeps its old inode.
   tar -C / -xpf "$BACKUP_DIR/backup.tar" --unlink-first

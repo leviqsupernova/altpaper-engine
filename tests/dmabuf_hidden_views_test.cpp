@@ -16,7 +16,7 @@
 
 #include <cstdio>
 
-namespace dmabuf = anispaper::dmabuf;
+namespace dmabuf = altpaper::dmabuf;
 
 #define CHECK(condition)                                                     \
   do {                                                                       \
@@ -38,7 +38,7 @@ std::vector<dmabuf::Buffer> fakeBuffers() {
     buffer.info.width = 64;
     buffer.info.height = 64;
     buffer.info.planes = 1;
-    buffer.fd[0] = ::memfd_create("anis-test", MFD_CLOEXEC);
+    buffer.fd[0] = ::memfd_create("altp-test", MFD_CLOEXEC);
   }
   return buffers;
 }

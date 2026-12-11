@@ -47,9 +47,9 @@ GLFWOpenGLDriver::GLFWOpenGLDriver (const char* windowTitle, ApplicationContext&
     glfwWindowHint (GLFW_OPENGL_DEBUG_CONTEXT, GL_TRUE);
 #endif /* DEBUG */
 
-    // AnisPaper: dmabuf export needs an EGL context.  Only the offscreen scene
+    // Altpaper Engine: dmabuf export needs an EGL context.  Only the offscreen scene
     // child asks for it, and falls back to the native (GLX) context.
-    const bool egl = context.settings.render.offscreen && getenv ("ANISPAPER_SCENE_NO_DMABUF") == nullptr;
+    const bool egl = context.settings.render.offscreen && getenv ("ALTPAPER_SCENE_NO_DMABUF") == nullptr;
     if (egl) {
 	glfwWindowHint (GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
     }
@@ -70,7 +70,7 @@ GLFWOpenGLDriver::GLFWOpenGLDriver (const char* windowTitle, ApplicationContext&
     glfwMakeContextCurrent (this->m_window);
 
     // initialize glew for rendering
-    // AnisPaper: under EGL, GLEW loads every GL entry point and then reports
+    // Altpaper Engine: under EGL, GLEW loads every GL entry point and then reports
     // the missing GLX display; that one is expected.
     if (const GLenum result = glewInit (); result != GLEW_OK && !(egl && result == GLEW_ERROR_NO_GLX_DISPLAY)) {
 	sLog.error ("Failed to initialize GLEW: ", glewGetErrorString (result));
@@ -159,7 +159,7 @@ void GLFWOpenGLDriver::dispatchEventQueue () {
     // TODO: AS THOSE, MORE THAN LIKELY, WILL REQUIRE OF A DIFFERENT PROCESSING RATE
     // update the output with the given image
     this->m_output->updateRender ();
-	// AnisPaper reads the wallpaper's own FBO in offscreen mode.  Swapping
+	// Altpaper Engine reads the wallpaper's own FBO in offscreen mode.  Swapping
 	// this hidden 640x480 default framebuffer has no visual effect and can
 	// introduce an unrelated driver/vblank wait into the scene loop.
 	if (!this->m_context.settings.render.offscreen) {
@@ -173,7 +173,7 @@ void GLFWOpenGLDriver::dispatchEventQueue () {
     endTime = this->getRenderTime ();
 
     // ensure the frame time is correct to not overrun FPS
-    // For AnisPaper offscreen mode, pacing happens after the capture callback
+    // For Altpaper Engine offscreen mode, pacing happens after the capture callback
     // in WallpaperApplication::render(). Keep the original driver pacing elsewhere.
     if (!this->m_context.settings.render.offscreen &&
 	(endTime - startTime) < minimumTime) {

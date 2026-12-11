@@ -97,7 +97,7 @@ CScene::CScene (
 	try {
 	    this->createObject (*object);
 	} catch (const std::exception& e) {
-	    sLog.error ("AnisPaper: skipping object ", object->id, ": ", e.what ());
+	    sLog.error ("Altpaper Engine: skipping object ", object->id, ": ", e.what ());
 	}
     }
 
@@ -172,7 +172,7 @@ CScene::CScene (
 		this->m_objectsByRenderOrder.push_back (this->m_bloomObject);
 	    }
 	} catch (const std::exception& e) {
-	    sLog.error ("AnisPaper: bloom setup failed: ", e.what ());
+	    sLog.error ("Altpaper Engine: bloom setup failed: ", e.what ());
 	    this->m_bloomObject = nullptr;
 	}
     }
@@ -258,7 +258,7 @@ Render::CObject* CScene::dispatchObjectType (const Object& object) {
 	    renderObject = new Objects::CParticle (*this, particleData);
 	} else {
 	    sLog.error ("Unknown object type, creating placeholder, empty object: ", object.id);
-	    // AnisPaper: a group draws nothing, but scripts bound to it still run
+	    // Altpaper Engine: a group draws nothing, but scripts bound to it still run
 	    // and other scripts read the values they share.
 	    renderObject = new Scripting::ScriptableObject (*this, object);
 	}
@@ -377,7 +377,7 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	    continue;
 	}
 
-	// AnisPaper: a hidden group hides its children, whatever their type.
+	// Altpaper Engine: a hidden group hides its children, whatever their type.
 	if (!cur->isHiddenByParent ()) {
 	    cur->render ();
 	}

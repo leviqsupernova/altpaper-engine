@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Altpaper Engine
+Comment=Live wallpapers for KDE Plasma
+Exec=altpaper-ui
+TryExec=altpaper-ui
+Icon=altpaper
+Terminal=false
+Categories=Utility;Qt;KDE;Graphics;
+StartupNotify=true
+StartupWMClass=altpaper-ui
+DBusActivatable=false

@@ -106,7 +106,7 @@ def send(child, message):
 
 
 def real_frames_for(binary, html):
-    with tempfile.TemporaryDirectory(prefix="anispaper-web-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="altpaper-web-") as temporary:
         directory = pathlib.Path(temporary) / "page"
         directory.mkdir()
         page = directory / "index.html"
@@ -120,15 +120,15 @@ def real_frames_for(binary, html):
         properties = directory / "properties.json"
         properties.write_text(json.dumps({
             "image": {"type": "file", "value": str(outside / "ok.svg"),
-                      "anispaperGrant": True},
+                      "altpaperGrant": True},
             "other": {"type": "file", "value": str(outside / "no.svg")},
             "folder": {"type": "directory", "value": str(outside / "folder"),
-                       "anispaperGrant": True},
+                       "altpaperGrant": True},
         }))
-        env = dict(os.environ, ANISPAPER_CHILD_SHM_TRANSPORT="0")
+        env = dict(os.environ, ALTPAPER_CHILD_SHM_TRANSPORT="0")
         env.pop("QTWEBENGINE_CHROMIUM_FLAGS", None)
         env.pop("QTWEBENGINE_FORCE_USE_GBM", None)
-        env["ANISPAPER_FAKE_AUDIO"] = "0,0"
+        env["ALTPAPER_FAKE_AUDIO"] = "0,0"
         with web_child(binary, page, env, properties=properties) as child:
             # The abort comes with the first composited frames, so one frame
             # is not proof of survival.
@@ -145,13 +145,13 @@ LISTENER = ("<!doctype html><body style='background:#000;margin:0'><div id=d sty
 def change_property(binary, html, while_loading=False):
     """Sends a running page a new property value: "repainted" or "restart-needed".
     `while_loading`: sent as soon as the child is up, before the page has loaded."""
-    with tempfile.TemporaryDirectory(prefix="anispaper-web-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="altpaper-web-") as temporary:
         page = pathlib.Path(temporary) / "index.html"
         page.write_text(html, encoding="utf-8")
         schema = {"tone": {"type": "textinput", "value": "off"}}
         properties = pathlib.Path(temporary) / "properties.json"
         properties.write_text(json.dumps(schema))
-        env = dict(os.environ, ANISPAPER_CHILD_SHM_TRANSPORT="0")
+        env = dict(os.environ, ALTPAPER_CHILD_SHM_TRANSPORT="0")
         env.pop("QTWEBENGINE_CHROMIUM_FLAGS", None)
         real = 0
 
@@ -275,7 +275,7 @@ def network_page(web, port, listens):
     """Fetches a library while loading and a picture after it; then tries to get
     out, from its first audio callback if it listens."""
     out = (f"fetch('{web}/after').catch(function(){{}});new Image().src='{web}/after-image';"
-           f"['http://127.0.0.1:{port}','http://anispaper-probe.example'].forEach(function(u){{"
+           f"['http://127.0.0.1:{port}','http://altpaper-probe.example'].forEach(function(u){{"
            "var l=document.createElement('link');l.rel='preconnect';l.href=u;"
            "document.head.appendChild(l)});"
            f"new WebSocket('ws://127.0.0.1:{port}/');"
@@ -327,7 +327,7 @@ def check_network(binary):
                     return f"name lookups refused: {refused}, want {listens}: {said()}"
 
             problem = audio_run(binary, network_page(web, port, listens),
-                                {"ANISPAPER_FAKE_AUDIO": "0,0"}, steps)
+                                {"ALTPAPER_FAKE_AUDIO": "0,0"}, steps)
             allowed = {"/library", "/before"} | (
                 {"/unanswered", "/unanswered-cut", "/second", "/third"} if listens else set())
             before, after = set(paths) & allowed, sorted(set(paths) - allowed)
@@ -351,7 +351,7 @@ def check_network(binary):
                     return f"cut while the next page was loading: {paths}"
             return f"no sound after navigating: {paths}, {said()}"
 
-        problem = audio_run(binary, navigating_page(web), {"ANISPAPER_FAKE_AUDIO": "0,0"}, steps)
+        problem = audio_run(binary, navigating_page(web), {"ALTPAPER_FAKE_AUDIO": "0,0"}, steps)
     print(f"web_child: network, navigating page: {'FAIL ' + problem if problem else 'ok'}")
     return failed | bool(problem)
 
@@ -391,15 +391,15 @@ def check_storage(binary):
 
 def audio_run(binary, html, audio, steps):
     """Runs a page and hands `steps` its (frame brightness, send, log) iterator."""
-    with tempfile.TemporaryDirectory(prefix="anispaper-web-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="altpaper-web-") as temporary:
         page = pathlib.Path(temporary) / "index.html"
         page.write_text(html, encoding="utf-8")
         log = pathlib.Path(temporary) / "stderr"
-        env = dict(os.environ, ANISPAPER_CHILD_SHM_TRANSPORT="0", **audio)
+        env = dict(os.environ, ALTPAPER_CHILD_SHM_TRANSPORT="0", **audio)
         env.pop("QTWEBENGINE_CHROMIUM_FLAGS", None)
         def said():
             return [line.split(" ", 1)[1] for line in log.read_text(errors="replace").splitlines()
-                    if line.startswith("ANISPAPER_AUDIO ")]
+                    if line.startswith("ALTPAPER_AUDIO ")]
 
         with open(log, "wb") as errors, web_child(binary, page, env, stderr=errors) as child:
             levels = (brightness(base64.b64decode(message["jpeg"]))
@@ -408,7 +408,7 @@ def audio_run(binary, html, audio, steps):
 
 
 def check_audio(binary):
-    fake = {"ANISPAPER_FAKE_AUDIO": "440,1981"}
+    fake = {"ALTPAPER_FAKE_AUDIO": "440,1981"}
 
     def tones(levels, send, said):
         if not any(80 < level < 130 for level in levels):
@@ -454,7 +454,7 @@ def check_audio(binary):
 
 def main():
     if len(sys.argv) != 2:
-        print("usage: web_child.py /path/to/anis-paperd", file=sys.stderr)
+        print("usage: web_child.py /path/to/altpaperd", file=sys.stderr)
         return 1
     # These pages cover the xcb child; the Wayland platform's grab is partial.
     if not os.environ.get("DISPLAY"):

@@ -10,7 +10,7 @@ namespace WallpaperEngine::Application {
  */
 class ApplicationState {
 public:
-    // AnisPaper: atomic, the stdin thread and the signal handler write these while
+    // Altpaper Engine: atomic, the stdin thread and the signal handler write these while
     // the render, audio and reader threads read them
     struct {
 	std::atomic<bool> keepRunning;

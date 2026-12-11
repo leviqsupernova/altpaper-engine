@@ -183,7 +183,7 @@ JSValue get_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst
 	    return container->getEngine ().getAdapters ().object->instantiate (*object->as<ScriptableObject> ());
 	}
 
-	// AnisPaper: JS_EXCEPTION here threw nothing and logged "[uninitialized]"
+	// Altpaper Engine: JS_EXCEPTION here threw nothing and logged "[uninitialized]"
 	const auto& all = container->getScene ().getScene ().objects;
 	container->getEngine ().reportMissingLayer (
 	    result, std::ranges::any_of (all, [&] (const auto& object) { return object->name == result; })

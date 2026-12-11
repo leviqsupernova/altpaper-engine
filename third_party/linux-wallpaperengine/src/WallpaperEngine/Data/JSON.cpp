@@ -14,7 +14,7 @@ std::string WallpaperEngine::Data::JSON::lenientJson (const std::string& text) {
     bool inString = false;
     char previous = '\0'; // last significant character outside strings
     size_t previousAt = 0;
-    // AnisPaper: nlohmann copies values recursively, so deeper nesting would overflow the stack
+    // Altpaper Engine: nlohmann copies values recursively, so deeper nesting would overflow the stack
     constexpr int maxDepth = 512;
     int depth = 0;
     const auto isDigit = [] (char c) { return std::isdigit (static_cast<unsigned char> (c)) != 0; };

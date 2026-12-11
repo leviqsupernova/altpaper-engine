@@ -39,7 +39,7 @@ def verify_ui_dp2_payload():
 def verify_preview_throttle_does_not_gate_apply():
     rpc = (REPO / "src/ui/rpc_client.cpp").read_text(encoding="utf-8")
     header = (REPO / "src/ui/rpc_client.h").read_text(encoding="utf-8")
-    require("__anispaper-ui-preview__" not in rpc and
+    require("__altpaper-ui-preview__" not in rpc and
             "preview.frame" not in rpc and
             "preview.frame" not in bridge_source(),
             "la UI Qt no debe abrir un renderer de preview aislado")
@@ -58,25 +58,25 @@ def verify_ui_daemon_lifecycle_contract():
     manager = (REPO / "src/renderers/renderer_manager.cpp").read_text(encoding="utf-8")
 
     require('QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)' in rpc and
-            'anispaper.sock' in rpc and
+            'altpaper.sock' in rpc and
             '"/run/user"' not in rpc,
-            "anis-paper-ui no resuelve exactamente $XDG_RUNTIME_DIR/anispaper.sock")
+            "altpaper-ui no resuelve exactamente $XDG_RUNTIME_DIR/altpaper.sock")
     require("reconnect_.setInterval(1500)" in rpc and
             "connectDaemon" in rpc,
-            "anis-paper-ui no reintenta la conexión con el daemon")
+            "altpaper-ui no reintenta la conexión con el daemon")
     require('"jsonrpc", "2.0"' in rpc and
             'object.contains("error")' in rpc,
-            "anis-paper-ui acepta una respuesta JSON-RPC malformada")
+            "altpaper-ui acepta una respuesta JSON-RPC malformada")
     require(bridge.count('call("wallpaper.stop"') == 1 and
             bridge.count("stop.onclick = () => stopOutput(") == bridge.count("stopOutput(") - 1 and
             not any(event in bridge for event in ("beforeunload", "pagehide", "onunload")) and
             "UI_PREVIEW_OUTPUT" not in bridge and
             "UI_PREVIEW_OUTPUT" not in rpc,
             "el cierre de la UI todavía detiene un renderer del daemon")
-    require('ANISPAPER_GAMING_MODE' in manager and
-            'isAnisPaperUiProcess' in manager and
-            'anis-paper-ui' in manager and
-            'anis-paper' in manager,
+    require('ALTPAPER_GAMING_MODE' in manager and
+            'isAltpaperUiProcess' in manager and
+            'altpaper-ui' in manager and
+            'altpaper' in manager,
             "Gaming Mode no excluye ni registra procesos propios de la UI")
     x11_detector = (REPO / "third_party/linux-wallpaperengine/src/WallpaperEngine/Render/Drivers/Detectors/X11FullScreenDetector.cpp").read_text(encoding="utf-8")
     require('Window parentWindow = 0;' in x11_detector,
@@ -237,11 +237,11 @@ def main():
     verify_ui_daemon_lifecycle_contract()
     require(DAEMON and DAEMON.is_file() and CLIENT and CLIENT.is_file(),
             "usage: f4_integration.py daemon ui-backend-test")
-    with tempfile.TemporaryDirectory(prefix="anispaper-f4-") as temp:
+    with tempfile.TemporaryDirectory(prefix="altpaper-f4-") as temp:
         root = pathlib.Path(temp)
         if not unix_socket_available(root):
             return 77
-        daemon = root / "anis-paperd"
+        daemon = root / "altpaperd"
         shutil.copy2(DAEMON, daemon)
         daemon.chmod(0o700)
         runtime = root / "runtime"
@@ -253,16 +253,16 @@ def main():
         env.update({
             "XDG_RUNTIME_DIR": str(runtime),
             "XDG_CONFIG_HOME": str(config),
-            "ANISPAPER_STEAM_VDF": str(vdf),
+            "ALTPAPER_STEAM_VDF": str(vdf),
         })
         process = subprocess.Popen([str(daemon)], env=env, text=True,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         rpc = None
         output = "F4-SCENE"
         try:
-            wait_for("daemon socket", lambda: runtime / "anispaper.sock"
-                     if (runtime / "anispaper.sock").exists() else None, timeout=6)
-            rpc = Rpc(runtime / "anispaper.sock")
+            wait_for("daemon socket", lambda: runtime / "altpaper.sock"
+                     if (runtime / "altpaper.sock").exists() else None, timeout=6)
+            rpc = Rpc(runtime / "altpaper.sock")
 
             def catalog_ready():
                 status = rpc.call("status.get")
@@ -383,9 +383,9 @@ def main():
             # A private runtime dir scopes the machine-wide /dev/shm name (bridgeShmName()).
             scope = hashlib.md5(str(runtime).encode()).hexdigest()[:8]
             require(dp_entry["bridge"]["active"] is True and
-                    dp_entry["bridge"]["name"] == f"/anispaper-{scope}-DP-2" and
+                    dp_entry["bridge"]["name"] == f"/altpaper-{scope}-DP-2" and
                     hdmi_entry["bridge"]["active"] is True and
-                    hdmi_entry["bridge"]["name"] == f"/anispaper-{scope}-HDMI-A-1",
+                    hdmi_entry["bridge"]["name"] == f"/altpaper-{scope}-HDMI-A-1",
                     f"independent bridges were not retained: DP={dp_entry}, HDMI={hdmi_entry}")
             require(rpc.call("wallpaper.stop", {"output": target_output})["stopped"] is True,
                     "DP-2 renderer did not stop")

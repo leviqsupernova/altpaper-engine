@@ -1,6 +1,6 @@
 # KDE Plasma X11 support
 
-AnisPaper selects its monitor backend from `ANISPAPER_SESSION_TYPE` or
+Altpaper Engine selects its monitor backend from `ALTPAPER_SESSION_TYPE` or
 `XDG_SESSION_TYPE`. On X11 it enumerates connected XRandR outputs, reads the
 active CRTC mode, and maps Plasma screens using KDE's `_KDE_SCREEN_INDEX`
 output property. The Wayland path continues to use `wl_output` and KWin's
@@ -20,9 +20,9 @@ Run these from a terminal opened inside the Plasma X11 session:
 printf 'session=%s display=%s wayland=%s\n' "$XDG_SESSION_TYPE" "$DISPLAY" "$WAYLAND_DISPLAY"
 xrandr --query
 xrandr --prop | rg 'connected|_KDE_SCREEN_INDEX'
-QT_QPA_PLATFORM=xcb anispaper-plasma-output-map
-systemctl --user show anispaper.service -p MainPID -p Environment -p DropInPaths
-journalctl --user -b -u anispaper.service --no-pager
+QT_QPA_PLATFORM=xcb altpaper-plasma-output-map
+systemctl --user show altpaper.service -p MainPID -p Environment -p DropInPaths
+journalctl --user -b -u altpaper.service --no-pager
 ```
 
 The output-map JSON should list every active connector exactly once and use
@@ -37,7 +37,7 @@ connectors by subtracting one from the number in a Wayland name.
 ```bash
 printf 'session=%s wayland=%s\n' "$XDG_SESSION_TYPE" "$WAYLAND_DISPLAY"
 kscreen-doctor -o
-QT_QPA_PLATFORM=wayland anispaper-plasma-output-map
+QT_QPA_PLATFORM=wayland altpaper-plasma-output-map
 ```
 
 Confirm existing `DP-1` / `HDMI-A-1` assignments and the Wayland renderer

@@ -14,7 +14,7 @@ GLFWWindowOutput::GLFWWindowOutput (ApplicationContext& context, VideoDriver& dr
 	sLog.exception ("Initializing window output when not in output mode, how did you get here?!");
     }
 
-    // window should be visible (unless running offscreen, AnisPaper child mode)
+    // window should be visible (unless running offscreen, Altpaper Engine child mode)
     if (!this->m_context.settings.render.offscreen) {
 	driver.showWindow ();
     }

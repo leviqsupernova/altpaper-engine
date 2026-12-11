@@ -65,13 +65,13 @@ def processes() -> dict[str, tuple[int, str]]:
             pid = int(pid_text)
         except (ValueError, IndexError):
             continue
-        if command.endswith("/anis-paperd") or command == "anis-paperd":
+        if command.endswith("/altpaperd") or command == "altpaperd":
             result.setdefault("daemon", (pid, command))
         elif "--renderer-child --type video" in command:
             result.setdefault("video", (pid, command))
         elif "--renderer-child --type web" in command:
             result.setdefault("web", (pid, command))
-        elif "anis-paper-scene-engine" in command:
+        elif "altpaper-scene-engine" in command:
             result.setdefault("scene", (pid, command))
     return result
 
@@ -92,7 +92,7 @@ def stats(pid: int) -> dict[str, int | None]:
 def shm() -> dict[str, Any]:
     names: list[str] = []
     total = 0
-    for entry in pathlib.Path("/dev/shm").glob("anispaper-*"):
+    for entry in pathlib.Path("/dev/shm").glob("altpaper-*"):
         try:
             total += entry.stat().st_size
             names.append(entry.name)
@@ -179,7 +179,7 @@ def run_phase(rpc: Rpc, catalog: list[dict[str, Any]], kind: str,
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--socket", type=pathlib.Path,
-                        default=pathlib.Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "anispaper.sock")
+                        default=pathlib.Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "altpaper.sock")
     parser.add_argument("--video-output", default="HDMI-A-1")
     parser.add_argument("--scene-output", default="DP-2")
     parser.add_argument("--cycles", type=int, default=20)

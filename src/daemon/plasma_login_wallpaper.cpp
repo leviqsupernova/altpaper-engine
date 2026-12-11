@@ -7,7 +7,7 @@
 #include <QThread>
 #include <QVariant>
 
-#if defined(ANISPAPER_HAVE_KF6AUTH)
+#if defined(ALTPAPER_HAVE_KF6AUTH)
 #include <KAuth/Action>
 #include <KAuth/ExecuteJob>
 #include <qdbusunixfiledescriptor.h>
@@ -30,7 +30,7 @@ void installPlasmaLoginWallpaperAsync(const QString &pngPath, QObject *context,
         },
         Qt::QueuedConnection);
   };
-#if !defined(ANISPAPER_HAVE_KF6AUTH)
+#if !defined(ALTPAPER_HAVE_KF6AUTH)
   Q_UNUSED(pngPath);
   finish(false, QStringLiteral(
                     "Plasma Login wallpaper install needs KF6Auth "
@@ -74,12 +74,12 @@ void installPlasmaLoginWallpaperAsync(const QString &pngPath, QObject *context,
       "[Greeter]\n"
       "WallpaperPluginId=org.kde.image\n"
       "[Greeter][Wallpaper][org.kde.image][General]\n"
-      "Image=file:///var/lib/plasmalogin/wallpapers/anispaper.png\n");
+      "Image=file:///var/lib/plasmalogin/wallpapers/altpaper.png\n");
 
   QVariantMap args;
   args.insert(QStringLiteral("config"), config);
-  args.insert(QStringLiteral("wallpapers"), QStringList{QStringLiteral("anispaper.png")});
-  args.insert(QStringLiteral("_fd_anispaper.png"),
+  args.insert(QStringLiteral("wallpapers"), QStringList{QStringLiteral("altpaper.png")});
+  args.insert(QStringLiteral("_fd_altpaper.png"),
               QVariant::fromValue(QDBusUnixFileDescriptor(image->handle())));
 
   KAuth::Action action(QStringLiteral("org.kde.kcontrol.kcmplasmalogin.save"));

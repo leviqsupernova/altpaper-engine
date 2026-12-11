@@ -1,4 +1,4 @@
-# AnisPaper — validación de rendimiento y estabilidad
+# Altpaper Engine — validación de rendimiento y estabilidad
 
 Estado: validación consolidada 2026-08-13. El resumen histórico de la primera
 pasada se conserva más abajo; la actualización de 4 h y la comprobación final
@@ -12,8 +12,8 @@ alternancia repetida entre wallpaper y el fallback oscuro (`YAVG≈159` frente a
 consumidor QML, que descartaba la textura previa al cambiar la URL del frame.
 
 Fix: `retainWhileLoading: true` en
-`packaging/plasma/org.anispaper.frame/contents/ui/main.qml`. El smoke
-`anispaper-f3-plugin-smoke` pasa y la recarga controlada dejó
+`packaging/plasma/org.altpaper.frame/contents/ui/main.qml`. El smoke
+`altpaper-f3-plugin-smoke` pasa y la recarga controlada dejó
 `plasma-plasmashell.service` activo. No se reintrodujo ningún selector KWin.
 
 ## Cobertura de escenas
@@ -50,7 +50,7 @@ DP-2.
 
 ## Soak
 
-El sampler read-only corrió como `anispaper-memory-soak.service`, limitado a 6 h
+El sampler read-only corrió como `altpaper-memory-soak.service`, limitado a 6 h
 y muestreo cada 30 s, pero fue detenido al regresar el usuario:
 
 `../tools/f1/artifacts/overnight-memory-20260813-034038.csv`
@@ -64,7 +64,7 @@ ventana corta.
 
 El daemon ahora procesa SIGTERM por un self-pipe y limpia sus renderers antes
 de salir. La prueba `systemctl --user stop` dejó cero procesos y cero objetos
-`anispaper-*` en `/dev/shm`; el `start` siguiente restauró un renderer por
+`altpaper-*` en `/dev/shm`; el `start` siguiente restauró un renderer por
 output (DP-2 scene, HDMI-A-1 video) con frames válidos. El perfil aislado del
 video midió aproximadamente 265 MiB PSS a 640x360, 270 MiB a 1920x1080,
 280 MiB a 2560x1440 y 304 MiB a 3840x2160; quedó estable durante 5 s por caso.
@@ -75,7 +75,7 @@ Gaming Mode automático detectó `STEAM_COMPAT_APP_ID`, congeló `frameNo` en am
 outputs manteniendo la última imagen, y reanudó al terminar el proceso. No se
 inició SMITE desde esta validación.
 
-El control A/B/C de plasmashell dio PSS 458.018 MiB con AnisPaper, 463.426 MiB
+El control A/B/C de plasmashell dio PSS 458.018 MiB con Altpaper Engine, 463.426 MiB
 con el daemon detenido y 460.547 MiB al restaurarlo; no corresponde atribuir
 todo el PSS de Plasma al wallpaper. La campaña de reemplazo estable hizo 20
 ciclos por tipo en outputs reales, mantuvo 3 SHM (41.472.128 B) y restauró los
@@ -139,7 +139,7 @@ La muestra CPU posterior al deploy (top por core, 8 s) fue daemon 46,3%, vídeo
 29,7%, scene 13,0% y plasmashell 50,5%; el vídeo bajó frente a la muestra
 anterior de 35,6% sin cambiar el contrato RPC/SHM.
 
-El muestreo real posterior de 120 s (`/tmp/anispaper-video-rgb-postdeploy.csv`)
+El muestreo real posterior de 120 s (`/tmp/altpaper-video-rgb-postdeploy.csv`)
 pasó de 288175 a 289235 kB PSS (≈31,8 MiB/h), coherente con la pendiente del
 soak largo: la mejora RGB reduce trabajo/allocations, pero no elimina la
 retención de libmpv.
@@ -154,7 +154,7 @@ activo de vídeo.
 
 Se reinstaló el build que conserva el readback `RGB888` cuando el stride es
 compacto y el flip por filas reutilizable, y se reinició únicamente
-`anispaper.service`. El `real-check` posterior quedó estable en generación 2:
+`altpaper.service`. El `real-check` posterior quedó estable en generación 2:
 catálogo 545, `watch_count=798`, `watch_failures=0`, ambos outputs
 `HDMI-A-1`/`DP-2`, `watchdog.count=0` y `safeMode=false`. La lectura de
 `preview.frame` devolvió JPEG válido `1920x1080` en ambos outputs (firmas

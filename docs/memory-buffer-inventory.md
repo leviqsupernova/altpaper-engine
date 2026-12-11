@@ -1,4 +1,4 @@
-# AnisPaper — inventario de buffers de memoria
+# Altpaper Engine — inventario de buffers de memoria
 
 Este inventario describe el estado actual del transporte a 1920×1080 (13-08-2026).
 Los tamaños son payload puro salvo donde se indica el header.

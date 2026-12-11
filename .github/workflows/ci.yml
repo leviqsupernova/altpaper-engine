@@ -16,8 +16,8 @@ jobs:
     env:
       # The vendored scene engine is heavy; CI exercises the daemon, UI,
       # bridge, plasma plugin and their contract tests instead.
-      ANISPAPER_CI: "1"
-      XDG_RUNTIME_DIR: /tmp/anispaper-ci-runtime
+      ALTPAPER_CI: "1"
+      XDG_RUNTIME_DIR: /tmp/altpaper-ci-runtime
     steps:
       - uses: actions/checkout@v4
 
@@ -41,7 +41,7 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DANISPAPER_ENABLE_SCENE_ENGINE=OFF \
+            -DALTPAPER_ENABLE_SCENE_ENGINE=OFF \
             -DCMAKE_INSTALL_PREFIX="$HOME/.local"
 
       - name: Build

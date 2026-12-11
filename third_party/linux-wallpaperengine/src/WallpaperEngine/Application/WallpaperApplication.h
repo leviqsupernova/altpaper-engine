@@ -65,14 +65,14 @@ public:
      */
     [[nodiscard]] ApplicationContext& getContext () const;
     /**
-     * AnisPaper: expose the render context for offscreen frame capture
+     * Altpaper Engine: expose the render context for offscreen frame capture
      */
     [[nodiscard]] WallpaperEngine::Render::RenderContext& getRenderContext () const;
     /**
-     * AnisPaper: callback invoked after every rendered frame (offscreen capture hook)
+     * Altpaper Engine: callback invoked after every rendered frame (offscreen capture hook)
      */
     void setFrameCallback (std::function<void (WallpaperApplication&)> callback);
-    // AnisPaper: while it returns true no frame is drawn; the frame callback still runs.
+    // Altpaper Engine: while it returns true no frame is drawn; the frame callback still runs.
     void setExternalPause (std::function<bool ()> paused);
     /**
      * Renders a frame
@@ -193,7 +193,7 @@ private:
     uint32_t m_nextFrameScreenshot = 0;
     std::chrono::steady_clock::time_point m_pauseStart {};
     GLuint m_destinationFramebuffer = 0;
-    /** AnisPaper: offscreen frame capture hook */
+    /** Altpaper Engine: offscreen frame capture hook */
     std::function<void (WallpaperApplication&)> m_frameCallback = nullptr;
     std::function<bool ()> m_externalPause {};
 };

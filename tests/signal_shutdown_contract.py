@@ -16,7 +16,7 @@ def require(condition: bool, message: str) -> None:
 require("SA_SIGINFO" in SOURCE, "daemon signal handler does not request siginfo")
 require("si_pid" in SOURCE and "si_uid" in SOURCE,
         "shutdown log does not record sender pid/uid")
-require("ANISPAPER_DAEMON_SIGNAL" in SOURCE,
+require("ALTPAPER_DAEMON_SIGNAL" in SOURCE,
         "shutdown log marker is missing")
 require("clock_gettime" in SOURCE,
         "shutdown log has no signal timestamp")

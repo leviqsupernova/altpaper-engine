@@ -5,10 +5,10 @@ Plasma samples the same memory as textures. Only a buffer index travels per
 frame.
 
 ```
-anis-paper-scene-engine   EGL context, blit into a 3-buffer ring, fence wait
-   │  unix socket $XDG_RUNTIME_DIR/anispaper-frames-producer-<pid>.sock
-anis-paperd (DmabufRelay) one per output, survives wallpaper replacement
-   │  unix socket $XDG_RUNTIME_DIR/anispaper-frames-<output>.sock
+altpaper-scene-engine   EGL context, blit into a 3-buffer ring, fence wait
+   │  unix socket $XDG_RUNTIME_DIR/altpaper-frames-producer-<pid>.sock
+altpaperd (DmabufRelay) one per output, survives wallpaper replacement
+   │  unix socket $XDG_RUNTIME_DIR/altpaper-frames-<output>.sock
 DmabufFrame (Plasma)      EGL_EXT_image_dma_buf_import → QSGTexture
 ```
 
@@ -32,7 +32,7 @@ The video child does the same (`src/renderers/dmabuf_publisher.cpp` drives the
 scene engine's ring and server): libmpv renders straight into a shared buffer,
 VAAPI decoding stays on, and nothing is read back unless a consumer needs it.
 Its buffers and shared-memory frames have the video's own size (at most
-3840x2160), so the viewer does all the framing. `ANISPAPER_NO_DMABUF=1` forces
+3840x2160), so the viewer does all the framing. `ALTPAPER_NO_DMABUF=1` forces
 shared memory.
 
 ## Web
@@ -45,13 +45,13 @@ looked different because it rejects blank grabs and keeps the last lit one.
 
 ## Fallback to shared memory
 
-The old path (`/anispaper-scene-<pid>` → `/anispaper-<output>`) runs whenever:
+The old path (`/altpaper-scene-<pid>` → `/altpaper-<output>`) runs whenever:
 
 - no view is connected (old plugin still loaded, no Plasma view);
 - a view cannot import the buffers (non-OpenGL scene graph, GLX session such as
   X11, another GPU): it reports `Failed` and stays on the `Image`;
 - the engine cannot get an EGL context or export dmabufs;
-- the engine runs with `ANISPAPER_SCENE_NO_DMABUF=1`.
+- the engine runs with `ALTPAPER_SCENE_NO_DMABUF=1`.
 
 With only zero-copy views connected there is no per-frame readback, and the
 public bridge is **stale**. `preview.frame` and `sddm.snapshot` ask the child for
@@ -96,7 +96,7 @@ DmabufFrame {
 }
 ```
 
-Any number of views may use the same `output`. `AnisPaperView` wraps this item,
+Any number of views may use the same `output`. `AltpaperView` wraps this item,
 the fallback `Image` and the placement; see [layout.md](layout.md).
 
 After installing a new build, restart plasmashell (or log in again): the new
@@ -108,20 +108,20 @@ After installing a new build, restart plasmashell (or log in again): the new
 
 `tests/dmabuf_proof_producer.cpp` (test pattern) and
 `tests/dmabuf_proof_viewer.cpp` (the plugin in a `QQuickView`) run without the
-real Plasma session. `ANISPAPER_TEST_OUTPUT_SIZE=2560x1440` lets a disposable
+real Plasma session. `ALTPAPER_TEST_OUTPUT_SIZE=2560x1440` lets a disposable
 daemon render a made-up output at that size. The viewer also reads
-`ANISPAPER_VIEWER_FULLSCREEN`, `ANISPAPER_VIEWER_ALLOW_SHM` (exit 0 on the
-fallback path) and `ANISPAPER_VIEWER_WATCH=1`, which grabs the window and
+`ALTPAPER_VIEWER_FULLSCREEN`, `ALTPAPER_VIEWER_ALLOW_SHM` (exit 0 on the
+fallback path) and `ALTPAPER_VIEWER_WATCH=1`, which grabs the window and
 reports blank pictures.
 
 Measured on an RX 570, one 2560x1440 scene at 60 fps, percent of one core,
-same build with and without `ANISPAPER_SCENE_NO_DMABUF=1`, viewer in a private
+same build with and without `ALTPAPER_SCENE_NO_DMABUF=1`, viewer in a private
 `kwin_wayland --virtual`:
 
 | Process | Shared memory | Zero-copy |
 | --- | --- | --- |
 | viewer (stands in for plasmashell) | 27.5 | 2.0 |
-| anis-paperd | 11.7 | 1.6 |
+| altpaperd | 11.7 | 1.6 |
 | scene engine | 12.6 | 1.8 |
 
 ## Pause

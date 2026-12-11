@@ -135,7 +135,7 @@ GLSLContext& GLSLContext::get () {
 }
 
 namespace {
-// AnisPaper: HLSL cuts a float4 down to the float2 an expression needs, GLSL does
+// Altpaper Engine: HLSL cuts a float4 down to the float2 an expression needs, GLSL does
 // not. Spells that out for `varying vec4` names used bare. Only for a fragment unit
 // that already failed, so a working shader is never rewritten.
 // shortcut: float4 varyings used as float2 only; extend if another cut shows up.
@@ -168,7 +168,7 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vert
     vertexShader.setAutoMapBindings (true);
 
     if (!vertexShader.parse (&BuiltInResource, 100, false, EShMsgDefault)) {
-	// AnisPaper: compileShader() reports the originals if they fail too.
+	// Altpaper Engine: compileShader() reports the originals if they fail too.
 	if (shaderDebug ()) {
 	    sLog.error ("GLSL vertex unit parsing Failed, compiling original units: ", vertexShader.getInfoLog ());
 	}
@@ -193,7 +193,7 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vert
 	    }
 	}
 
-	// AnisPaper: compileShader() reports the originals if they fail too.
+	// Altpaper Engine: compileShader() reports the originals if they fail too.
 	if (shaderDebug ()) {
 	    sLog.error ("GLSL fragment unit parsing Failed, compiling original units: ", fragmentShader.getInfoLog ());
 	}

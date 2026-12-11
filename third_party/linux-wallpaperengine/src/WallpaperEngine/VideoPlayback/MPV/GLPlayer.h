@@ -43,7 +43,7 @@ public:
     void setMuted ();
     void clearMuted ();
     void setVolume (double volume);
-    // AnisPaper: stops or restores every live player (video textures included)
+    // Altpaper Engine: stops or restores every live player (video textures included)
     // while the host holds the picture.  Main thread only.
     static void holdAll (bool held);
 

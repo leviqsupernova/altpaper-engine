@@ -22,7 +22,7 @@ class LayoutWatcher : public QObject {
   explicit LayoutWatcher(QObject *parent = nullptr) : QObject(parent) {
     const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
     if (runtime.isEmpty()) return;
-    path_ = QDir(runtime).filePath(anispaper::kLayoutFileName);
+    path_ = QDir(runtime).filePath(altpaper::kLayoutFileName);
     // The directory: the file is replaced by rename and may not exist yet.
     watcher_.addPath(runtime);
     connect(&watcher_, &QFileSystemWatcher::directoryChanged, this, [this] { reload(); });
@@ -51,7 +51,7 @@ class LayoutWatcher : public QObject {
       frame = QRectF(view_.frame.x() * kx, view_.frame.y() * ky,
                      view_.frame.width() * kx, view_.frame.height() * ky);
     }
-    return anispaper::placeRect(frame, QSizeF(pictureWidth * kx, pictureHeight * ky),
+    return altpaper::placeRect(frame, QSizeF(pictureWidth * kx, pictureHeight * ky),
                                 view_.placement);
   }
 
@@ -67,7 +67,7 @@ class LayoutWatcher : public QObject {
   void reload() {
     QFile file(path_);
     if (output_.isEmpty() || !file.open(QIODevice::ReadOnly)) return;
-    const auto next = anispaper::ScreenView::fromJson(
+    const auto next = altpaper::ScreenView::fromJson(
         QJsonDocument::fromJson(file.read(64 * 1024))
             .object().value("outputs").toObject()
             .value(output_).toObject());
@@ -79,6 +79,6 @@ class LayoutWatcher : public QObject {
   QFileSystemWatcher watcher_;
   QString path_;
   QString output_;
-  anispaper::ScreenView view_;  // empty until the daemon describes this screen
+  altpaper::ScreenView view_;  // empty until the daemon describes this screen
   int revision_ = 0;
 };

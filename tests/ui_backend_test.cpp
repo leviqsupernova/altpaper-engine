@@ -128,7 +128,7 @@ static void testCatalog(const QString &dir) {
                        {"tags", QJsonArray::fromStringList(tags)}};
   };
   const QJsonArray items{item("steam:1", "Zebra", "video", {"Animal"}),
-                         item("steam:2", "starlight Anis", "web", {}),
+                         item("steam:2", "starlight Altpaper", "web", {}),
                          item("custom:x", "apple", "scene", {"Anime"})};
   const QString cache = dir + "/cache/tags.json";
 
@@ -194,7 +194,7 @@ static void testCatalog(const QString &dir) {
   REQUIRE(idsOf(offline.visibleItems()) == QStringList({"custom:x", "steam:2", "steam:1"}));
   offline.setSortMode({});
 
-  const QString own = dir + "/anispaper/workshop/steamapps/workshop/content/431960/1";
+  const QString own = dir + "/altpaper/workshop/steamapps/workshop/content/431960/1";
   const QString folder = dir + "/videos";
   QDir().mkpath(own);
   QDir().mkpath(folder);
@@ -217,7 +217,7 @@ static void waitFor(const std::function<bool()> &done);
 
 static void testDaemonCall(const QString &dir) {
   QLocalServer daemon;
-  REQUIRE(daemon.listen(QString::fromUtf8(qgetenv("XDG_RUNTIME_DIR")) + "/anispaper.sock"));
+  REQUIRE(daemon.listen(QString::fromUtf8(qgetenv("XDG_RUNTIME_DIR")) + "/altpaper.sock"));
   QList<QJsonObject> seen;
   QPointer<QLocalSocket> held;  // asked for something it never answers
   QObject::connect(&daemon, &QLocalServer::newConnection, [&] {
@@ -254,7 +254,7 @@ static void testDaemonCall(const QString &dir) {
             R"({"general":{"properties":{"a":{"type":"slider","value":0.5},"g":{"type":"group"}}}})");
 
   writeFile(QString::fromUtf8(qgetenv("XDG_DATA_HOME")) +
-                "/anispaper/workshop/steamapps/workshop/content/431960/77/project.json",
+                "/altpaper/workshop/steamapps/workshop/content/431960/77/project.json",
             R"({"dependency":"9","preset":{"a":0.9,"alignment":2}})");
 
   RpcClient client;
@@ -373,7 +373,7 @@ static void testDownloadFlow(const QString &dir) {
   const QString data = QString::fromUtf8(qgetenv("XDG_DATA_HOME"));
   const QString calls = dir + "/calls";
   writeFile(dir + "/account.config", accountConfig("some_user"));
-  const QString fake = data + "/anispaper/depotdownloader/DepotDownloader";
+  const QString fake = data + "/altpaper/depotdownloader/DepotDownloader";
   writeFile(fake, QStringLiteral(R"(#!/bin/sh
 echo "$@" >> %1/calls
 out=; id=; qr=
@@ -405,7 +405,7 @@ echo "Total downloaded: 1 bytes"
   QObject::connect(&client, &RpcClient::downloadSucceeded, [&](const QString &id) { succeeded << id; });
   QObject::connect(&client, &RpcClient::downloadFailed,
                    [&](const QString &id, const QString &error) { failed << id + " " + error; });
-  const QString content = data + "/anispaper/workshop/steamapps/workshop/content/431960/";
+  const QString content = data + "/altpaper/workshop/steamapps/workshop/content/431960/";
 
   int approved = 0;
   QObject::connect(&client, &RpcClient::steamLoginApproved, [&] { ++approved; });
@@ -425,7 +425,7 @@ echo "Total downloaded: 1 bytes"
   REQUIRE(!QFileInfo::exists(content + "1/.DepotDownloader"));
   REQUIRE(QFile::permissions(content + "1/project.json") & QFileDevice::ReadOther);
 
-  const QString home = data + "/anispaper/steam-login";
+  const QString home = data + "/altpaper/steam-login";
   const auto shared = QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup |
                       QFileDevice::ReadOther | QFileDevice::WriteOther | QFileDevice::ExeOther;
   const QString stored = home + "/data/IsolatedStorage/a/b/c/AssemFiles/account.config";
@@ -471,7 +471,7 @@ echo "Total downloaded: 1 bytes"
 // Odd endings of a download, against a second stand-in DepotDownloader.
 static void testDownloadEdges(const QString &dir) {
   const QString data = QString::fromUtf8(qgetenv("XDG_DATA_HOME"));
-  const QString fake = data + "/anispaper/depotdownloader/DepotDownloader";
+  const QString fake = data + "/altpaper/depotdownloader/DepotDownloader";
   const QString calls = dir + "/calls-edges";
   writeFile(fake, QStringLiteral(R"(#!/bin/sh
 echo "$@" >> %1
@@ -492,8 +492,8 @@ mkdir -p "$out"
 echo '{"title":"t"}' > "$out/project.json"
 )").arg(calls).toUtf8());
   QFile::setPermissions(fake, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-  const QString content = data + "/anispaper/workshop/steamapps/workshop/content/431960";
-  const QString staging = data + "/anispaper/workshop/steamapps/workshop/anispaper-staging";
+  const QString content = data + "/altpaper/workshop/steamapps/workshop/content/431960";
+  const QString staging = data + "/altpaper/workshop/steamapps/workshop/altpaper-staging";
 
   RpcClient client;
   QStringList urls, succeeded, failed;
@@ -530,7 +530,7 @@ echo '{"title":"t"}' > "$out/project.json"
   REQUIRE(callCount() == 3 && !client.downloadActive() && failed.size() == 3);
 
   // A stale remembered login: rejected, so it falls back to a fresh QR scan.
-  writeFile(data + "/anispaper/steam-login/data/IsolatedStorage/x/AssemFiles/account.config",
+  writeFile(data + "/altpaper/steam-login/data/IsolatedStorage/x/AssemFiles/account.config",
             accountConfig("some_user"));
   client.subscribeWorkshop("7");
   waitFor([&] { return succeeded.contains("7"); });
@@ -629,13 +629,13 @@ static void testWorkshopSearch(FakeSteam &steam) {
 // Library tags end to end: a stand-in daemon lists Steam items, FakeSteam
 // answers GetPublishedFileDetails, the tag cache starts out corrupt.
 static void testTagFetch(FakeSteam &steam) {
-  const QString cache = QString::fromUtf8(qgetenv("XDG_CACHE_HOME")) + "/anispaper/workshop-tags.json";
+  const QString cache = QString::fromUtf8(qgetenv("XDG_CACHE_HOME")) + "/altpaper/workshop-tags.json";
   writeFile(cache, QByteArray("{\"1\":[\"Anime\"", 13) + QByteArray(1, '\0') + "\xff");
   QJsonArray items{QJsonObject{{"id", "steam:1"}, {"title", "a"}},
                    QJsonObject{{"id", "steam:2"}, {"title", "b"}}};
   QLocalServer daemon;
   QLocalSocket *peer = nullptr;
-  REQUIRE(daemon.listen(QString::fromUtf8(qgetenv("XDG_RUNTIME_DIR")) + "/anispaper.sock"));
+  REQUIRE(daemon.listen(QString::fromUtf8(qgetenv("XDG_RUNTIME_DIR")) + "/altpaper.sock"));
   QObject::connect(&daemon, &QLocalServer::newConnection, [&] {
     peer = daemon.nextPendingConnection();
     QObject::connect(peer, &QLocalSocket::readyRead, [&] {

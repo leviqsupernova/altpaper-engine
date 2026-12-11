@@ -36,7 +36,7 @@
 namespace {
 bool benchRenderFramesEnabled() {
   static const bool enabled =
-      qEnvironmentVariable("ANISPAPER_BENCH_RENDER_FRAMES") == QStringLiteral("1");
+      qEnvironmentVariable("ALTPAPER_BENCH_RENDER_FRAMES") == QStringLiteral("1");
   return enabled;
 }
 
@@ -112,7 +112,7 @@ class ChildProtocol final : public QObject {
   void enableTransport(int width, int height) {
     if (!useTransport_ || !transport_.create(width, height)) {
       if (useTransport_) {
-        ::fprintf(stderr, "anispaper child: shm transport unavailable, "
+        ::fprintf(stderr, "altpaper child: shm transport unavailable, "
                           "falling back to JPEG over JSON\n");
         ::fflush(stderr);
       }
@@ -204,7 +204,7 @@ class ChildProtocol final : public QObject {
       return;
     }
     benchRecordCompletedFrame();
-    if (qEnvironmentVariable("ANISPAPER_BENCH_SKIP_FRAME_PUBLISH") ==
+    if (qEnvironmentVariable("ALTPAPER_BENCH_SKIP_FRAME_PUBLISH") ==
         QStringLiteral("1")) {
       return;
     }
@@ -359,10 +359,10 @@ int runRendererChild(int argc, char **argv) {
     //     grab ~6 ms, real GL 4.6 context.
     // Scoped to web only: the video child needs the Wayland QPA for the
     // mpv VAAPI zero-copy path (MPV_RENDER_PARAM_WL_DISPLAY).  Gated on
-    // DISPLAY so X-less sessions keep the Wayland path; ANISPAPER_WEB_QPA
+    // DISPLAY so X-less sessions keep the Wayland path; ALTPAPER_WEB_QPA
     // overrides for tests ("wayland"/"xcb").
     const QByteArray qpaOverride =
-        qgetenv("ANISPAPER_WEB_QPA").trimmed().toLower();
+        qgetenv("ALTPAPER_WEB_QPA").trimmed().toLower();
     if (qpaOverride == "xcb" ||
         (qpaOverride != "wayland" &&
          !qEnvironmentVariableIsEmpty("DISPLAY"))) {
@@ -423,7 +423,7 @@ int runRendererChild(int argc, char **argv) {
   }
   QApplication app(argc, argv);
   QCommandLineParser parser;
-  parser.setApplicationDescription(QStringLiteral("AnisPaper isolated renderer"));
+  parser.setApplicationDescription(QStringLiteral("Altpaper Engine isolated renderer"));
   parser.addHelpOption();
   QCommandLineOption childOption(QStringLiteral("renderer-child"));
   QCommandLineOption typeOption(QStringLiteral("type"), QStringLiteral("renderer type"),
@@ -503,7 +503,7 @@ int runRendererChild(int argc, char **argv) {
       spec.height = physical.height();
     }
   }
-  if (qEnvironmentVariable("ANISPAPER_TEST_CRASH_ON_START") == QStringLiteral("1")) {
+  if (qEnvironmentVariable("ALTPAPER_TEST_CRASH_ON_START") == QStringLiteral("1")) {
     QTimer::singleShot(0, [] { ::kill(::getpid(), SIGKILL); });
   }
 
@@ -517,7 +517,7 @@ int runRendererChild(int argc, char **argv) {
   // disabled through the environment for protocol-level tests and direct
   // debugging invocations that expect the legacy JPEG line format.
   const bool useShmTransport =
-      qEnvironmentVariable("ANISPAPER_CHILD_SHM_TRANSPORT") != QStringLiteral("0");
+      qEnvironmentVariable("ALTPAPER_CHILD_SHM_TRANSPORT") != QStringLiteral("0");
   ChildProtocol protocol(renderer.get(), useShmTransport);
   QString error;
   if (!renderer->start(&error)) {

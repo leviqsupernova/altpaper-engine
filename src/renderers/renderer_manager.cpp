@@ -40,15 +40,15 @@ QString parentPid(const QString &pid) {
   return QStringLiteral("unknown");
 }
 
-bool isAnisPaperUiProcess(const QString &command, const QString &executable) {
+bool isAltpaperUiProcess(const QString &command, const QString &executable) {
   const QString normalized = (command + QLatin1Char('\n') + executable).toLower();
   const QString executableName = QFileInfo(executable).fileName().toLower();
   // These are control-plane processes.  They must never be treated as a Steam
   // game merely because they inherit SteamAppId from a terminal or launcher.
-  return normalized.contains(QStringLiteral("anispaper")) ||
-         normalized.contains(QStringLiteral("anis-paper")) ||
-         executableName == QStringLiteral("anis-paper-ui") ||
-         executableName == QStringLiteral("anis-paperd");
+  return normalized.contains(QStringLiteral("altpaper")) ||
+         normalized.contains(QStringLiteral("altpaper")) ||
+         executableName == QStringLiteral("altpaper-ui") ||
+         executableName == QStringLiteral("altpaperd");
 }
 
 bool isNonGameHelper(const QString &command, const QString &executable) {
@@ -163,7 +163,7 @@ bool RendererManager::apply(const QJsonObject &item, const QString &output,
   // renderer, bridge, child process, or watchdog state.
   const RendererSpec requestedSpec = makeSpec(item, normalizedOutput, options);
   if (requestedSpec.type == QStringLiteral("scene")) {
-  // ANISPAPER_SCENE_PROJECT_PREFLIGHT_V2
+  // ALTPAPER_SCENE_PROJECT_PREFLIGHT_V2
   // scene.json suele vivir dentro de scene.pkg; validar el proyecto, no sólo
   // la ruta lógica declarada por project.json.
   const QString projectDir =
@@ -172,7 +172,7 @@ bool RendererManager::apply(const QJsonObject &item, const QString &output,
           : QFileInfo(requestedSpec.file).absolutePath();
 
   const QString invalidReason =
-      anispaper::sceneProjectProblem(projectDir, requestedSpec.file);
+      altpaper::sceneProjectProblem(projectDir, requestedSpec.file);
 
   if (!invalidReason.isEmpty()) {
     if (error)
@@ -288,9 +288,9 @@ QJsonObject RendererManager::stop(const QString &output, const QString &reason) 
 QString RendererManager::sourceFor(const QString &output) const {
   const auto view = views_.constFind(output);
   if (view != views_.cend()) return view->source;
-  return byOutput_.contains(output) || !byOutput_.contains(anispaper::kSharedOutput)
+  return byOutput_.contains(output) || !byOutput_.contains(altpaper::kSharedOutput)
              ? output
-             : anispaper::kSharedOutput;
+             : altpaper::kSharedOutput;
 }
 
 QImage RendererManager::lastFrame(const QString &output) const {
@@ -308,7 +308,7 @@ QImage RendererManager::lastFrame(const QString &output) const {
   const auto view = views_.constFind(output);
   if (picture.isNull() || view == views_.cend()) return picture;
   const QRectF target =
-      anispaper::placeRect(view->frame, QSizeF(picture.size()), view->placement);
+      altpaper::placeRect(view->frame, QSizeF(picture.size()), view->placement);
   if (target == QRectF(QPointF(0, 0), QSizeF(view->screen)) && picture.size() == view->screen) {
     return picture;
   }
@@ -320,7 +320,7 @@ QImage RendererManager::lastFrame(const QString &output) const {
   return screen;
 }
 
-void RendererManager::setViews(const QHash<QString, anispaper::ScreenView> &views) {
+void RendererManager::setViews(const QHash<QString, altpaper::ScreenView> &views) {
   // Placement alone cannot change what is covered, and checking for a game
   // reads all of /proc: too slow for every step of a dragged slider.
   bool moved = views.size() != views_.size();
@@ -356,8 +356,8 @@ void RendererManager::sizeSpec(RendererSpec &spec, const QSize &frame, bool cent
   // at 3840x2160): shrink, keeping the shape.
   QSize size = frame;
   if (spec.wholePicture) {
-    const anispaper::PictureSize fitted =
-        anispaper::pictureSize(frame.width(), frame.height(), 0, 0);
+    const altpaper::PictureSize fitted =
+        altpaper::pictureSize(frame.width(), frame.height(), 0, 0);
     size = QSize(fitted.width, fitted.height);
   } else if (frame.width() > 3840 || frame.height() > 2160) {
     size = frame.scaled(3840, 2160, Qt::KeepAspectRatio);
@@ -370,7 +370,7 @@ void RendererManager::sizeSpec(RendererSpec &spec, const QSize &frame, bool cent
 bool RendererManager::needsRestart(const QString &output) const {
   const Entry *entry = byOutput_.value(output, nullptr);
   if (!entry || entry->safeMode ||
-      (!entry->spec.wholePicture && output != anispaper::kSharedOutput)) {
+      (!entry->spec.wholePicture && output != altpaper::kSharedOutput)) {
     return false;
   }
   bool centre = false;
@@ -470,7 +470,7 @@ bool RendererManager::steamGameRunning(const QStringList &blacklist,
     const QString command = QString::fromLocal8Bit(cmd).replace(QChar::Null, QLatin1Char(' '));
     const QString executable = QFileInfo(QStringLiteral("/proc/") + pid + QStringLiteral("/exe"))
                                    .symLinkTarget();
-    if (isAnisPaperUiProcess(command, executable)) continue;
+    if (isAltpaperUiProcess(command, executable)) continue;
     if (isNonGameHelper(command, executable)) continue;
     if (cmd.contains("steamwebhelper") || cmd.contains("steam-runtime")) continue;
     QByteArray env;
@@ -516,7 +516,7 @@ bool RendererManager::steamGameRunning(const QStringList &blacklist,
       return detected(QStringLiteral("Proton compatdata process"));
     }
     // User Gaming Mode blacklist (settings): substring match against cmdline
-    // and exe target.  Checked after the AnisPaper/helper skips above so a
+    // and exe target.  Checked after the Altpaper Engine/helper skips above so a
     // pattern can never match our own processes.  This is how non-Steam
     // runtimes without Steam evidence (e.g. the Sober Android emulator,
     // whose Wine processes carry no SteamAppId/steamapps paths) get Gaming
@@ -562,7 +562,7 @@ namespace {
 // KWin turns an output off by disabling its CRTC, which the connector's DPMS
 // attribute reflects.
 bool screenOff(const QString &output) {
-  const QString root = qEnvironmentVariable("ANISPAPER_DRM_DIR",
+  const QString root = qEnvironmentVariable("ALTPAPER_DRM_DIR",
                                             QStringLiteral("/sys/class/drm"));
   for (const QString &connector :
        QDir(root).entryList({QStringLiteral("card*-") + output}, QDir::Dirs)) {
@@ -604,7 +604,7 @@ QString RendererManager::screenHiddenReason(const QString &screen) const {
 
 // The shared renderer is hidden only when every screen it feeds is.
 QString RendererManager::hiddenReason(const QString &output) const {
-  if (output != anispaper::kSharedOutput) return screenHiddenReason(output);
+  if (output != altpaper::kSharedOutput) return screenHiddenReason(output);
   QString reason;
   for (auto it = views_.cbegin(); it != views_.cend(); ++it) {
     if (it->source != output) continue;
@@ -664,7 +664,7 @@ void RendererManager::refreshGamingState() {
   const bool game = gameRunning(&detail);
   if (game != gamingActive_) {
     gamingActive_ = game;
-    qInfo().noquote() << "ANISPAPER_GAMING_MODE"
+    qInfo().noquote() << "ALTPAPER_GAMING_MODE"
                       << (gamingActive_ ? "activated" : "deactivated")
                       << "mode=" << gamingMode_ << detail;
   }
@@ -673,7 +673,7 @@ void RendererManager::refreshGamingState() {
     const QString reason = pauseReasonFor(entry->output, game);
     const bool wasPaused = !entry->pauseReason.isEmpty();
     if (reason != entry->pauseReason) {
-      qInfo().noquote() << "ANISPAPER_PAUSE" << entry->output
+      qInfo().noquote() << "ALTPAPER_PAUSE" << entry->output
                         << (reason.isEmpty() ? QStringLiteral("resumed") : reason);
     }
     entry->pauseReason = reason;
@@ -731,20 +731,20 @@ RendererSpec RendererManager::makeSpec(const QJsonObject &item,
     frame = physicalSessionOutputSize(output);
     if (frame.isEmpty()) {
       // Lets a disposable daemon render a made-up output at a real size.
-      const QStringList size = qEnvironmentVariable("ANISPAPER_TEST_OUTPUT_SIZE")
+      const QStringList size = qEnvironmentVariable("ALTPAPER_TEST_OUTPUT_SIZE")
                                    .split(QLatin1Char('x'));
       if (size.size() == 2) frame = QSize(size[0].toInt(), size[1].toInt());
     }
   }
   if (frame.width() >= 64 && frame.height() >= 64) {
     sizeSpec(spec, frame, centre);
-    qInfo().noquote() << "anispaper renderer spec" << output
+    qInfo().noquote() << "altpaper renderer spec" << output
                       << spec.width << "x" << spec.height;
   } else {
     // Unknown/test outputs keep the 640x360 RendererSpec default.  A live
     // connector must never land here -- IsolatedRenderer re-queries and the
     // first real frame resizes the bridge if this lookup still missed.
-    qWarning().noquote() << "anispaper renderer spec" << output
+    qWarning().noquote() << "altpaper renderer spec" << output
                          << "has no wl_output CURRENT mode; using"
                          << spec.width << "x" << spec.height;
   }
@@ -820,10 +820,10 @@ void RendererManager::createRenderer(Entry *entry, bool staticFallback) {
             const int bridgeW = bridge.value(QStringLiteral("width")).toInt();
             const int bridgeH = bridge.value(QStringLiteral("height")).toInt();
             if ((frame.width() != bridgeW || frame.height() != bridgeH) &&
-                frame.width() >= 64 && frame.width() <= anispaper::kMaxPictureSide &&
-                frame.height() >= 64 && frame.height() <= anispaper::kMaxPictureSide) {
+                frame.width() >= 64 && frame.width() <= altpaper::kMaxPictureSide &&
+                frame.height() >= 64 && frame.height() <= altpaper::kMaxPictureSide) {
               QString bridgeError;
-              qInfo().noquote() << "anispaper bridge resize" << entry->output
+              qInfo().noquote() << "altpaper bridge resize" << entry->output
                                 << bridgeW << "x" << bridgeH << "->"
                                 << frame.width() << "x" << frame.height();
               bridges_.ensure(entry->output, frame, frame.size(),
@@ -839,7 +839,7 @@ void RendererManager::createRenderer(Entry *entry, bool staticFallback) {
   if (!renderer->start(&error)) {
     if (renderer->waitingForSession()) {
       if (entry->lastError != error) {
-        qInfo().noquote() << "anispaper scene deferred" << entry->output << error;
+        qInfo().noquote() << "altpaper scene deferred" << entry->output << error;
       }
       entry->lastError = error;
       entry->restartTimer->start(5000);
@@ -1087,13 +1087,13 @@ bool RendererManager::booleanProperty(const QJsonObject &properties,
 
 int RendererManager::stableWindowMs() {
   bool ok = false;
-  const int testValue = qEnvironmentVariable("ANISPAPER_TEST_STABLE_MS").toInt(&ok);
+  const int testValue = qEnvironmentVariable("ALTPAPER_TEST_STABLE_MS").toInt(&ok);
   return ok && testValue >= 10 && testValue <= 60000 ? testValue : 60000;
 }
 
 int RendererManager::startupWindowMs(const RendererSpec &spec, bool sceneNativeUnsupported) {
   bool ok = false;
-  const int testValue = qEnvironmentVariable("ANISPAPER_TEST_STARTUP_MS").toInt(&ok);
+  const int testValue = qEnvironmentVariable("ALTPAPER_TEST_STARTUP_MS").toInt(&ok);
   if (ok && testValue >= 100 && testValue <= 10000) {
     return testValue;
   }
@@ -1107,7 +1107,7 @@ int RendererManager::startupWindowMs(const RendererSpec &spec, bool sceneNativeU
 
 int RendererManager::scaledDelayMs(int seconds) {
   bool ok = false;
-  const double scale = qEnvironmentVariable("ANISPAPER_TEST_WATCHDOG_SCALE").toDouble(&ok);
+  const double scale = qEnvironmentVariable("ALTPAPER_TEST_WATCHDOG_SCALE").toDouble(&ok);
   const double effective = ok && std::isfinite(scale) && scale > 0.0 && scale <= 1.0
                                ? scale
                                : 1.0;

@@ -1,6 +1,6 @@
 #pragma once
 
-// AnisPaper: Workshop shaders fail often, and a driver log plus the whole source
+// Altpaper Engine: Workshop shaders fail often, and a driver log plus the whole source
 // per failure floods the user journal.
 
 #include <cstdlib>
@@ -9,7 +9,7 @@
 
 namespace WallpaperEngine::Render::Shaders {
 
-inline bool shaderDebug () { return std::getenv ("ANISPAPER_SCENE_DEBUG") != nullptr; }
+inline bool shaderDebug () { return std::getenv ("ALTPAPER_SCENE_DEBUG") != nullptr; }
 
 /** The first line of a compiler log that names an error, else its first line. */
 inline std::string firstErrorLine (const std::string& log) {

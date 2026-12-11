@@ -37,7 +37,7 @@ inline QString encodeValue(const QJsonValue &value) {
 // shipped by a preset, or a path the user picked.  The web child lets the page
 // read exactly these outside the wallpaper folder.  Authors cannot set it: the
 // catalog removes it from manifests.
-inline const QString kGrantKey = QStringLiteral("anispaperGrant");
+inline const QString kGrantKey = QStringLiteral("altpaperGrant");
 
 // The form of an override that setProperties or a preset checked as a path.
 // Only this form is granted: a wallpaper update can turn a property that took
@@ -157,7 +157,7 @@ inline QString applyUserPropertiesScript(const QJsonObject &schema) {
   return QStringLiteral(
              "(function(){"
              "const props=%1;"
-             "window.__anispaperUserProperties=props;"
+             "window.__altpaperUserProperties=props;"
              "const dirs=%2;"
              // Pages wait for the callback, so it also fires with no file.
              "window.wallpaperRequestRandomFileForProperty=function(n,cb){"
@@ -175,8 +175,8 @@ inline QString applyUserPropertiesScript(const QJsonObject &schema) {
              "try{"
              "const l=window.wallpaperPropertyListener;"
              "if(l&&typeof l.userDirectoryFilesAddedOrChanged==='function'"
-             "&&!window.__anispaperDirsSent){"
-             "window.__anispaperDirsSent=true;"
+             "&&!window.__altpaperDirsSent){"
+             "window.__altpaperDirsSent=true;"
              "for(const n in dirs){"
              "if(dirs[n].length)l.userDirectoryFilesAddedOrChanged(n,dirs[n]);"
              "}}"

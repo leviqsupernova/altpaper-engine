@@ -24,7 +24,7 @@ def require(condition, message):
 
 def shm_name(output):
     safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in output.strip())
-    return "/anispaper-" + (safe or "unknown")
+    return "/altpaper-" + (safe or "unknown")
 
 
 class Rpc:
@@ -113,7 +113,7 @@ def run_integration(args):
 
 def install_path():
     data_home = pathlib.Path(os.environ.get("XDG_DATA_HOME", pathlib.Path.home() / ".local/share"))
-    return data_home / "plasma/wallpapers/org.anispaper.frame"
+    return data_home / "plasma/wallpapers/org.altpaper.frame"
 
 
 def activate_plasma(output):
@@ -127,8 +127,8 @@ def activate_plasma(output):
         "var all=desktops();"
         "for (var i=0;i<all.length;i++) {"
         " var desktop=all[i];"
-        " desktop.wallpaperPlugin='org.anispaper.frame';"
-        " desktop.currentConfigGroup=['Wallpaper','org.anispaper.frame','General'];"
+        " desktop.wallpaperPlugin='org.altpaper.frame';"
+        " desktop.currentConfigGroup=['Wallpaper','org.altpaper.frame','General'];"
         f" desktop.writeConfig('Output',{json.dumps(output)});"
         " desktop.currentConfigGroup=[];"
         "}"
@@ -166,10 +166,10 @@ def main():
     parser.add_argument("--show-desktop", action="store_true",
                         help="temporarily hide windows so desktop icons are visible in capture")
     args = parser.parse_args()
-    capture = pathlib.Path(args.capture or f"/tmp/anispaper-f3-desktop-{os.getpid()}.png")
+    capture = pathlib.Path(args.capture or f"/tmp/altpaper-f3-desktop-{os.getpid()}.png")
     require(not capture.exists(), f"refusing to overwrite existing capture: {capture}")
     require(install_path().joinpath("metadata.desktop").is_file() and
-            install_path().joinpath("contents/ui/org/anispaper/frame/libanispaperframeprovider.so").is_file(),
+            install_path().joinpath("contents/ui/org/altpaper/frame/libaltpaperframeprovider.so").is_file(),
             f"Plasma plugin is not installed under {install_path()}")
 
     rpc = None
@@ -200,7 +200,7 @@ def main():
             if not bridge_path.is_file():
                 return None
             header = frame_header(bridge_path)
-            if header["magic"] != b"ANIS" or header["frameNo"] < 2:
+            if header["magic"] != b"ALTP" or header["frameNo"] < 2:
                 return None
             return header
 
@@ -240,7 +240,7 @@ def main():
         print(f"bridge.name={entry['bridge']['name']}")
         print(f"bridge.frame_no={entry['bridge']['frameNo']}")
         print(f"preview.sha256={hashlib.sha256(jpeg).hexdigest()}")
-        print("plasma.wallpaper=org.anispaper.frame")
+        print("plasma.wallpaper=org.altpaper.frame")
         print(f"capture.path={capture}")
         print(f"capture.dimensions={width}x{height}")
         print(f"capture.sha256={hashlib.sha256(capture.read_bytes()).hexdigest()}")

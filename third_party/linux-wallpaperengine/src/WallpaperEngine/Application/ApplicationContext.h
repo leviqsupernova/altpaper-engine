@@ -111,7 +111,7 @@ public:
 	struct {
 	    /** The mode to run the background in */
 	    WINDOW_MODE mode;
-	    /** AnisPaper: keep the GLFW window hidden and render offscreen for frame capture */
+	    /** Altpaper Engine: keep the GLFW window hidden and render offscreen for frame capture */
 	    bool offscreen = false;
 	    /** Maximum FPS */
 	    int maximumFPS;

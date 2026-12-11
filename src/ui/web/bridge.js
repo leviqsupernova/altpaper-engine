@@ -1,5 +1,5 @@
 "use strict";
-// The page: draws the approved layout from what the client (anis-paper-ui) says,
+// The page: draws the approved layout from what the client (altpaper-ui) says,
 // over WebChannel.  Titles, tags, labels and errors come from the daemon or from
 // Steam: they only ever go in through textContent.
 
@@ -70,7 +70,7 @@
       [/^Steam no bajó/, "Steam did not download it. Keep the Steam client open with the account that owns Wallpaper Engine."],
       [/^No se pudo preparar/, "The download folder could not be created."],
       [/^No se pudo descargar/, "The wallpaper could not be downloaded."],
-      [/^anis-paperd no está/, "The AnisPaper service is not connected."],
+      [/^altpaperd no está/, "The Altpaper Engine service is not connected."],
     ];
     const text = Logic.message(error);
     const hit = known.find(([pattern]) => pattern.test(text));
@@ -204,7 +204,7 @@
 
   /* ---------- cards, filters ---------- */
   const sized = (url, w) =>
-    url && url.startsWith("anispaper:") ? url + (url.includes("?") ? "&" : "?") + "w=" + w : url || "";
+    url && url.startsWith("altpaper:") ? url + (url.includes("?") ? "&" : "?") + "w=" + w : url || "";
   function picture(cls, url, w) {
     const img = el("img", cls);
     img.alt = "";
@@ -536,9 +536,10 @@
   function paintAvatar() {
     const first = outputs()[0];
     const url = first && S.byId.get(wallpaperOf(first.name))?.preview;
-    const src = url ? sized(url, 160) : "qrc:/anis-star.png";
+    const src = url ? sized(url, 160) : "qrc:/altpaper.png";
     const avatar = $("#avatar");
     if (avatar.getAttribute("src") !== src) avatar.src = src;
+    avatar.classList.toggle("mark", !url);
   }
 
   /* ---------- Workshop ---------- */
@@ -1272,13 +1273,13 @@
   const offline = $("#offline");
   let offlineTimer;
   function notRunning() {
-    $("#offTitle").textContent = "AnisPaper is not running";
-    $("#offText").textContent = "Start the AnisPaper service (anispaper.service), then retry.";
+    $("#offTitle").textContent = "Altpaper Engine is not running";
+    $("#offText").textContent = "Start the Altpaper Engine service (altpaper.service), then retry.";
     $("#offRetry").hidden = false;
   }
   function connecting() {
     $("#offTitle").textContent = "Connecting";
-    $("#offText").textContent = "Looking for the AnisPaper service.";
+    $("#offText").textContent = "Looking for the Altpaper Engine service.";
     $("#offRetry").hidden = true;
     clearTimeout(offlineTimer);
     offlineTimer = setTimeout(notRunning, 2500);
@@ -1300,7 +1301,7 @@
   function onlineChanged() {
     if (client.online) { connected(); return; }
     // Their replies will never come; answer them so nothing stays busy.
-    waiting.forEach((done) => done({ error: "anis-paperd no está conectado" }));
+    waiting.forEach((done) => done({ error: "altpaperd no está conectado" }));
     waiting.clear();
     S.layout = null;
     S.renderers = [];

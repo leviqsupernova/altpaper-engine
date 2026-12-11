@@ -29,7 +29,7 @@ using namespace WallpaperEngine::Data::Utils::SFINAE;
 
 class JsonExtensions;
 
-// AnisPaper: repairs what Wallpaper Engine accepts and nlohmann does not: trailing
+// Altpaper Engine: repairs what Wallpaper Engine accepts and nlohmann does not: trailing
 // commas, numbers with a leading zero, keys missing their opening quote and
 // comments. Throws on nesting deeper than 512 levels.
 std::string lenientJson (const std::string& text);

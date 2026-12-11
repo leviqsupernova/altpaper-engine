@@ -24,7 +24,7 @@ class DmabufRelay final {
   std::function<void()> onFrame;
 
   explicit DmabufRelay(const QString &output) {
-    const std::string path = anispaper::dmabuf::socketPath(
+    const std::string path = altpaper::dmabuf::socketPath(
         sanitizeBridgeOutput(output).toStdString());
     cpuHold_.setSingleShot(true);
     QObject::connect(&cpuHold_, &QTimer::timeout, &cpuHold_, [this] { update(); });
@@ -45,7 +45,7 @@ class DmabufRelay final {
 
   bool setProducer(const QString &path) {
     dropProducer();
-    producer_ = anispaper::dmabuf::connectTo(path.toStdString());
+    producer_ = altpaper::dmabuf::connectTo(path.toStdString());
     if (producer_ < 0) return false;
     producerPath_ = path;
     producerNotifier_ = std::make_unique<QSocketNotifier>(producer_, QSocketNotifier::Read);
@@ -69,7 +69,7 @@ class DmabufRelay final {
     }
     producer_ = -1;
     producerPath_.clear();
-    anispaper::dmabuf::closeFds(partial_);
+    altpaper::dmabuf::closeFds(partial_);
     owed_ = 0;
     latest_ = -1;
   }
@@ -93,36 +93,36 @@ class DmabufRelay final {
     update();
   }
 
-  bool requestSnapshot() { return reply(anispaper::dmabuf::kSnapshot, 0); }
+  bool requestSnapshot() { return reply(altpaper::dmabuf::kSnapshot, 0); }
 
  private:
   bool reply(uint32_t type, uint32_t index) {
-    return producer_ >= 0 && anispaper::dmabuf::signal(
-        producer_, static_cast<anispaper::dmabuf::Type>(type), index, producerGeneration_);
+    return producer_ >= 0 && altpaper::dmabuf::signal(
+        producer_, static_cast<altpaper::dmabuf::Type>(type), index, producerGeneration_);
   }
 
   void readProducer() {
-    anispaper::dmabuf::Buffer incoming;
+    altpaper::dmabuf::Buffer incoming;
     int state = 0;
     while (producer_ >= 0 &&
-           (state = anispaper::dmabuf::receive(producer_, incoming)) == 1) {
-      const anispaper::dmabuf::Message info = incoming.info;
-      if (info.type == anispaper::dmabuf::kBuffer) {
+           (state = altpaper::dmabuf::receive(producer_, incoming)) == 1) {
+      const altpaper::dmabuf::Message info = incoming.info;
+      if (info.type == altpaper::dmabuf::kBuffer) {
         if (info.index == 0) {
           producerGeneration_ = info.generation;
           owed_ = 0;
           latest_ = -1;
         }
-        if (anispaper::dmabuf::collect(partial_, incoming)) {
+        if (altpaper::dmabuf::collect(partial_, incoming)) {
           server_.setBuffers(std::move(partial_));
           partial_.clear();
         }
         continue;
       }
-      anispaper::dmabuf::closeFds(incoming);
-      if (info.type == anispaper::dmabuf::kFrame &&
+      altpaper::dmabuf::closeFds(incoming);
+      if (info.type == altpaper::dmabuf::kFrame &&
           info.generation == producerGeneration_ &&
-          info.index < anispaper::dmabuf::kMaxBuffers) {
+          info.index < altpaper::dmabuf::kMaxBuffers) {
         latest_ = static_cast<int>(info.index);
         owed_ |= 1u << info.index;
         server_.publish(info.index, info.frameNo);
@@ -139,15 +139,15 @@ class DmabufRelay final {
     syncClientNotifiers();
     if (producer_ < 0) return;
     const int needed = cpuNeeded() ? 1 : 0;
-    if (needed != sentCpuNeeded_ && reply(anispaper::dmabuf::kNeedCpu, needed)) {
+    if (needed != sentCpuNeeded_ && reply(altpaper::dmabuf::kNeedCpu, needed)) {
       sentCpuNeeded_ = needed;
     }
-    for (uint32_t i = 0; i < anispaper::dmabuf::kMaxBuffers; ++i) {
+    for (uint32_t i = 0; i < altpaper::dmabuf::kMaxBuffers; ++i) {
       // The newest picture stays held: a view may connect and be handed it.
       if (!(owed_ & (1u << i)) || static_cast<int>(i) == latest_ || server_.busy(i)) {
         continue;
       }
-      if (reply(anispaper::dmabuf::kRelease, i)) owed_ &= ~(1u << i);
+      if (reply(altpaper::dmabuf::kRelease, i)) owed_ &= ~(1u << i);
     }
   }
 
@@ -171,11 +171,11 @@ class DmabufRelay final {
     }
   }
 
-  anispaper::dmabuf::Server server_;
+  altpaper::dmabuf::Server server_;
   std::unique_ptr<QSocketNotifier> listenNotifier_;
   std::unique_ptr<QSocketNotifier> producerNotifier_;
   QHash<int, QSocketNotifier *> clientNotifiers_;
-  std::vector<anispaper::dmabuf::Buffer> partial_;
+  std::vector<altpaper::dmabuf::Buffer> partial_;
   QString producerPath_;
   int producer_ = -1;
   uint32_t producerGeneration_ = 0;

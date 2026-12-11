@@ -4,17 +4,17 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-BUILD="${ANISPAPER_BUILD_DIR:-$ROOT/build}"
-PREFIX="${ANISPAPER_PREFIX:-$HOME/.local}"
+BUILD="${ALTPAPER_BUILD_DIR:-$ROOT/build}"
+PREFIX="${ALTPAPER_PREFIX:-$HOME/.local}"
 RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-RPC="$ROOT/tools/perf/anispaper_rpc.py"
+RPC="$ROOT/tools/perf/altpaper_rpc.py"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 ART="$ROOT/artifacts/chatgpt-perf-$STAMP"
 BACKUP="$ART/installed-backup"
 LOG="$ART/report.txt"
-TEST_SCENE="${ANISPAPER_TEST_SCENE:-steam:1155012801}"
-TEST_OUTPUT="${ANISPAPER_TEST_OUTPUT:-}"
-JOBS="${ANISPAPER_JOBS:-$(nproc)}"
+TEST_SCENE="${ALTPAPER_TEST_SCENE:-steam:1155012801}"
+TEST_OUTPUT="${ALTPAPER_TEST_OUTPUT:-}"
+JOBS="${ALTPAPER_JOBS:-$(nproc)}"
 mkdir -p "$ART" "$BACKUP"
 exec > >(tee -a "$LOG") 2>&1
 
@@ -28,7 +28,7 @@ backup_if_exists() {
   fi
 }
 
-say "AnisPaper scene performance deploy/probe"
+say "Altpaper Engine scene performance deploy/probe"
 printf 'repo=%s\nbuild=%s\nprefix=%s\nartifact=%s\n' "$ROOT" "$BUILD" "$PREFIX" "$ART"
 
 [[ -f "$ROOT/CMakeLists.txt" ]] || fail "CMakeLists.txt no encontrado"
@@ -62,14 +62,14 @@ PY
 say "2/7 — build Release (targets tocados)"
 if [[ ! -f "$BUILD/CMakeCache.txt" ]]; then
   cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
-    -DANISPAPER_ENABLE_SCENE_ENGINE=ON -DCMAKE_INSTALL_PREFIX="$PREFIX"
+    -DALTPAPER_ENABLE_SCENE_ENGINE=ON -DCMAKE_INSTALL_PREFIX="$PREFIX"
 fi
 cmake --build "$BUILD" -j"$JOBS" --target \
-  anis-paperd anis-paper-scene-engine anispaperframeprovider
+  altpaperd altpaper-scene-engine altpaperframeprovider
 
-DAEMON_BIN="$BUILD/anis-paperd"
-SCENE_BIN="$BUILD/anis-paper-scene-engine"
-PLUGIN_BIN="$BUILD/qml/org/anispaper/frame/libanispaperframeprovider.so"
+DAEMON_BIN="$BUILD/altpaperd"
+SCENE_BIN="$BUILD/altpaper-scene-engine"
+PLUGIN_BIN="$BUILD/qml/org/altpaper/frame/libaltpaperframeprovider.so"
 [[ -f "$DAEMON_BIN" ]] || fail "no se generó $DAEMON_BIN"
 [[ -f "$SCENE_BIN" ]] || fail "no se generó $SCENE_BIN"
 [[ -f "$PLUGIN_BIN" ]] || fail "no se generó $PLUGIN_BIN"
@@ -88,43 +88,43 @@ elif command -v ctest >/dev/null; then
 fi
 
 say "4/7 — backup + deploy a ~/.local"
-DEST_DAEMON="$PREFIX/bin/anis-paperd"
-DEST_SCENE="$PREFIX/bin/anis-paper-scene-engine"
-PLASMA_BASE="$PREFIX/share/plasma/wallpapers/org.anispaper.frame"
-DEST_PLUGIN="$PLASMA_BASE/contents/ui/org/anispaper/frame/libanispaperframeprovider.so"
-backup_if_exists "$DEST_DAEMON" "bin/anis-paperd"
-backup_if_exists "$DEST_SCENE" "bin/anis-paper-scene-engine"
-backup_if_exists "$DEST_PLUGIN" "plugin/libanispaperframeprovider.so"
+DEST_DAEMON="$PREFIX/bin/altpaperd"
+DEST_SCENE="$PREFIX/bin/altpaper-scene-engine"
+PLASMA_BASE="$PREFIX/share/plasma/wallpapers/org.altpaper.frame"
+DEST_PLUGIN="$PLASMA_BASE/contents/ui/org/altpaper/frame/libaltpaperframeprovider.so"
+backup_if_exists "$DEST_DAEMON" "bin/altpaperd"
+backup_if_exists "$DEST_SCENE" "bin/altpaper-scene-engine"
+backup_if_exists "$DEST_PLUGIN" "plugin/libaltpaperframeprovider.so"
 backup_if_exists "$PLASMA_BASE/contents/ui/main.qml" "plugin/main.qml"
 install -Dm755 "$DAEMON_BIN" "$DEST_DAEMON"
 install -Dm755 "$SCENE_BIN" "$DEST_SCENE"
 install -Dm755 "$PLUGIN_BIN" "$DEST_PLUGIN"
-install -Dm644 "$ROOT/packaging/plasma/org.anispaper.frame/contents/ui/main.qml" \
+install -Dm644 "$ROOT/packaging/plasma/org.altpaper.frame/contents/ui/main.qml" \
   "$PLASMA_BASE/contents/ui/main.qml"
-install -Dm644 "$ROOT/packaging/plasma/org.anispaper.frame/contents/ui/org/anispaper/frame/qmldir" \
-  "$PLASMA_BASE/contents/ui/org/anispaper/frame/qmldir"
-install -Dm644 "$ROOT/packaging/plasma/org.anispaper.frame/contents/ui/org/anispaper/frame/FrameBridgeSupport.qml" \
-  "$PLASMA_BASE/contents/ui/org/anispaper/frame/FrameBridgeSupport.qml"
-install -Dm644 "$ROOT/packaging/plasma/org.anispaper.frame/metadata.json" "$PLASMA_BASE/metadata.json"
-install -Dm644 "$ROOT/packaging/plasma/org.anispaper.frame/metadata.desktop" "$PLASMA_BASE/metadata.desktop"
+install -Dm644 "$ROOT/packaging/plasma/org.altpaper.frame/contents/ui/org/altpaper/frame/qmldir" \
+  "$PLASMA_BASE/contents/ui/org/altpaper/frame/qmldir"
+install -Dm644 "$ROOT/packaging/plasma/org.altpaper.frame/contents/ui/org/altpaper/frame/FrameBridgeSupport.qml" \
+  "$PLASMA_BASE/contents/ui/org/altpaper/frame/FrameBridgeSupport.qml"
+install -Dm644 "$ROOT/packaging/plasma/org.altpaper.frame/metadata.json" "$PLASMA_BASE/metadata.json"
+install -Dm644 "$ROOT/packaging/plasma/org.altpaper.frame/metadata.desktop" "$PLASMA_BASE/metadata.desktop"
 
 # Do not depend on the CMakeCache install prefix.  A drop-in guarantees the
 # user service runs the freshly installed ~/.local daemon without touching the
 # original unit.
-mkdir -p "$HOME/.config/systemd/user/anispaper.service.d"
-cat > "$HOME/.config/systemd/user/anispaper.service.d/90-local-perf.conf" <<EOF
+mkdir -p "$HOME/.config/systemd/user/altpaper.service.d"
+cat > "$HOME/.config/systemd/user/altpaper.service.d/90-local-perf.conf" <<EOF
 [Service]
 ExecStart=
 ExecStart=$DEST_DAEMON
 EOF
 systemctl --user daemon-reload
-systemctl --user restart anispaper.service
+systemctl --user restart altpaper.service
 
 for _ in {1..40}; do
-  [[ -S "$RUNTIME/anispaper.sock" ]] && break
+  [[ -S "$RUNTIME/altpaper.sock" ]] && break
   sleep 0.1
 done
-[[ -S "$RUNTIME/anispaper.sock" ]] || fail "daemon reinició pero no apareció anispaper.sock"
+[[ -S "$RUNTIME/altpaper.sock" ]] || fail "daemon reinició pero no apareció altpaper.sock"
 
 # Reload the native QML plugin once. Plasma 6 normally owns plasmashell through
 # this user unit.  If the unit is absent we leave Plasma alive and report it;
@@ -154,8 +154,8 @@ say "6/7 — probe 15 s: FPS + CPU + status"
 python3 "$RPC" status.get '{}' > "$ART/status-start.json" || true
 printf '%-3s %-8s %-8s %-8s %-8s\n' '#' 'daemon%' 'scene%' 'plasma%' 'fps'
 for i in {1..15}; do
-  daemon_cpu="$(ps -C anis-paperd -o %cpu= 2>/dev/null | awk '{s+=$1} END{printf "%.1f",s+0}')"
-  scene_cpu="$(ps -C anis-paper-scene-engine -o %cpu= 2>/dev/null | awk '{s+=$1} END{printf "%.1f",s+0}')"
+  daemon_cpu="$(ps -C altpaperd -o %cpu= 2>/dev/null | awk '{s+=$1} END{printf "%.1f",s+0}')"
+  scene_cpu="$(ps -C altpaper-scene-engine -o %cpu= 2>/dev/null | awk '{s+=$1} END{printf "%.1f",s+0}')"
   plasma_cpu="$(ps -C plasmashell -o %cpu= 2>/dev/null | awk '{s+=$1} END{printf "%.1f",s+0}')"
   status_json="$(python3 "$RPC" status.get '{}' 2>/dev/null || true)"
   fps="$(python3 -c 'import json,sys; out=sys.argv[1];
@@ -169,7 +169,7 @@ else: print("?")' "$TEST_OUTPUT" <<<"$status_json" 2>/dev/null || true)"
   sleep 1
 done
 python3 "$RPC" status.get '{}' > "$ART/status-end.json" || true
-journalctl --user -u anispaper.service -n 180 --no-pager > "$ART/anispaper-journal.txt" 2>&1 || true
+journalctl --user -u altpaper.service -n 180 --no-pager > "$ART/altpaper-journal.txt" 2>&1 || true
 
 say "7/7 — resumen"
 python3 - "$ART/samples.csv" <<'PY'
@@ -192,8 +192,8 @@ PY
 
 printf '\nRESULTADOS: %s\n' "$ART"
 printf 'LOG: %s\n' "$LOG"
-printf '\nPara probar impacto en SMITE: dejá el scene activo, entrá a fullscreen y mirá si anis-paper-scene-engine cae cerca de 0%% CPU.\n'
-printf 'No hace falta volver a descomprimir nada: si algo sale mal, mandame report.txt + status-end.json + anispaper-journal.txt.\n'
+printf '\nPara probar impacto en SMITE: dejá el scene activo, entrá a fullscreen y mirá si altpaper-scene-engine cae cerca de 0%% CPU.\n'
+printf 'No hace falta volver a descomprimir nada: si algo sale mal, mandame report.txt + status-end.json + altpaper-journal.txt.\n'
 
 
 # CHATGPT_CATALOG_READY_FIX_V3

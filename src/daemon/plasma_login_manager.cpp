@@ -21,9 +21,9 @@ QString envOverride()
 {
   // The first name is intentionally public for diagnostics; the second is a
   // stable test hook retained for deterministic unit tests.
-  QString value = qEnvironmentVariable("ANISPAPER_DISPLAY_MANAGER_UNIT").trimmed();
+  QString value = qEnvironmentVariable("ALTPAPER_DISPLAY_MANAGER_UNIT").trimmed();
   if (value.isEmpty()) {
-    value = qEnvironmentVariable("ANISPAPER_TEST_DISPLAY_MANAGER_UNIT").trimmed();
+    value = qEnvironmentVariable("ALTPAPER_TEST_DISPLAY_MANAGER_UNIT").trimmed();
   }
   return value;
 }

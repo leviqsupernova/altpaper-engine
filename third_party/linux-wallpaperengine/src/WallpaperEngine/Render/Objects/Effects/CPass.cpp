@@ -237,7 +237,7 @@ std::shared_ptr<const TextureProvider> CPass::resolveTexture0 () {
 	return texture0;
     }
 
-    auto chain = it->second; // AnisPaper: a copy, the walk must not rewrite m_textures
+    auto chain = it->second; // Altpaper Engine: a copy, the walk must not rewrite m_textures
 
     do {
 	texture0 = chain->texture;
@@ -512,7 +512,7 @@ void CPass::render () {
     }
 
     if (this->m_drawTo == nullptr || this->m_input == nullptr) {
-	// AnisPaper: once per pass, not once per frame.
+	// Altpaper Engine: once per pass, not once per frame.
 	if (!this->m_reportedSkip) {
 	    this->m_reportedSkip = true;
 	    sLog.error (
@@ -590,7 +590,7 @@ GLuint CPass::compileShader (const char* shader, GLuint type, const std::string&
     glGetShaderiv (shaderID, GL_COMPILE_STATUS, &result);
     glGetShaderiv (shaderID, GL_INFO_LOG_LENGTH, &infoLogLength);
 
-    // AnisPaper: one line per failed shader; the log and source only when debugging.
+    // Altpaper Engine: one line per failed shader; the log and source only when debugging.
     if (result == GL_FALSE || (infoLogLength > 0 && Shaders::shaderDebug ())) {
 	std::string message (infoLogLength + 1, '\0');
 	glGetShaderInfoLog (shaderID, infoLogLength, nullptr, message.data ());
@@ -650,7 +650,7 @@ void CPass::setupShaders () {
 	const std::string fragmentSrc = this->m_shader->fragment ();
 	auto [vertex, fragment] = Shaders::GLSLContext::get ().toGlsl (vertexSrc, fragmentSrc);
 	if (vertex.empty () || fragment.empty ()) {
-	    sLog.error ("AnisPaper: empty SPIR-V GLSL, compiling original shader units");
+	    sLog.error ("Altpaper Engine: empty SPIR-V GLSL, compiling original shader units");
 	    vertex = vertexSrc;
 	    fragment = fragmentSrc;
 	}
@@ -667,7 +667,7 @@ void CPass::setupShaders () {
 	fragmentShaderID = compileShader (kPassthroughFS, GL_FRAGMENT_SHADER, "passthrough");
     }
     if (vertexShaderID == 0 || fragmentShaderID == 0) {
-	sLog.exception ("AnisPaper: passthrough shader failed");
+	sLog.exception ("Altpaper Engine: passthrough shader failed");
     }
 
     auto linkProgram = [&] (GLuint vs, GLuint fs) -> bool {
@@ -710,7 +710,7 @@ void CPass::setupShaders () {
 	vertexShaderID = compileShader (kPassthroughVS, GL_VERTEX_SHADER, "passthrough");
 	fragmentShaderID = compileShader (kPassthroughFS, GL_FRAGMENT_SHADER, "passthrough");
 	if (vertexShaderID == 0 || fragmentShaderID == 0 || !linkProgram (vertexShaderID, fragmentShaderID)) {
-	    sLog.exception ("AnisPaper: passthrough shader failed");
+	    sLog.exception ("Altpaper Engine: passthrough shader failed");
 	}
     }
 
@@ -878,7 +878,7 @@ void CPass::setupTextureUniforms () {
     this->addUniform ("g_Texture6", 6);
     this->addUniform ("g_Texture7", 7);
     this->addUniform ("g_TextureReductionScale", 1.0f);
-    // AnisPaper: both can be null here (a particle material without textures, a bind
+    // Altpaper Engine: both can be null here (a particle material without textures, a bind
     // to a composite that no layer provides). setupRenderTexture() copes at draw time.
     if (texture == nullptr) {
 	if (const auto it = this->m_textures.find (0); it != this->m_textures.end ()) {
@@ -899,7 +899,7 @@ void CPass::setupTextureUniforms () {
 
 	const auto resolved = this->resolveTexture (expectedTexture->texture, textureIndex, texture);
 	if (resolved == nullptr) {
-	    continue; // AnisPaper: nothing to take a resolution from
+	    continue; // Altpaper Engine: nothing to take a resolution from
 	}
 	texture = resolved;
 	this->addUniform (namestream.str (), texture->getResolution ());
@@ -924,7 +924,7 @@ void CPass::setupUniforms () {
     this->addUniform ("g_UserAlpha", renderable.getUserAlpha ());
     this->addUniform ("g_Alpha", renderable.getAlpha ());
     this->addUniform ("g_Color", renderable.getColor ());
-    // AnisPaper: bound live, the layer's opacity is folded into it every frame
+    // Altpaper Engine: bound live, the layer's opacity is folded into it every frame
     this->addUniform ("g_Color4", &renderable.getColor4 ());
     if (!this->m_uniforms.contains ("g_CompositeColor")) {
 	this->addUniform ("g_CompositeColor", renderable.getCompositeColor ());

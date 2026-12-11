@@ -1,0 +1,14 @@
+[Unit]
+Description=Altpaper Engine renderer daemon
+After=graphical-session-pre.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+Environment=XDG_RUNTIME_DIR=%t
+ExecStart=@CMAKE_INSTALL_PREFIX@/libexec/altpaper/altpaperd-session-wrapper @CMAKE_INSTALL_PREFIX@/bin/altpaperd
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

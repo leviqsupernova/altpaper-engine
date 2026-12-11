@@ -17,12 +17,12 @@
 
 namespace {
 constexpr int kPlasmaCallTimeoutMs = 5000;
-constexpr auto kPlasmaPlugin = "org.anispaper.frame";
+constexpr auto kPlasmaPlugin = "org.altpaper.frame";
 
 QProcessEnvironment sessionHelperEnvironment() {
   QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
   // Match the real desktop session, not a leftover Wayland socket/display.
-  const QString session = qEnvironmentVariable("ANISPAPER_SESSION_TYPE",
+  const QString session = qEnvironmentVariable("ALTPAPER_SESSION_TYPE",
                                                 qEnvironmentVariable("XDG_SESSION_TYPE")).toLower();
   const bool x11 = session == QStringLiteral("x11") ||
                    (session.isEmpty() && !environment.value(QStringLiteral("DISPLAY")).isEmpty() &&
@@ -113,7 +113,7 @@ class HelperRunner final : public PlasmaOutputMapRunner {
  public:
   bool run(QString *stdoutText, QString *error) override {
     const QString helper = QCoreApplication::applicationDirPath() +
-                           QStringLiteral("/anispaper-plasma-output-map");
+                           QStringLiteral("/altpaper-plasma-output-map");
     QProcess process;
     process.setProgram(helper);
     const QProcessEnvironment environment = sessionHelperEnvironment();
@@ -145,7 +145,7 @@ class HelperRunner final : public PlasmaOutputMapRunner {
 }  // namespace
 
 PlasmaDbusTransport::PlasmaDbusTransport(PlasmaOutputMapRunner *mappingRunner)
-    : fallbackConnectionName_(QStringLiteral("anispaper-plasma-wallpaper-activator")),
+    : fallbackConnectionName_(QStringLiteral("altpaper-plasma-wallpaper-activator")),
       mappingRunner_(mappingRunner) {
   if (!mappingRunner_) {
     ownedMappingRunner_ = std::make_unique<HelperRunner>();

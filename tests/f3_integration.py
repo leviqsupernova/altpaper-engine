@@ -131,12 +131,12 @@ def read_header(path):
 def main():
     require(DAEMON and DAEMON.is_file(), "usage: f3_integration.py daemon plugin-smoke")
     require(PLUGIN_SMOKE and PLUGIN_SMOKE.is_file(), "plugin smoke executable is missing")
-    with tempfile.TemporaryDirectory(prefix="anispaper-f3-") as temp:
+    with tempfile.TemporaryDirectory(prefix="altpaper-f3-") as temp:
         root = pathlib.Path(temp)
         if not unix_socket_available(root):
             return 77
-        smoke_binary = root / "anispaper-f3-plugin-smoke"
-        daemon_binary = root / "anis-paperd"
+        smoke_binary = root / "altpaper-f3-plugin-smoke"
+        daemon_binary = root / "altpaperd"
         shutil.copy2(PLUGIN_SMOKE, smoke_binary)
         shutil.copy2(DAEMON, daemon_binary)
         smoke_binary.chmod(0o700)
@@ -160,8 +160,8 @@ def main():
         # the detector off for this sandboxed instance.  The settings loader
         # rejects files with missing required fields (customFolders etc.) as
         # corrupt and falls back to defaults, so write the full valid shape.
-        (config / "anispaper").mkdir()
-        (config / "anispaper" / "settings.json").write_text(
+        (config / "altpaper").mkdir()
+        (config / "altpaper" / "settings.json").write_text(
             json.dumps({"customFolders": [], "favorites": [], "fpsCap": 60,
                         "defaultVolume": 0, "retryQuota": 3,
                         "gamingMode": "off",
@@ -171,12 +171,12 @@ def main():
         env.update({
             "XDG_RUNTIME_DIR": str(runtime),
             "XDG_CONFIG_HOME": str(config),
-            "ANISPAPER_STEAM_VDF": str(vdf),
+            "ALTPAPER_STEAM_VDF": str(vdf),
             "QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu",
         })
         parent_runtime = os.environ.get("XDG_RUNTIME_DIR")
         if parent_runtime:
-            env["ANISPAPER_RENDERER_RUNTIME_DIR"] = parent_runtime
+            env["ALTPAPER_RENDERER_RUNTIME_DIR"] = parent_runtime
         process = subprocess.Popen([str(daemon_binary)], env=env, text=True,
                                    stdout=subprocess.PIPE,
                                    stderr=open(root / "daemon.log", "w"))
@@ -184,12 +184,12 @@ def main():
         rpc = None
         # /dev/shm is machine-wide: the daemon's private runtime dir scopes it.
         output = "F3/Bridge: Test"
-        shm_name = f"anispaper-{hashlib.md5(str(runtime).encode()).hexdigest()[:8]}-F3_Bridge__Test"
+        shm_name = f"altpaper-{hashlib.md5(str(runtime).encode()).hexdigest()[:8]}-F3_Bridge__Test"
         shm_path = pathlib.Path("/dev/shm") / shm_name
         try:
-            wait_for("daemon socket", lambda: runtime.joinpath("anispaper.sock")
-                     if runtime.joinpath("anispaper.sock").exists() else None, timeout=6)
-            rpc = Rpc(runtime / "anispaper.sock")
+            wait_for("daemon socket", lambda: runtime.joinpath("altpaper.sock")
+                     if runtime.joinpath("altpaper.sock").exists() else None, timeout=6)
+            rpc = Rpc(runtime / "altpaper.sock")
             wait_for("catalog scan", lambda: rpc.call("status.get")
                      if not rpc.call("status.get")["catalog"]["scanning"] else None, timeout=10)
             catalog = {item["id"]: item for item in rpc.call("catalog.list")}
@@ -201,7 +201,7 @@ def main():
                 if not shm_path.exists():
                     return None
                 header = read_header(shm_path)
-                if header["magic"] != b"ANIS" or header["frameNo"] == 0:
+                if header["magic"] != b"ALTP" or header["frameNo"] == 0:
                     return None
                 return header
 
@@ -214,7 +214,7 @@ def main():
             deadline = time.monotonic() + 12
             while time.monotonic() < deadline:
                 header = read_header(shm_path)
-                require(header["magic"] == b"ANIS", "bridge magic changed")
+                require(header["magic"] == b"ALTP", "bridge magic changed")
                 # frameNo == 0 is the producer's write-in-progress marker. A
                 # consumer must retain its last verified frame and retry on a
                 # later poll rather than treating the single payload as stable.

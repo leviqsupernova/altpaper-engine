@@ -26,7 +26,7 @@ from collections import Counter
 from typing import Any
 
 
-SYNTHETIC_PREFIX = "__anispaper-scene-verify-"
+SYNTHETIC_PREFIX = "__altpaper-scene-verify-"
 RESULTS = ("PASS", "CRASH", "TIMEOUT", "UNSUPPORTED", "INVALID", "OTHER_FAILURE")
 CSV_COLUMNS = (
     "workshop_id",
@@ -395,7 +395,7 @@ def plasmashell_alive(baseline: dict[int, str]) -> bool | None:
 
 
 def read_scene_shm(pid: int) -> dict[str, Any]:
-    path = pathlib.Path(f"/dev/shm/anispaper-scene-{pid}")
+    path = pathlib.Path(f"/dev/shm/altpaper-scene-{pid}")
     observation: dict[str, Any] = {
         "pid": pid,
         "path": str(path),
@@ -535,7 +535,7 @@ def capture_journal(started: float, finished: float) -> dict[str, Any]:
             "journalctl",
             "--user",
             "-u",
-            "anispaper.service",
+            "altpaper.service",
             f"--since=@{started:.6f}",
             f"--until=@{finished:.6f}",
             "--no-pager",
@@ -1040,7 +1040,7 @@ def verify_scene(
                     record["startup_ms"] = round(
                         (time.monotonic() - scene_started_mono) * 1000.0, 3
                     )
-            shm_path = f"/dev/shm/anispaper-scene-{pid_value}"
+            shm_path = f"/dev/shm/altpaper-scene-{pid_value}"
             shm_paths.add(shm_path)
             observation = read_scene_shm(pid_value)
             record["scene_shm"][str(pid_value)] = observation
@@ -1413,7 +1413,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
     parser.add_argument(
-        "--socket", type=pathlib.Path, default=pathlib.Path(runtime) / "anispaper.sock"
+        "--socket", type=pathlib.Path, default=pathlib.Path(runtime) / "altpaper.sock"
     )
     parser.add_argument(
         "--summary", type=pathlib.Path, required=True, help="JSON report destination (atomic)"

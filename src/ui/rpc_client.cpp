@@ -33,7 +33,7 @@ namespace {
 QString socketPath() {
   const auto runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
   if (runtime.isEmpty()) return {};
-  return runtime + QStringLiteral("/anispaper.sock");
+  return runtime + QStringLiteral("/altpaper.sock");
 }
 
 void fillMonitors(const QJsonValue &result, QVariantList *monitors, QStringList *names) {
@@ -51,7 +51,7 @@ QString previewUrl(const QString &path) {
   if (path.isEmpty()) return {};
   if (path.startsWith(QLatin1String("http://")) ||
       path.startsWith(QLatin1String("https://")) ||
-      path.startsWith(QLatin1String("anispaper:"))) {
+      path.startsWith(QLatin1String("altpaper:"))) {
     return path;
   }
   QString local = path;
@@ -59,7 +59,7 @@ QString previewUrl(const QString &path) {
   const QFileInfo info(local);
   if (!info.exists()) return {};
   QUrl url;
-  url.setScheme(QStringLiteral("anispaper"));
+  url.setScheme(QStringLiteral("altpaper"));
   url.setHost(QStringLiteral("preview"));
   url.setPath(info.canonicalFilePath());
   QUrlQuery query;
@@ -70,13 +70,13 @@ QString previewUrl(const QString &path) {
 
 QString depotDownloaderBinary() {
   return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
-         QStringLiteral("/anispaper/depotdownloader/DepotDownloader");
+         QStringLiteral("/altpaper/depotdownloader/DepotDownloader");
 }
 
 // DepotDownloader runs with this as HOME; the remembered login lives under it.
 QString steamLoginHome() {
   return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
-         QStringLiteral("/anispaper/steam-login");
+         QStringLiteral("/altpaper/steam-login");
 }
 
 QString rememberedSteamAccount() {
@@ -126,7 +126,7 @@ QStringList wallpaperEngineManifests() {
 
 QString workshopInstallRoot() {
   return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
-         QStringLiteral("/anispaper/workshop");
+         QStringLiteral("/altpaper/workshop");
 }
 
 QString workshopItemDir(const QString &id) {
@@ -135,18 +135,18 @@ QString workshopItemDir(const QString &id) {
 
 QString ugcHelperPath() {
   return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
-         QStringLiteral("/anispaper/steam-ugc/workshop-download.py");
+         QStringLiteral("/altpaper/steam-ugc/workshop-download.py");
 }
 
 QString ensureUgcHelper() {
   const QString dest = ugcHelperPath();
   QDir().mkpath(QFileInfo(dest).absolutePath());
   const QStringList srcs{
-#ifdef ANISPAPER_SOURCE_DIR
-      QStringLiteral(ANISPAPER_SOURCE_DIR "/scripts/anispaper-workshop-download.py"),
+#ifdef ALTPAPER_SOURCE_DIR
+      QStringLiteral(ALTPAPER_SOURCE_DIR "/scripts/altpaper-workshop-download.py"),
 #endif
-      QCoreApplication::applicationDirPath() + QStringLiteral("/anispaper-workshop-download.py"),
-      QDir::currentPath() + QStringLiteral("/scripts/anispaper-workshop-download.py"),
+      QCoreApplication::applicationDirPath() + QStringLiteral("/altpaper-workshop-download.py"),
+      QDir::currentPath() + QStringLiteral("/scripts/altpaper-workshop-download.py"),
   };
   for (const auto &src : srcs) {
     if (!QFileInfo::exists(src)) continue;
@@ -243,7 +243,7 @@ QString workshopDownloadDest(const QString &id) {
 // the daemon scans, until DepotDownloader finishes.
 QString depotStagingDir(const QString &dest) {
   const QFileInfo target(dest);
-  return QDir::cleanPath(target.absolutePath() + QStringLiteral("/../../anispaper-staging/") +
+  return QDir::cleanPath(target.absolutePath() + QStringLiteral("/../../altpaper-staging/") +
                          target.fileName());
 }
 
@@ -441,7 +441,7 @@ QByteArray browserUserAgent() {
 
 QString tagCachePath() {
   return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) +
-         QStringLiteral("/anispaper/workshop-tags.json");
+         QStringLiteral("/altpaper/workshop-tags.json");
 }
 
 // The rows of a GetPublishedFileDetails reply; empty on any error.
@@ -700,7 +700,7 @@ RpcClient::RpcClient(QObject *parent) : QObject(parent) {
   connect(&statusPoll_, &QTimer::timeout, this, &RpcClient::pollStatus);
   connect(&socket_, &QLocalSocket::connected, this, [this] {
     buffer_.clear();
-    setOnline(true, QStringLiteral("Conectada a anis-paperd"));
+    setOnline(true, QStringLiteral("Conectada a altpaperd"));
     bootstrap();
     statusPoll_.start();
   });
@@ -709,7 +709,7 @@ RpcClient::RpcClient(QObject *parent) : QObject(parent) {
     disconnectDaemon(socket_.errorString());
   });
   connect(&socket_, &QLocalSocket::disconnected, this,
-          [this] { disconnectDaemon(QStringLiteral("anis-paperd cerró la conexión")); });
+          [this] { disconnectDaemon(QStringLiteral("altpaperd cerró la conexión")); });
   connectDaemon();
   reconnect_.start();
   connect(&catalog_, &CatalogModel::countChanged, this, &RpcClient::catalogChanged);
@@ -859,7 +859,7 @@ void RpcClient::applySelected() {
            } else if (error.startsWith(QStringLiteral("renderer unavailable"))) {
              setToast(QStringLiteral("Ese wallpaper no tiene renderer disponible "
                                      "(proyecto dañado o tipo no soportado). "
-                                     "Revisá el journal de anispaper."));
+                                     "Revisá el journal de altpaper."));
            } else if (error == QStringLiteral("safe mode active")) {
              setToast(QStringLiteral("Modo seguro activo: detené el wallpaper y "
                                      "volvé a aplicarlo para reintentar."));
@@ -1045,7 +1045,7 @@ QVariantList RpcClient::wallpaperPropertyRows(const QString &id) const {
 
 void RpcClient::openExternal(const QString &url) {
   if (url.startsWith(QLatin1String("steam:"), Qt::CaseInsensitive)) {
-    setToast(QStringLiteral("La suscripción es en AnisPaper, no en Steam."));
+    setToast(QStringLiteral("La suscripción es en Altpaper Engine, no en Steam."));
     return;
   }
   QDesktopServices::openUrl(QUrl(url));
@@ -1466,7 +1466,7 @@ void RpcClient::pollDownloadProgress() {
     const bool loggedOn = steamClientLoggedOn();
     QString label = QStringLiteral("Abrí la app de Steam");
     if (running && !loggedOn)
-      label = QStringLiteral("Iniciá sesión en Steam (no en AnisPaper)");
+      label = QStringLiteral("Iniciá sesión en Steam (no en Altpaper Engine)");
     else if (loggedOn)
       label = QStringLiteral("Encolado en Steam · Manage Downloads");
     setDownload(true, -1, label);
@@ -1510,14 +1510,14 @@ void RpcClient::startSteamClientWait(const QString &id) {
   const bool running = steamProcessRunning();
   const bool loggedOn = steamClientLoggedOn();
   if (!running)
-    setToast(QStringLiteral("Abrí Steam. AnisPaper no pide usuario ni contraseña."));
+    setToast(QStringLiteral("Abrí Steam. Altpaper Engine no pide usuario ni contraseña."));
   else if (!loggedOn)
-    setToast(QStringLiteral("Iniciá sesión en Steam. AnisPaper no pide tu contraseña."));
+    setToast(QStringLiteral("Iniciá sesión en Steam. Altpaper Engine no pide tu contraseña."));
   else
     setToast(QStringLiteral("Steam detectado — encolando en Manage Downloads…"));
   setDownload(true, -1,
               !running ? QStringLiteral("Abrí la app de Steam")
-              : !loggedOn ? QStringLiteral("Iniciá sesión en Steam (no en AnisPaper)")
+              : !loggedOn ? QStringLiteral("Iniciá sesión en Steam (no en Altpaper Engine)")
                           : QStringLiteral("Encolado en Steam · Manage Downloads"));
   downloadPoll_.start();
 }
@@ -1755,13 +1755,13 @@ void RpcClient::disconnectDaemon(const QString &reason) {
   setOnline(false, reason.isEmpty() ? QStringLiteral("Sin daemon") : reason);
   // The page cannot rely on seeing offline: a quick reconnect hides it.
   for (const int token : std::exchange(pageCalls_, {})) {
-    emit daemonReply(token, {}, 0, QStringLiteral("anis-paperd no está conectado"));
+    emit daemonReply(token, {}, 0, QStringLiteral("altpaperd no está conectado"));
   }
 }
 
 void RpcClient::send(const QString &method, const QJsonObject &params, Reply reply) {
   if (socket_.state() != QLocalSocket::ConnectedState) {
-    if (reply) reply({}, QStringLiteral("anis-paperd no está conectado"));
+    if (reply) reply({}, QStringLiteral("altpaperd no está conectado"));
     return;
   }
   const qint64 id = nextId_++;

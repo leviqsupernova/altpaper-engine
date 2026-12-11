@@ -1,5 +1,5 @@
 // Minimal libmpv/OpenGL reproducer for the video-memory investigation.
-// Deliberately has no AnisPaper, Qt Quick, SHM, RPC, JPEG or Plasma code.
+// Deliberately has no Altpaper Engine, Qt Quick, SHM, RPC, JPEG or Plasma code.
 
 #include <QCoreApplication>
 #include <QByteArray>

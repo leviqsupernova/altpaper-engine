@@ -38,7 +38,7 @@ struct FakeTransport final : PlasmaWallpaperTransport {
       return false;
     }
     QVariantMap readback = parameters;
-    if (plugin == QStringLiteral("org.anispaper.frame")) {
+    if (plugin == QStringLiteral("org.altpaper.frame")) {
       readback.insert(QStringLiteral("ImageDefault"), QStringLiteral("Plasma supplied default"));
     }
     wallpapers[static_cast<int>(screen)] = {plugin, readback};
@@ -98,7 +98,7 @@ int main() {
   const PlasmaWallpaperState dpBefore = transport.wallpapers[1];
   failures += check(activator.commit(plan, &error) && transport.mutations == 1,
                     "target-only typed setWallpaper commits HDMI-A-1");
-  failures += check(transport.wallpapers[0].plugin == QStringLiteral("org.anispaper.frame") &&
+  failures += check(transport.wallpapers[0].plugin == QStringLiteral("org.altpaper.frame") &&
                         transport.wallpapers[0].parameters.value(QStringLiteral("Output")) ==
                             QStringLiteral("HDMI-A-1") &&
                         transport.wallpapers[0].parameters.value(QStringLiteral("ScaleMode")) ==
@@ -224,7 +224,7 @@ int main() {
                         PlasmaWallpaperActivator::connectedOutputIdentity(
                             QStringLiteral("HDMI-A-1"), outputs) == QStringLiteral("HDMI-A-1") &&
                         PlasmaWallpaperActivator::connectedOutputIdentity(
-                            QStringLiteral("__anispaper-ui-preview__"), outputs).isEmpty(),
+                            QStringLiteral("__altpaper-ui-preview__"), outputs).isEmpty(),
                     "synthetic and noncanonical outputs remain renderer-only");
   return failures == 0 ? 0 : 1;
 }

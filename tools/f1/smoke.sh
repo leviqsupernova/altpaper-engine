@@ -2,7 +2,7 @@
 set -eu
 daemon="$1"
 mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME"
-run="${TMPDIR:-/tmp}/anispaper-f1-smoke-$$"
+run="${TMPDIR:-/tmp}/altpaper-f1-smoke-$$"
 cp "$daemon" "$run"
 chmod 700 "$run"
 trap 'rm -f "$run"' EXIT

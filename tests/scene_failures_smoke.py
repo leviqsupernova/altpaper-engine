@@ -4,7 +4,7 @@
 Needs a display and a session bus, not Wallpaper Engine's assets or any
 Workshop content. Exit code 77 means there is no display (ctest skip).
 
-  tests/scene_failures_smoke.py /path/to/anis-paper-scene-engine [case ...]
+  tests/scene_failures_smoke.py /path/to/altpaper-scene-engine [case ...]
 """
 
 import json
@@ -109,7 +109,7 @@ def corner_pixel(events):
 
 def run(binary, root, assets, settle=1):
     """Returns (events, exit code or None when still running at ready, log)."""
-    env = dict(os.environ, ANISPAPER_WE_ASSETS=str(assets), ANISPAPER_SCENE_NO_DMABUF="1")
+    env = dict(os.environ, ALTPAPER_WE_ASSETS=str(assets), ALTPAPER_SCENE_NO_DMABUF="1")
     log_path = root.parent / (root.name + ".log")
     events = []
     with open(log_path, "wb") as log:

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# AnisPaper one-click local installer.
+# Altpaper Engine one-click local installer.
 #
 # Builds from source into $HOME/.local (no sudo for the install itself) and
 # enables the user systemd service.  Dependency installation is attempted only
-# on known distributions and can be skipped with ANISPAPER_SKIP_DEPS=1.
+# on known distributions and can be skipped with ALTPAPER_SKIP_DEPS=1.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD_DIR="${ANISPAPER_BUILD_DIR:-$REPO_ROOT/build}"
-PREFIX="${ANISPAPER_PREFIX:-$HOME/.local}"
-BUILD_TYPE="${ANISPAPER_BUILD_TYPE:-Release}"
+BUILD_DIR="${ALTPAPER_BUILD_DIR:-$REPO_ROOT/build}"
+PREFIX="${ALTPAPER_PREFIX:-$HOME/.local}"
+BUILD_TYPE="${ALTPAPER_BUILD_TYPE:-Release}"
 
 log() { printf '\n\033[1;33m==>\033[0m %s\n' "$*"; }
 
@@ -51,11 +51,11 @@ install_deps_debian() {
 }
 
 main() {
-  log "AnisPaper installer (repo: $REPO_ROOT)"
+  log "Altpaper Engine installer (repo: $REPO_ROOT)"
 
   local distro
   distro="$(detect_distro)"
-  if [[ "${ANISPAPER_SKIP_DEPS:-0}" != "1" ]]; then
+  if [[ "${ALTPAPER_SKIP_DEPS:-0}" != "1" ]]; then
     case "$distro" in
       arch|cachyos|endeavouros|manjaro)
         log "Installing build dependencies (pacman)"
@@ -71,7 +71,7 @@ main() {
         ;;
     esac
   else
-    log "Skipping dependency installation (ANISPAPER_SKIP_DEPS=1)"
+    log "Skipping dependency installation (ALTPAPER_SKIP_DEPS=1)"
   fi
 
   log "Configuring ($BUILD_TYPE, prefix: $PREFIX)"
@@ -87,15 +87,15 @@ main() {
 
   log "Enabling the user daemon"
   systemctl --user daemon-reload
-  systemctl --user enable --now anispaper.service
+  systemctl --user enable --now altpaper.service
 
   cat <<EOF
 
-AnisPaper installed.
+Altpaper Engine installed.
 
-  1. Select the "AnisPaper Frame" wallpaper type in Plasma (once).
-  2. Launch "AnisPaper" (anis-paper-ui) and apply a wallpaper.
-  3. Logs: journalctl --user -u anispaper.service -f
+  1. Select the "Altpaper Engine Frame" wallpaper type in Plasma (once).
+  2. Launch "Altpaper Engine" (altpaper-ui) and apply a wallpaper.
+  3. Logs: journalctl --user -u altpaper.service -f
 
 Re-run this script any time to update. Uninstall steps are in README.md.
 EOF

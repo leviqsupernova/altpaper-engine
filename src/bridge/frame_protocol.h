@@ -2,7 +2,7 @@
 
 #include <QtGlobal>
 
-// This is intentionally a plain, fixed-size ABI shared by anis-paperd and the
+// This is intentionally a plain, fixed-size ABI shared by altpaperd and the
 // Plasma QML plugin.  Do not add pointers, Qt types, or compiler packing here.
 struct __attribute__((packed)) FrameHeader {
   char magic[4];
@@ -14,7 +14,7 @@ struct __attribute__((packed)) FrameHeader {
 };
 
 static_assert(sizeof(FrameHeader) == 32,
-              "AnisPaper bridge FrameHeader must remain 32 bytes");
+              "Altpaper Engine bridge FrameHeader must remain 32 bytes");
 
 inline quint64 loadFrameNo(const FrameHeader *header) {
   if (!header) {
@@ -32,7 +32,7 @@ inline void storeFrameNo(FrameHeader *header, quint64 frameNo) {
 }
 
 // ---------------------------------------------------------------------------
-// Binary scene transport (anis-paper-scene-engine child -> anis-paperd).
+// Binary scene transport (altpaper-scene-engine child -> altpaperd).
 //
 // Fixed ABI shared with the non-Qt scene child, which carries an identical
 // definition in src/scene_engine/main.cpp.  Single writer, single reader,
@@ -59,7 +59,7 @@ struct SceneTransportHeader {
 };
 
 static_assert(sizeof(SceneTransportHeader) == 64,
-              "AnisPaper scene transport header must remain 64 bytes");
+              "Altpaper Engine scene transport header must remain 64 bytes");
 
 inline quint64 loadSceneFrameNo(const SceneTransportHeader *header) {
   quint64 value = 0;

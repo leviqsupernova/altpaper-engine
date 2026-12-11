@@ -25,7 +25,7 @@ public:
     [[nodiscard]] const AssetLocator& getAssetLocator () const;
     [[nodiscard]] int getId () const;
     [[nodiscard]] const Object& getObject () const;
-    /** AnisPaper: whether a layer this one is parented to is hidden, which hides it too. */
+    /** Altpaper Engine: whether a layer this one is parented to is hidden, which hides it too. */
     [[nodiscard]] bool isHiddenByParent () const;
 
 private:

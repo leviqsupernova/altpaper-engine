@@ -35,7 +35,7 @@ int audio_read_thread (void* arg) {
 	if (ret == AVERROR_EOF) {
 	    // seek to the beginning of the file again
 	    avformat_seek_file (stream->getFormatContext (), stream->getAudioStream (), 0, 0, 0, ~AVSEEK_FLAG_FRAME);
-	    // AnisPaper: no avcodec_flush_buffers() here, the audio callback may be
+	    // Altpaper Engine: no avcodec_flush_buffers() here, the audio callback may be
 	    // decoding with this context
 
 	    // ensure the thread is not killed if audio has to be looped
@@ -157,7 +157,7 @@ AudioStream::~AudioStream () {
     if (this->m_swrctx != nullptr) {
 	swr_free (&this->m_swrctx);
     }
-    // AnisPaper: free what is still queued, and the queue's lock; the reader has
+    // Altpaper Engine: free what is still queued, and the queue's lock; the reader has
     // ended and the callback no longer sees this stream
     if (this->m_queue != nullptr && this->m_queue->mutex != nullptr) {
 	while (this->m_decodePacket != nullptr && this->m_queue->packetList != nullptr && this->dequeuePacket ()) {
@@ -323,7 +323,7 @@ void AudioStream::queuePacket (AVPacket* pkt) {
     SDL_UnlockMutex (this->m_queue->mutex);
 
     if (!gotQueued) {
-	// AnisPaper: the clone, not the reader's packet, which it reads into next
+	// Altpaper Engine: the clone, not the reader's packet, which it reads into next
 	av_packet_free (&clone);
     }
 }
@@ -353,7 +353,7 @@ bool AudioStream::doQueue (AVPacket* pkt) {
     return true;
 }
 
-// AnisPaper: never waits. It runs in the audio callback, and nothing woke a waiter
+// Altpaper Engine: never waits. It runs in the audio callback, and nothing woke a waiter
 // once the reader thread had ended (end of a sound, or stop): closing the device
 // then hung on the callback.
 bool AudioStream::dequeuePacket () {
@@ -473,7 +473,7 @@ int AudioStream::resampleAudio (uint8_t* out_buf, const int out_size) {
 
     out_nb_channels = av_get_channel_layout_nb_channels (out_channel_layout);
 #else
-    // AnisPaper: swr_convert writes the device's channels, not the file's: a mono
+    // Altpaper Engine: swr_convert writes the device's channels, not the file's: a mono
     // file overflowed the buffer
     out_nb_channels = this->m_audioContext.getChannels ();
 #endif
@@ -538,7 +538,7 @@ int AudioStream::resampleAudio (uint8_t* out_buf, const int out_size) {
 	return -1;
     }
 
-    // AnisPaper: return what was copied, not the whole frame. The callback plays
+    // Altpaper Engine: return what was copied, not the whole frame. The callback plays
     // that many bytes from the buffer, and one large frame (an 8 kHz FLAC frame of
     // 16384 samples, or 8 kHz on a 5.1 device) read past its end and crashed.
     // shortcut: the rest of such a frame is dropped; keep it in swr if it is ever audible.
@@ -573,7 +573,7 @@ int AudioStream::decodeFrame (uint8_t* audioBuffer, const int bufferSize) {
 		ret = avcodec_send_packet (this->getContext (), this->m_decodePacket);
 	    }
 	    if (ret < 0 && ret != AVERROR (EAGAIN)) {
-		// AnisPaper: drop it, or every later call retries the same bad packet
+		// Altpaper Engine: drop it, or every later call retries the same bad packet
 		this->m_packetSize = 0;
 		return -1;
 	    }

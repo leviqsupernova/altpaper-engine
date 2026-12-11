@@ -108,7 +108,7 @@ export interface SteamInstallResult {
   linked?: string;
 }
 
-export interface AnisPaperApi {
+export interface AltpaperApi {
   rpc<T>(method: string, params?: JsonRecord): Promise<T>;
   cancelPreview(output: string): void;
   chooseFolder(): Promise<string | null>;

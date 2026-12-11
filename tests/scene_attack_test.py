@@ -12,7 +12,7 @@ watches its frames for a few seconds, asks it to stop and checks:
 
 Needs a display and a session bus. Exit code 77 means there is no display.
 
-  tests/scene_attack_test.py /path/to/anis-paper-scene-engine [case ...]
+  tests/scene_attack_test.py /path/to/altpaper-scene-engine [case ...]
 """
 
 import json
@@ -62,7 +62,7 @@ def run(binary, root, assets, watch=4.0, args=()):
      "gap" (longest wait between frames then), "cpu" (cores used then), "rss",
      "fds", "stop_s", "log"}
     """
-    env = dict(os.environ, ANISPAPER_WE_ASSETS=str(assets), ANISPAPER_SCENE_NO_DMABUF="1")
+    env = dict(os.environ, ALTPAPER_WE_ASSETS=str(assets), ALTPAPER_SCENE_NO_DMABUF="1")
     log_path = root.parent / (root.name + ".log")
     seen = {"ready": False, "fatal": None, "code": None, "frames": 0, "gap": 0.0, "cpu": 0.0,
             "rss": 0, "fds": 0, "stop_s": None}

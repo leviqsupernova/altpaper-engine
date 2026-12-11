@@ -49,7 +49,7 @@ class IsolatedRenderer final : public Renderer {
   // The per-output zero-copy relay, owned by the caller and outliving this
   // renderer.  Without it the child's buffers are ignored.
   void setDmabufRelay(DmabufRelay *relay);
-#ifdef ANISPAPER_ISOLATED_RENDERER_TESTING
+#ifdef ALTPAPER_ISOLATED_RENDERER_TESTING
   bool openSceneTransportForTesting(const QString &name) { return openSceneTransport(name); }
   bool hasSceneTransportForTesting() const {
     return sceneTransportFd_ >= 0 || sceneTransportMap_ != nullptr;

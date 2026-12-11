@@ -131,7 +131,7 @@ def collect() -> dict[str, Any]:
     libraries, steam_error = steam_libraries(vdf)
     projects, types, project_errors = project_inventory(libraries)
     api_configured = any(bool(os.environ.get(name)) for name in
-                         ("ANISPAPER_STEAM_API_KEY", "STEAM_WEB_API_KEY"))
+                         ("ALTPAPER_STEAM_API_KEY", "STEAM_WEB_API_KEY"))
     return {
         "session": {
             "XDG_SESSION_TYPE": os.environ.get("XDG_SESSION_TYPE", "unset"),
@@ -156,7 +156,7 @@ def collect() -> dict[str, Any]:
 
 
 def text_report(data: dict[str, Any]) -> str:
-    lines = ["ANISPAPER_F0_INVENTORY version=1"]
+    lines = ["ALTPAPER_F0_INVENTORY version=1"]
     session = data["session"]
     lines.append(f"session.type={session['XDG_SESSION_TYPE']}")
     lines.append(f"session.desktop={session['XDG_CURRENT_DESKTOP']}")

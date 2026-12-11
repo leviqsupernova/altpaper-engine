@@ -60,12 +60,12 @@ bool SceneRenderer::nativeSupported() {
   // binary (the vendored offscreen Wallpaper Engine renderer) exists next to
   // the daemon executable.  The fallback below remains as the error path.
   static const bool supported = [] {
-    const QString overridePath = qEnvironmentVariable("ANISPAPER_SCENE_ENGINE_BIN");
+    const QString overridePath = qEnvironmentVariable("ALTPAPER_SCENE_ENGINE_BIN");
     if (!overridePath.isEmpty()) {
       return QFileInfo(overridePath).isFile();
     }
     const QString sibling = QCoreApplication::applicationDirPath() +
-                            QStringLiteral("/anis-paper-scene-engine");
+                            QStringLiteral("/altpaper-scene-engine");
     return QFileInfo(sibling).isFile();
   }();
   return supported;

@@ -2,14 +2,14 @@
 """Stop scene engines that play sound at every phase and in every audio setup.
 Every engine must leave by itself, with status 0, before the daemon's kill guard.
 
-  tests/scene_audio_attack.py anis-paperd anis-paper-scene-engine [--cycles N] [GROUP ...]
+  tests/scene_audio_attack.py altpaperd altpaper-scene-engine [--cycles N] [GROUP ...]
 
 Groups (all by default): phases, flood, pair, daemon-kill, no-server, server-dies,
 server-late. Sound goes to SDL's dummy driver or to a private PipeWire with only a
 null sink, never to the session's server. Made-up sounds of every shape: mono,
 5.1, 8 and 96 kHz, mp3/ogg/flac/wav, empty, truncated, not audio, 30 at once.
 Needs a graphical session, dbus-daemon and ffmpeg (exit 77 without them).
-ANISPAPER_ENGINE_ENV="K=V K=V" is passed to the engine only (sanitizer options).
+ALTPAPER_ENGINE_ENV="K=V K=V" is passed to the engine only (sanitizer options).
 """
 import collections, json, os, pathlib, random, shutil, signal, socket, struct, subprocess, sys
 import tempfile, threading, time, wave
@@ -131,7 +131,7 @@ class Run:
         self.errors.touch()
         wrapper = root / "engine"
         engine_env = dict(item.split("=", 1) for item in
-                          os.environ.get("ANISPAPER_ENGINE_ENV", "").split() if "=" in item)
+                          os.environ.get("ALTPAPER_ENGINE_ENV", "").split() if "=" in item)
         wrapper.write_text(WRAPPER.format(engine=os.path.abspath(engine_bin), log=str(self.log),
                                           errors=str(self.errors))
                            .replace("os.execv(engine,",
@@ -143,9 +143,9 @@ class Run:
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("PIPEWIRE_", "PULSE_", "SDL_"))}
         env.update(XDG_RUNTIME_DIR=str(root / "rt"), XDG_CONFIG_HOME=str(root / "cfg"),
-                   WAYLAND_DISPLAY=wayland, ANISPAPER_WE_ASSETS=str(root / "assets"),
-                   ANISPAPER_SCENE_ENGINE_BIN=str(wrapper), ANISPAPER_SCENE_NO_DMABUF="1",
-                   ANISPAPER_TEST_OUTPUTS=f"{A}:640x360+0+0,{B}:640x360+640+0",
+                   WAYLAND_DISPLAY=wayland, ALTPAPER_WE_ASSETS=str(root / "assets"),
+                   ALTPAPER_SCENE_ENGINE_BIN=str(wrapper), ALTPAPER_SCENE_NO_DMABUF="1",
+                   ALTPAPER_TEST_OUTPUTS=f"{A}:640x360+0+0,{B}:640x360+640+0",
                    PULSE_SERVER="unix:/nonexistent", PIPEWIRE_REMOTE="/nonexistent")
         env.update(audio_env)
         self.env = env
@@ -267,7 +267,7 @@ def pair(run, ids, titles, report, rounds=20):
     """Two outputs stop at the same time, from two clients."""
     other = Daemon.__new__(Daemon)
     other.sock = socket.socket(socket.AF_UNIX)
-    other.sock.connect(run.env["XDG_RUNTIME_DIR"] + "/anispaper.sock")
+    other.sock.connect(run.env["XDG_RUNTIME_DIR"] + "/altpaper.sock")
     other.sock.settimeout(30)
     other.buffer, other.serial = b"", 0
     rand = random.Random(4)
@@ -327,7 +327,7 @@ def daemon_kill(run, ids, titles, report, rounds=10):
             time.sleep(rand.uniform(0.0, 0.3))
         victim = run.daemon.process
         require(victim.poll() is None, "own daemon already gone")
-        live = subprocess.run(["systemctl", "--user", "show", "anispaper.service", "-p", "MainPID"],
+        live = subprocess.run(["systemctl", "--user", "show", "altpaper.service", "-p", "MainPID"],
                               capture_output=True, text=True).stdout.strip().split("=")[-1]
         require(str(victim.pid) != live, "refusing to kill the live daemon")
         os.kill(victim.pid, signal.SIGKILL)
@@ -342,11 +342,11 @@ def daemon_kill(run, ids, titles, report, rounds=10):
             report.fail(label, f"engine outlived its daemon by 5 s: pids {left}")
             for p in left:  # our own wrapper and engine only
                 if pathlib.Path(f"/proc/{p}/cmdline").read_bytes().split(b"\0")[0].endswith(
-                        (b"engine", b"python3", b"python3.14", b"anis-paper-scene-engine")):
+                        (b"engine", b"python3", b"python3.14", b"altpaper-scene-engine")):
                     os.kill(p, signal.SIGKILL)
         else:
             report.cycles += 1
-        pathlib.Path(run.env["XDG_RUNTIME_DIR"], "anispaper.sock").unlink(missing_ok=True)
+        pathlib.Path(run.env["XDG_RUNTIME_DIR"], "altpaper.sock").unlink(missing_ok=True)
         run.daemon = run.start()
         ids.update(ids_of(run.daemon, titles))
 
@@ -464,14 +464,14 @@ def main():
         rest.remove("--cycles")
     groups = rest or GROUPS
     report = Report()
-    with tempfile.TemporaryDirectory(prefix="anis-audio-attack-", dir="/tmp") as temporary:
+    with tempfile.TemporaryDirectory(prefix="altp-audio-attack-", dir="/tmp") as temporary:
         root = pathlib.Path(temporary)
-        for name in ("rt", "cfg/anispaper", "assets", "walls", "sounds"):
+        for name in ("rt", "cfg/altpaper", "assets", "walls", "sounds"):
             (root / name).mkdir(parents=True)
         (root / "rt").chmod(0o700)
         made, broken = sounds(root / "sounds")
         titles = fixtures(root / "walls", made, broken)
-        (root / "cfg/anispaper/settings.json").write_text(json.dumps(
+        (root / "cfg/altpaper/settings.json").write_text(json.dumps(
             {"customFolders": [str(root / "walls")], "favorites": [], "fpsCap": 30,
              "defaultVolume": 0.5, "retryQuota": 3, "gamingMode": "off"}))
         dummy = [g for g in groups if g in ("phases", "flood", "pair", "daemon-kill", "early-stop")]
@@ -508,8 +508,8 @@ def main():
             elif group in ("no-server", "server-dies", "server-late"):
                 servers(root, daemon_bin, engine_bin, report, group)
                 print(f"scene_audio_attack: {group} done", flush=True)
-        if os.environ.get("ANISPAPER_KEEP_ENGINE_LOG"):
-            shutil.copy(root / "engine.err", os.environ["ANISPAPER_KEEP_ENGINE_LOG"])
+        if os.environ.get("ALTPAPER_KEEP_ENGINE_LOG"):
+            shutil.copy(root / "engine.err", os.environ["ALTPAPER_KEEP_ENGINE_LOG"])
     for (label, kind), count in sorted(report.bad.items()):
         print(f"scene_audio_attack: {label}: {count} x {kind}")
     print(f"scene_audio_attack: {report.cycles} stops, {sum(report.bad.values())} failed, "

@@ -40,7 +40,7 @@ class DmabufFrameItem : public QQuickItem {
   void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
 
  private:
-  using Ring = std::vector<anispaper::dmabuf::Buffer>;
+  using Ring = std::vector<altpaper::dmabuf::Buffer>;
   using Frame = ViewFrames::Frame;
 
   void connectToProducer();

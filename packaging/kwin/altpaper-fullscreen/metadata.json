@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Description": "Reports fullscreen/maximized windows to the Altpaper Engine daemon so wallpapers can pause",
+        "Description[es]": "Informa al servicio de Altpaper Engine cuando hay ventanas en pantalla completa para pausar los fondos",
+        "Icon": "preferences-desktop-wallpaper",
+        "Id": "altpaper-fullscreen",
+        "License": "GPL-3.0-or-later",
+        "Name": "Altpaper Engine Fullscreen Watcher",
+        "Name[es]": "Detector de pantalla completa de Altpaper Engine"
+    },
+    "X-Plasma-API": "javascript"
+}

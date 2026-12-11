@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs $ANISPAPER_REAL_BINARY with these arguments in a process that may not
+"""Runs $ALTPAPER_REAL_BINARY with these arguments in a process that may not
 add seccomp filters, so the web child's network cutoff cannot be applied."""
 
 import ctypes
@@ -36,5 +36,5 @@ fprog_buffer = ctypes.create_string_buffer(fprog)
 if libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 or \
         libc.prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, fprog_buffer, 0, 0) != 0:
     sys.exit(f"no_seccomp: {os.strerror(ctypes.get_errno())}")
-binary = os.environ["ANISPAPER_REAL_BINARY"]
+binary = os.environ["ALTPAPER_REAL_BINARY"]
 os.execv(binary, [binary, *sys.argv[1:]])

@@ -1,4 +1,4 @@
-# Contributing to AnisPaper ✦
+# Contributing to Altpaper Engine ✦
 
 Forks, issues and pull requests are welcome.
 

@@ -33,7 +33,7 @@ template <int components> struct VectorOpaqueContainer {
     int magic;
     VectorAdapter<components>& adapter;
     DynamicValue& value;
-    // AnisPaper: set for temporaries. Owned here because script variables are
+    // Altpaper Engine: set for temporaries. Owned here because script variables are
     // finalized with the context, after the adapters are gone.
     std::unique_ptr<DynamicValue> owned = nullptr;
 };
@@ -82,7 +82,7 @@ template <int components> auto vector_get (DynamicValue& value) -> decltype (aut
     }
 }
 
-// AnisPaper: lenient on purpose. This runs inside QuickJS callbacks, where a C++
+// Altpaper Engine: lenient on purpose. This runs inside QuickJS callbacks, where a C++
 // exception would take the engine down: whatever is not a number counts as 0.
 template <int components> auto vector_get (JSContext* ctx, JSValue source) -> decltype (auto) {
     static_assert (components >= 2 && components <= 4, "Unsupported vector type");
@@ -150,7 +150,7 @@ JSValue vector_property_get (JSContext* ctx, JSValueConst obj_val, JSAtom atom, 
 	}
     }
 
-    // AnisPaper: everything else (multiply, copy, ...) lives on the prototype
+    // Altpaper Engine: everything else (multiply, copy, ...) lives on the prototype
     const JSValue prototype = JS_GetPrototype (ctx, obj_val);
     const JSValue found = JS_GetProperty (ctx, prototype, atom);
     JS_FreeValue (ctx, prototype);
@@ -347,7 +347,7 @@ JSValue vector_constructor (JSContext* ctx, JSValueConst new_target, int argc, J
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
-    // AnisPaper: new Vec3 (), new Vec3 (s), new Vec3 (vector) and new Vec3 (x, y, z)
+    // Altpaper Engine: new Vec3 (), new Vec3 (s), new Vec3 (vector) and new Vec3 (x, y, z)
     auto value = vector_new<components> (0.0f);
 
     if (argc == 1) {
@@ -894,7 +894,7 @@ VectorAdapter<components>::VectorAdapter (ScriptEngine& engine) :
     );
 
     JS_SetClassProto (this->m_engine.getContext (), this->m_classId, m_prototype);
-    // AnisPaper: scripts call new Vec3 (); consumes ctor
+    // Altpaper Engine: scripts call new Vec3 (); consumes ctor
     JS_SetPropertyStr (this->m_engine.getContext (), this->m_engine.getGlobalThis (), this->m_name.c_str (), ctor);
 }
 

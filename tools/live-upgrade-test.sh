@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # backup -> install -> rollback in a fake HOME seeded from the real install,
 # then the ways an unattended upgrade can go wrong.
-# Reads the real ~/.local and ~/.config/anispaper, writes neither.
+# Reads the real ~/.local and ~/.config/altpaper, writes neither.
 #
 #   live-upgrade-test.sh <build-dir>   (its prefix is changed, then put back)
 set -euo pipefail
@@ -21,7 +21,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # Everything under the fake HOME except the backups themselves: type, mode,
 # mtime, link target and content hash.
 snapshot() {
-  (cd "$FAKE" && find . -path ./.local/share/anispaper/backups -prune -o -print0 | sort -z |
+  (cd "$FAKE" && find . -path ./.local/share/altpaper/backups -prune -o -print0 | sort -z |
     while IFS= read -r -d '' p; do
       if [[ -f "$p" && ! -L "$p" ]]; then
         printf '%q %s %s\n' "$p" "$(stat -c '%a %y' "$p")" "$(sha256sum <"$p")"
@@ -35,16 +35,16 @@ snapshot() {
 
 mkdir -p "$ROOT/pristine"
 (cd "$REAL_HOME" && {
-  find .local/bin -maxdepth 1 -name 'anis*'
-  printf '%s\n' .local/libexec/anispaper .local/share/anispaper/fallback.jpg \
-    .local/share/applications/org.anispaper.ui.desktop \
-    .local/share/color-schemes/AnisStarlight.colors \
-    .local/share/icons/hicolor/256x256/apps/anis-star.png \
-    .local/share/kwin/scripts/anispaper-fullscreen \
-    .local/share/plasma/wallpapers/org.anispaper.frame \
-    .local/share/systemd/user/anispaper.service \
-    .config/systemd/user/graphical-session.target.wants/anispaper.service \
-    .config/anispaper
+  find .local/bin -maxdepth 1 -name 'altpaper*'
+  printf '%s\n' .local/libexec/altpaper .local/share/altpaper/fallback.jpg \
+    .local/share/applications/org.altpaper.ui.desktop \
+    .local/share/color-schemes/AltpaperStarlight.colors \
+    .local/share/icons/hicolor/256x256/apps/altpaper.png \
+    .local/share/kwin/scripts/altpaper-fullscreen \
+    .local/share/plasma/wallpapers/org.altpaper.frame \
+    .local/share/systemd/user/altpaper.service \
+    .config/systemd/user/graphical-session.target.wants/altpaper.service \
+    .config/altpaper
 } | tar -cf - --verbatim-files-from -T -) | tar -C "$ROOT/pristine" -xpf -
 fresh() { rm -rf -- "$FAKE"; cp -a "$ROOT/pristine" "$FAKE"; }
 
@@ -59,18 +59,18 @@ snapshot >"$ROOT/after-backup"
 # mkdir of backups/ touches no file, so the tree must be unchanged.
 diff "$ROOT/before" "$ROOT/after-backup" || fail "backup changed the tree"
 
-SO="$FAKE/.local/share/plasma/wallpapers/org.anispaper.frame/contents/ui/org/anispaper/frame/libanispaperframeprovider.so"
+SO="$FAKE/.local/share/plasma/wallpapers/org.altpaper.frame/contents/ui/org/altpaper/frame/libaltpaperframeprovider.so"
 "$UPGRADE" install "$FAKE/no/such.tar" "$BUILD" 2>/dev/null && fail "installed without a backup"
-cp -p "$FAKE/.config/anispaper/wallpapers.json" "$ROOT/state"
-echo ' ' >>"$FAKE/.config/anispaper/wallpapers.json"
+cp -p "$FAKE/.config/altpaper/wallpapers.json" "$ROOT/state"
+echo ' ' >>"$FAKE/.config/altpaper/wallpapers.json"
 "$UPGRADE" install "$ARCHIVE" "$BUILD" 2>/dev/null && fail "installed over a stale backup"
-cp -p "$ROOT/state" "$FAKE/.config/anispaper/wallpapers.json"
+cp -p "$ROOT/state" "$FAKE/.config/altpaper/wallpapers.json"
 
 exec 9<"$SO"
 "$UPGRADE" install "$ARCHIVE" "$BUILD" >/dev/null 2>"$ROOT/install.log" ||
   { cat "$ROOT/install.log"; fail "install"; }
 # The printed rollback must stop the daemon first; it would write over the restore.
-grep -qxF "$(printf 'Rollback: systemctl --user stop anispaper.service; %q rollback %q' \
+grep -qxF "$(printf 'Rollback: systemctl --user stop altpaper.service; %q rollback %q' \
   "${ARCHIVE%/*}/live-upgrade.sh" "$ARCHIVE")" "$ROOT/install.log" || fail "rollback line"
 cmp -s /dev/fd/9 "$REAL_HOME/${SO#"$FAKE"/}" || fail "the plugin was overwritten in place"
 exec 9<&-
@@ -82,8 +82,8 @@ while IFS= read -r -d '' f; do
 done < <(find "$ROOT/expect" -type f -print0)
 
 # What the upgraded daemon would leave behind in the config directory.
-echo '{"version":3}' >"$FAKE/.config/anispaper/wallpapers.json"
-echo '{}' >"$FAKE/.config/anispaper/settings.json"
+echo '{"version":3}' >"$FAKE/.config/altpaper/wallpapers.json"
+echo '{}' >"$FAKE/.config/altpaper/settings.json"
 
 # Roll back with the copy stored next to the archive.
 "${ARCHIVE%/*}/live-upgrade.sh" rollback "$ARCHIVE" 2>"$ROOT/rollback.log" ||
@@ -99,13 +99,13 @@ echo "live-upgrade: ok ($(wc -l <"${ARCHIVE%/*}/files") installed files, added: 
 # ---- attacks; each starts from a fresh copy of the real install ----
 # That install may already hold every file the build installs; take one away so
 # there is a path the build adds.
-rm -f -- "$ROOT/pristine/.local/share/applications/org.anispaper.ui.desktop"
+rm -f -- "$ROOT/pristine/.local/share/applications/org.altpaper.ui.desktop"
 
 start() { fresh; snapshot >"$ROOT/before"; ARCHIVE="$("$UPGRADE" backup "$BUILD")"; }
 unchanged() { snapshot | diff "$ROOT/before" - >&2 || fail "$1"; }
 install_ok() { "$UPGRADE" install "$ARCHIVE" "$BUILD" >/dev/null 2>"$ROOT/install.log" || { cat "$ROOT/install.log"; fail "install"; }; }
 refused() { "$UPGRADE" install "$ARCHIVE" "$BUILD" >/dev/null 2>&1 && fail "$1" || true; }
-KWIN_CODE="$FAKE/.local/share/kwin/scripts/anispaper-fullscreen/contents/code"
+KWIN_CODE="$FAKE/.local/share/kwin/scripts/altpaper-fullscreen/contents/code"
 mkdir -p "$ROOT/shim"
 export REAL_CMAKE="$(command -v cmake)"
 
@@ -122,7 +122,7 @@ wait $pid || true
 exit 1
 EOF
 chmod +x "$ROOT/shim/cmake"
-for victim in .local/bin/anis-paperd \
+for victim in .local/bin/altpaperd \
   "${SO#"$FAKE"/}"; do
   start
   PATH="$ROOT/shim:$PATH" KILL_AFTER="$FAKE/$victim" \
@@ -141,9 +141,9 @@ unchanged "an install refused for a read-only directory changed files"
 # Files that appear after the backup: in the config directory (tar -d does not
 # see them) and at a path the build adds, even as a dangling link.
 start
-echo '{}' >"$FAKE/.config/anispaper/settings.json"
+echo '{}' >"$FAKE/.config/altpaper/settings.json"
 refused "installed although a config file appeared after the backup"
-rm "$FAKE/.config/anispaper/settings.json"
+rm "$FAKE/.config/altpaper/settings.json"
 unchanged "a refused install changed files"
 ADDED="$(head -n1 "${ARCHIVE%/*}/added")"
 ln -s /nonexistent "$ADDED"
@@ -153,8 +153,8 @@ rm "$ADDED"
 # Inherited, these send the install elsewhere or make it links into the build.
 start
 DESTDIR="$ROOT/elsewhere" CMAKE_INSTALL_MODE=ABS_SYMLINK install_ok
-[[ ! -e "$ROOT/elsewhere" && ! -L "$FAKE/.local/bin/anis-paperd" ]] &&
-  cmp -s "$BUILD/anis-paperd" "$FAKE/.local/bin/anis-paperd" || fail "DESTDIR or CMAKE_INSTALL_MODE leaked into the install"
+[[ ! -e "$ROOT/elsewhere" && ! -L "$FAKE/.local/bin/altpaperd" ]] &&
+  cmp -s "$BUILD/altpaperd" "$FAKE/.local/bin/altpaperd" || fail "DESTDIR or CMAKE_INSTALL_MODE leaked into the install"
 
 # A damaged backup is refused before anything is touched.
 for damage in truncate flip added; do
@@ -167,7 +167,7 @@ for damage in truncate flip added; do
 members = tarfile.open(sys.argv[1]).getmembers()
 os.truncate(sys.argv[1], members[len(members) // 2].offset)' "$ARCHIVE" ;;
     flip) python3 -I -c 'import sys, tarfile
-member = [m for m in tarfile.open(sys.argv[1]).getmembers() if m.name.endswith("bin/anis-paperd")][0]
+member = [m for m in tarfile.open(sys.argv[1]).getmembers() if m.name.endswith("bin/altpaperd")][0]
 with open(sys.argv[1], "r+b") as f:
     f.seek(member.offset_data + 1000); b = f.read(1)[0]
     f.seek(member.offset_data + 1000); f.write(bytes([b ^ 1]))' "$ARCHIVE" ;;
@@ -179,14 +179,14 @@ done
 
 # A symlinked config directory (dotfiles) is restored through the link.
 fresh
-mv "$FAKE/.config/anispaper" "$ROOT/dotfiles"
-ln -s "$ROOT/dotfiles" "$FAKE/.config/anispaper"
+mv "$FAKE/.config/altpaper" "$ROOT/dotfiles"
+ln -s "$ROOT/dotfiles" "$FAKE/.config/altpaper"
 cp -p "$ROOT/dotfiles/wallpapers.json" "$ROOT/v2"
 ARCHIVE="$("$UPGRADE" backup "$BUILD")"
 install_ok
-echo '{"version":3}' >"$FAKE/.config/anispaper/wallpapers.json"
+echo '{"version":3}' >"$FAKE/.config/altpaper/wallpapers.json"
 "${ARCHIVE%/*}/live-upgrade.sh" rollback "$ARCHIVE" 2>/dev/null || fail "rollback with a symlinked config"
-[[ -L "$FAKE/.config/anispaper" ]] || fail "the config symlink was replaced"
+[[ -L "$FAKE/.config/altpaper" ]] || fail "the config symlink was replaced"
 cmp -s "$ROOT/v2" "$ROOT/dotfiles/wallpapers.json" || fail "a symlinked config was not restored"
 rm -rf "$ROOT/dotfiles"
 
@@ -197,10 +197,10 @@ chmod +x "$ROOT/shim/date"
 A1="$(PATH="$ROOT/shim:$PATH" "$UPGRADE" backup "$BUILD")"
 A2="$(PATH="$ROOT/shim:$PATH" "$UPGRADE" backup "$BUILD")" || fail "a second backup in the same second"
 [[ "$A1" != "$A2" ]] || fail "two backups share a directory"
-rm -rf "$FAKE/.local/share/anispaper/backups"
-chmod 000 "$FAKE/.config/anispaper/wallpapers.json"
+rm -rf "$FAKE/.local/share/altpaper/backups"
+chmod 000 "$FAKE/.config/altpaper/wallpapers.json"
 "$UPGRADE" backup "$BUILD" >/dev/null 2>&1 && fail "backed up an unreadable config"
-chmod 644 "$FAKE/.config/anispaper/wallpapers.json"
-[[ -z "$(ls -A "$FAKE/.local/share/anispaper/backups")" ]] || fail "a failed backup left a directory"
+chmod 644 "$FAKE/.config/altpaper/wallpapers.json"
+[[ -z "$(ls -A "$FAKE/.local/share/altpaper/backups")" ]] || fail "a failed backup left a directory"
 
 echo "live-upgrade attacks: ok"

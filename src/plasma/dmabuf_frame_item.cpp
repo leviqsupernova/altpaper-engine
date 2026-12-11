@@ -13,7 +13,7 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 
-namespace dmabuf = anispaper::dmabuf;
+namespace dmabuf = altpaper::dmabuf;
 
 namespace {
 
@@ -89,7 +89,7 @@ class RingNode final : public QSGSimpleTextureNode {
       const EGLImageKHR image = createImage(display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT,
                                             nullptr, attributes.data());
       if (image == EGL_NO_IMAGE_KHR) {
-        qWarning("anispaper: dmabuf import failed (EGL 0x%x)", eglGetError());
+        qWarning("altpaper: dmabuf import failed (EGL 0x%x)", eglGetError());
         ok = false;
         break;
       }
@@ -289,7 +289,7 @@ void DmabufFrameItem::setActive(bool active) {
 }
 
 void DmabufFrameItem::fail() {
-  qWarning("anispaper: zero-copy path unavailable, using shared memory");
+  qWarning("altpaper: zero-copy path unavailable, using shared memory");
   // Stay connected: it is how the daemon knows to keep producing CPU frames.
   reply(dmabuf::kFailed, {});
   failed_ = true;

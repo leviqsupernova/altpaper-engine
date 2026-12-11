@@ -29,8 +29,8 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "glew: %s\n", reinterpret_cast<const char*>(glewGetErrorString(glew)));
     if (!glGenFramebuffers) return 1;
 
-    anispaper::DmabufRing ring;
-    std::vector<anispaper::dmabuf::Buffer> buffers;
+    altpaper::DmabufRing ring;
+    std::vector<altpaper::dmabuf::Buffer> buffers;
     if (!ring.initialize(width, height, buffers)) {
         std::fprintf(stderr, "dmabuf export unavailable\n");
         return 2;
@@ -38,8 +38,8 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "exported %zu buffers fourcc=0x%x planes=%u modifier=0x%llx\n",
                  buffers.size(), buffers[0].info.fourcc, buffers[0].info.planes,
                  static_cast<unsigned long long>(buffers[0].info.modifier));
-    anispaper::dmabuf::Server server;
-    if (!server.listen(anispaper::dmabuf::socketPath(name))) return 1;
+    altpaper::dmabuf::Server server;
+    if (!server.listen(altpaper::dmabuf::socketPath(name))) return 1;
     server.setBuffers(std::move(buffers));
 
     const auto start = std::chrono::steady_clock::now();

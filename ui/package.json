@@ -1,12 +1,12 @@
 {
-  "name": "anispaper-ui-legacy",
+  "name": "altpaper-ui-legacy",
   "version": "0.1.0",
   "private": true,
-  "description": "Legacy Chromium control room. Retired — use anis-paper-ui.",
+  "description": "Legacy Chromium control room. Retired — use altpaper-ui.",
   "scripts": {
-    "dev": "node -e \"console.error('Electron UI retired. Launch anis-paper-ui instead.'); process.exit(1)\"",
-    "start": "node -e \"console.error('Electron UI retired. Launch anis-paper-ui instead.'); process.exit(1)\"",
-    "build": "node -e \"console.error('Electron UI retired. Build/install anis-paper-ui via CMake.'); process.exit(1)\"",
+    "dev": "node -e \"console.error('Electron UI retired. Launch altpaper-ui instead.'); process.exit(1)\"",
+    "start": "node -e \"console.error('Electron UI retired. Launch altpaper-ui instead.'); process.exit(1)\"",
+    "build": "node -e \"console.error('Electron UI retired. Build/install altpaper-ui via CMake.'); process.exit(1)\"",
     "typecheck": "node -e \"console.error('Electron UI retired.'); process.exit(1)\""
   }
 }

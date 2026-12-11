@@ -107,7 +107,7 @@ JSValue ScriptEngine::dynamicToJs (DynamicValue& value) const {
     }
 }
 
-// AnisPaper: a script's result is applied only when it fits the property's own
+// Altpaper Engine: a script's result is applied only when it fits the property's own
 // type; anything else keeps the value the layer already has.
 static void applyScriptResult (JSContext* ctx, JSValueConst result, DynamicValue& target, float degrees) {
     constexpr auto source = DynamicValue::UpdateSource::Script;
@@ -202,7 +202,7 @@ ScriptEngine::ScriptEngine (Wallpapers::CScene& scene, Media::MediaSource& media
 	sLog.exception ("ScriptEngine: Failed to create JS runtime");
     }
 
-    // AnisPaper: a script that loops forever must not freeze the wallpaper.
+    // Altpaper Engine: a script that loops forever must not freeze the wallpaper.
     JS_SetInterruptHandler (
 	this->m_runtime,
 	[] (JSRuntime*, void* opaque) -> int {
@@ -210,7 +210,7 @@ ScriptEngine::ScriptEngine (Wallpapers::CScene& scene, Media::MediaSource& media
 	},
 	this
     );
-    // AnisPaper: nor may one that keeps what it allocates take the machine's memory.
+    // Altpaper Engine: nor may one that keeps what it allocates take the machine's memory.
     JS_SetMemoryLimit (this->m_runtime, 256 * 1024 * 1024);
 
     // debug leaks on termination
@@ -678,7 +678,7 @@ void ScriptEngine::report (LoadedModule& module) {
     this->overran (module.overruns);
 }
 
-// AnisPaper: calls update(value) or init(value) and applies what it returns.
+// Altpaper Engine: calls update(value) or init(value) and applies what it returns.
 void ScriptEngine::run (LoadedModule& module, const char* hook) {
     JSContext* ctx = this->m_context;
     const JSValue function = JS_GetPropertyStr (ctx, module.module, hook);
@@ -719,7 +719,7 @@ void ScriptEngine::run (LoadedModule& module, const char* hook) {
 
     this->allow ();
     const JSValue result = JS_Call (ctx, function, module.module, 1, &arg);
-    // AnisPaper: false when the frame's budget was spent before this script ran
+    // Altpaper Engine: false when the frame's budget was spent before this script ran
     const bool inTime = std::chrono::steady_clock::now () <= this->m_deadline;
     this->leave ();
 
@@ -731,7 +731,7 @@ void ScriptEngine::run (LoadedModule& module, const char* hook) {
 	    applyScriptResult (ctx, result, *mirror, module.degrees);
 	}
 	if (inTime) {
-	    this->overran (module.overruns); // AnisPaper: a result's getters run script code too
+	    this->overran (module.overruns); // Altpaper Engine: a result's getters run script code too
 	}
     }
 
@@ -759,7 +759,7 @@ void ScriptEngine::queueScript (
     }
 
     JSContext* ctx = this->m_context;
-    // AnisPaper: set here, not in the constructor: the scene has no size yet there
+    // Altpaper Engine: set here, not in the constructor: the scene has no size yet there
     if (this->m_scriptModules.empty ()) {
 	const std::string size = std::to_string (this->m_scene.getWidth ()) + ", " + std::to_string (this->m_scene.getHeight ());
 	const std::string setup = "engine.isScreensaver = () => false;"
@@ -768,7 +768,7 @@ void ScriptEngine::queueScript (
 	JS_FreeValue (ctx, JS_Eval (ctx, setup.c_str (), setup.size (), "<scene-size>", JS_EVAL_TYPE_GLOBAL));
     }
 
-    // AnisPaper: evaluating a module yields a promise, not its exports, so
+    // Altpaper Engine: evaluating a module yields a promise, not its exports, so
     // compile first and take the namespace of the module itself.
     const JSValue compiled = JS_Eval (
 	ctx, source->c_str (), source->size (), key.c_str (), JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY
@@ -817,7 +817,7 @@ void ScriptEngine::queueScript (
 }
 
 void ScriptEngine::tick () {
-    // AnisPaper: past this, every call is interrupted and counts as an overrun, so
+    // Altpaper Engine: past this, every call is interrupted and counts as an overrun, so
     // a thousand runaway timers or scripts are dropped within three frames
     this->m_frameEnd = std::chrono::steady_clock::now () + std::chrono::milliseconds (200);
     // run intervals

@@ -15,7 +15,7 @@ executable = str(BINARY)
 # Build trees may live on filesystems without exec bits (e.g. NTFS mounts).
 # Copy the helper binary to a temp dir and give it the executable bit there.
 if not os.access(executable, os.X_OK):
-    with tempfile.TemporaryDirectory(prefix="anispaper-test-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="altpaper-test-") as tmp:
         copied = pathlib.Path(tmp) / BINARY.name
         shutil.copy2(executable, copied)
         copied.chmod(copied.stat().st_mode | stat.S_IXUSR)

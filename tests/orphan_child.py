@@ -49,13 +49,13 @@ def orphan_survives(binary, kind, source):
 
 def main():
     if len(sys.argv) != 2:
-        print("usage: orphan_child.py /path/to/anis-paperd", file=sys.stderr)
+        print("usage: orphan_child.py /path/to/altpaperd", file=sys.stderr)
         return 1
     if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")) or not shutil.which("ffmpeg"):
         print("orphan_child: SKIP needs a graphical session and ffmpeg")
         return 77
     failed = 0
-    with tempfile.TemporaryDirectory(prefix="anispaper-orphan-") as directory:
+    with tempfile.TemporaryDirectory(prefix="altpaper-orphan-") as directory:
         video = pathlib.Path(directory) / "clip.mp4"
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
                         "testsrc=size=320x240:rate=30:duration=2", "-pix_fmt", "yuv420p",

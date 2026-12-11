@@ -15,7 +15,7 @@ import unittest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-HELPER = REPO_ROOT / "tools" / "sddm" / "anispaper-sddm-install"
+HELPER = REPO_ROOT / "tools" / "sddm" / "altpaper-sddm-install"
 
 
 def run_helper(*arguments: str) -> subprocess.CompletedProcess[str]:
@@ -47,8 +47,8 @@ class SddmHelperValidationTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_validate_accepts_a_regular_theme(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="anispaper-sddm-test-") as tmp:
-            stage = Path(tmp) / "anis-star"
+        with tempfile.TemporaryDirectory(prefix="altpaper-sddm-test-") as tmp:
+            stage = Path(tmp) / "altpaper"
             write_valid_theme(stage)
 
             result = run_helper("--validate", str(stage))
@@ -57,8 +57,8 @@ class SddmHelperValidationTest(unittest.TestCase):
             self.assertIn("valid staged SDDM theme", result.stdout)
 
     def test_validate_rejects_missing_required_file(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="anispaper-sddm-test-") as tmp:
-            stage = Path(tmp) / "anis-star"
+        with tempfile.TemporaryDirectory(prefix="altpaper-sddm-test-") as tmp:
+            stage = Path(tmp) / "altpaper"
             write_valid_theme(stage)
             (stage / "background.png").unlink()
 
@@ -68,8 +68,8 @@ class SddmHelperValidationTest(unittest.TestCase):
             self.assertIn("background.png", result.stderr)
 
     def test_validate_rejects_symlinked_content(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="anispaper-sddm-test-") as tmp:
-            stage = Path(tmp) / "anis-star"
+        with tempfile.TemporaryDirectory(prefix="altpaper-sddm-test-") as tmp:
+            stage = Path(tmp) / "altpaper"
             write_valid_theme(stage)
             (stage / "linked-background").symlink_to(stage / "background.png")
 
@@ -79,9 +79,9 @@ class SddmHelperValidationTest(unittest.TestCase):
             self.assertIn("symlink", result.stderr)
 
     def test_validate_rejects_a_symlinked_theme_root(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="anispaper-sddm-test-") as tmp:
-            actual_stage = Path(tmp) / "actual-anis-star"
-            stage_link = Path(tmp) / "anis-star"
+        with tempfile.TemporaryDirectory(prefix="altpaper-sddm-test-") as tmp:
+            actual_stage = Path(tmp) / "actual-altpaper"
+            stage_link = Path(tmp) / "altpaper"
             write_valid_theme(actual_stage)
             stage_link.symlink_to(actual_stage, target_is_directory=True)
 
@@ -91,8 +91,8 @@ class SddmHelperValidationTest(unittest.TestCase):
             self.assertIn("not a symlink", result.stderr)
 
     def test_validate_rejects_special_file(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="anispaper-sddm-test-") as tmp:
-            stage = Path(tmp) / "anis-star"
+        with tempfile.TemporaryDirectory(prefix="altpaper-sddm-test-") as tmp:
+            stage = Path(tmp) / "altpaper"
             write_valid_theme(stage)
             os.mkfifo(stage / "unexpected.pipe")
 
@@ -102,8 +102,8 @@ class SddmHelperValidationTest(unittest.TestCase):
             self.assertIn("non-regular file", result.stderr)
 
     def test_validate_rejects_hard_linked_file(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="anispaper-sddm-test-") as tmp:
-            stage = Path(tmp) / "anis-star"
+        with tempfile.TemporaryDirectory(prefix="altpaper-sddm-test-") as tmp:
+            stage = Path(tmp) / "altpaper"
             write_valid_theme(stage)
             os.link(stage / "background.png", stage / "background-copy.png")
 
@@ -131,8 +131,8 @@ class SddmHelperValidationTest(unittest.TestCase):
         self.assertLess(reclaim, snapshot_validation)
 
     def test_normal_mode_requires_pkexec_context_before_any_write(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="anispaper-sddm-test-") as tmp:
-            stage = Path(tmp) / "anis-star"
+        with tempfile.TemporaryDirectory(prefix="altpaper-sddm-test-") as tmp:
+            stage = Path(tmp) / "altpaper"
             write_valid_theme(stage)
             environment = os.environ.copy()
             environment.pop("PKEXEC_UID", None)

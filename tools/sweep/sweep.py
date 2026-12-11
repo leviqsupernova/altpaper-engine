@@ -116,13 +116,13 @@ class Daemon:
         env["WAYLAND_DISPLAY"] = str(pathlib.Path(os.environ["XDG_RUNTIME_DIR"]) / wayland)
         env.update({"DBUS_SESSION_BUS_ADDRESS": self.bus.stdout.readline().strip(),
                     "XDG_SESSION_TYPE": "wayland",
-                    "ANISPAPER_TEST_OUTPUT_SIZE": "1920x1080",
-                    "ANISPAPER_STEAM_VDF": str(STEAM / "libraryfolders.vdf"),
-                    "ANISPAPER_WE_ASSETS": str(STEAM / "common/wallpaper_engine/assets")})
-        socket_path = pathlib.Path(env["XDG_RUNTIME_DIR"]) / "anispaper.sock"
+                    "ALTPAPER_TEST_OUTPUT_SIZE": "1920x1080",
+                    "ALTPAPER_STEAM_VDF": str(STEAM / "libraryfolders.vdf"),
+                    "ALTPAPER_WE_ASSETS": str(STEAM / "common/wallpaper_engine/assets")})
+        socket_path = pathlib.Path(env["XDG_RUNTIME_DIR"]) / "altpaper.sock"
         socket_path.unlink(missing_ok=True)
         with open(self.log_path, "ab") as log:
-            self.process = subprocess.Popen([str(build / "anis-paperd")], env=env,
+            self.process = subprocess.Popen([str(build / "altpaperd")], env=env,
                                             stdout=log, stderr=log)
         deadline = time.monotonic() + 10
         while not socket_path.exists():

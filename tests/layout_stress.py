@@ -3,7 +3,7 @@
 wallpaper): a disposable daemon with made-up screens that a test can unplug.
 
     python3 tests/layout_stress.py [wallpaper-id]
-    ANISPAPER_SCENE_NO_DMABUF=1   the shared-memory fallback
+    ALTPAPER_SCENE_NO_DMABUF=1   the shared-memory fallback
 
 Mode switches with a wallpaper running (leaked fds, /dev/shm objects, child
 processes), a renderer crash in span, screens unplugged and plugged back, apply
@@ -12,12 +12,12 @@ import base64, glob, hashlib, io, json, os, shutil, signal, socket, subprocess, 
 from PIL import Image, ImageStat
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LIVE = subprocess.run(["systemctl", "--user", "show", "anispaper.service", "-p", "MainPID", "--value"],
+LIVE = subprocess.run(["systemctl", "--user", "show", "altpaper.service", "-p", "MainPID", "--value"],
                       capture_output=True, text=True).stdout.strip()
 if "STRESS_BUS" not in os.environ:
     # A private bus without service files, as in layout_e2e.py: the disposable
     # daemon must not meet the live one on the session bus.
-    with tempfile.TemporaryDirectory(prefix="anis-bus-") as d:
+    with tempfile.TemporaryDirectory(prefix="altp-bus-") as d:
         with open(d + "/bus.conf", "w") as f:
             f.write('<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth>'
                     '<policy context="default"><allow send_destination="*"/><allow eavesdrop="true"/>'
@@ -27,14 +27,14 @@ if "STRESS_BUS" not in os.environ:
                                 env=dict(os.environ, STRESS_BUS="1", STRESS_LIVE=LIVE), timeout=1500).returncode)
 LIVE = os.environ["STRESS_LIVE"]
 WALL = sys.argv[1] if len(sys.argv) > 1 else "steam:1087876683"
-rt = tempfile.mkdtemp(prefix="anis-stress-", dir="/tmp"); os.chmod(rt, 0o700)
+rt = tempfile.mkdtemp(prefix="altp-stress-", dir="/tmp"); os.chmod(rt, 0o700)
 cfg = rt + "/config"; os.makedirs(cfg)
 # bridgeShmName(): a private runtime dir gets its own names in machine-wide /dev/shm.
-BRIDGES = "anispaper-" + hashlib.md5(rt.encode()).hexdigest()[:8] + "-"
+BRIDGES = "altpaper-" + hashlib.md5(rt.encode()).hexdigest()[:8] + "-"
 screens_file = rt + "/screens"
 TWO = "STRESS-A:2560x1440+0+0,STRESS-B:1920x1080+2560+0"
 env = dict(os.environ, XDG_RUNTIME_DIR=rt, XDG_CONFIG_HOME=cfg, QT_QPA_PLATFORM="offscreen",
-           ANISPAPER_SESSION_TYPE="x11", ANISPAPER_TEST_OUTPUTS="@" + screens_file)
+           ALTPAPER_SESSION_TYPE="x11", ALTPAPER_TEST_OUTPUTS="@" + screens_file)
 env.pop("WAYLAND_DISPLAY", None)
 daemon = None
 failed = []
@@ -53,7 +53,7 @@ class Rpc:
     def __init__(self):
         self.s = socket.socket(socket.AF_UNIX)
         for _ in range(300):
-            try: self.s.connect(rt + "/anispaper.sock"); break
+            try: self.s.connect(rt + "/altpaper.sock"); break
             except OSError: time.sleep(.05)
         self.s.settimeout(60); self.b = b""; self.n = 0
 
@@ -68,7 +68,7 @@ class Rpc:
 
 def start():
     global daemon
-    daemon = subprocess.Popen([REPO + "/build/anis-paperd"], env=env, stdout=open(rt + "/daemon.log", "a"),
+    daemon = subprocess.Popen([REPO + "/build/altpaperd"], env=env, stdout=open(rt + "/daemon.log", "a"),
                               stderr=subprocess.STDOUT)
     r = Rpc()
     for _ in range(150):
@@ -101,7 +101,7 @@ def descendants(pid):
 def snapshot():
     kids = descendants(daemon.pid)
     shm = sorted(n for n in os.listdir("/dev/shm") if n.startswith(BRIDGES)
-                 or any(n == f"anispaper-scene-{pid}" for pid, _ in kids))
+                 or any(n == f"altpaper-scene-{pid}" for pid, _ in kids))
     return {"children": len(kids), "zombies": sum(s == "Z" for _, s in kids),
             "fds": len(os.listdir(f"/proc/{daemon.pid}/fd")), "shm": shm}
 
@@ -189,18 +189,18 @@ try:
     for name in ("STRESS-A", "STRESS-B"):
         check(f"{name} shows a picture after the crash", brightness(r, name) >= 2)
     time.sleep(1)
-    check("no shm left by the dead renderer", not os.path.exists(f"/dev/shm/anispaper-scene-{old}"))
+    check("no shm left by the dead renderer", not os.path.exists(f"/dev/shm/altpaper-scene-{old}"))
 
     # ---- screens unplugged and plugged back in span ----
     pid = renderers(r)["*"]["pid"]
     screens("STRESS-A:2560x1440+0+0")
     time.sleep(4)  # the layout follows screens every 3 s
-    views = json.load(open(rt + "/anispaper-layout.json"))["outputs"]
+    views = json.load(open(rt + "/altpaper-layout.json"))["outputs"]
     check("unplugged screen leaves the view file", sorted(views) == ["STRESS-A"] and views["STRESS-A"]["frame"] == [0, 0, 2560, 1440], views)
     check("span over one screen still draws", wait_frames(r, "*") and brightness(r, "STRESS-A") >= 2)
     screens(TWO)
     time.sleep(4)
-    views = json.load(open(rt + "/anispaper-layout.json"))["outputs"]
+    views = json.load(open(rt + "/altpaper-layout.json"))["outputs"]
     check("plugged back: both views, span frame", views.get("STRESS-B", {}).get("frame") == [-2560, 0, 4480, 1440], views)
     check("plugged back: draws on both", wait_frames(r, "*") and brightness(r, "STRESS-B") >= 2)
     screens("")
@@ -223,7 +223,7 @@ try:
     # ---- daemon restart restores mode, placement, wallpaper ----
     r.call("layout.set", {"mode": "span", "placement": {"span": {"fit": "fit", "ox": -0.5}}})
     stop_daemon()
-    state = json.load(open(cfg + "/anispaper/wallpapers.json"))
+    state = json.load(open(cfg + "/altpaper/wallpapers.json"))
     check("state file version 3", state["version"] == 3 and state["mode"] == "span" and state["outputs"].get("*") == WALL, state)
     r = start()
     time.sleep(3)
@@ -242,7 +242,7 @@ try:
             static = item["id"]; break
     stop_daemon()
     if static:
-        with open(cfg + "/anispaper/wallpapers.json", "w") as f:
+        with open(cfg + "/altpaper/wallpapers.json", "w") as f:
             json.dump({"version": 3, "mode": "separate", "outputs": {"*": static}}, f)
         r = start()
         reply = r.call("layout.set", {"mode": "clone"})

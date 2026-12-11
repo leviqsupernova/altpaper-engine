@@ -246,7 +246,7 @@ class RpcClient : public QObject {
   bool online_ = false;
   bool applying_ = false;
   bool bootstrapping_ = false;
-  QString statusLine_ = QStringLiteral("Buscando anis-paperd…");
+  QString statusLine_ = QStringLiteral("Buscando altpaperd…");
   QString toast_;
   QString selectedId_;
   QString selectedOutput_;

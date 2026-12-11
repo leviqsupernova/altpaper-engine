@@ -2,7 +2,7 @@
 """F1 end-to-end fixture. Exit 77 only when this host forbids AF_UNIX bind."""
 import json, os, shutil, socket, subprocess, sys, tempfile, time
 
-daemon=sys.argv[1]; root=tempfile.mkdtemp(prefix="anispaper-f1-",dir="/tmp")
+daemon=sys.argv[1]; root=tempfile.mkdtemp(prefix="altpaper-f1-",dir="/tmp")
 runtime,config=root+"/runtime",root+"/config"; os.makedirs(runtime); os.makedirs(config)
 lib1,lib2,lib3,lib4,alias=root+"/one",root+"/two",root+"/three",root+"/four",root+"/one-alias"; vdf=root+"/libraryfolders.vdf"; vdf_alias=root+"/libraryfolders-alias.vdf"; include_third=False; include_fourth=False
 def touch(path): os.makedirs(os.path.dirname(path),exist_ok=True); open(path,"ab").close()
@@ -37,11 +37,11 @@ bad=project(lib1,"15",{"title":"External link","file":"link.webm"});os.symlink(o
 bad=project(lib1,"16",{"title":"Broken link","file":"link.webm"});os.symlink(root+"/does-not-exist",bad+"/link.webm")
 bad=project(lib1,"17",{"title":"External parent","file":"parent/missing.webm"});os.symlink(root,bad+"/parent")
 marker=runtime+"/watch-arm.marker"
-env=os.environ|{"XDG_RUNTIME_DIR":runtime,"XDG_CONFIG_HOME":config,"ANISPAPER_STEAM_VDF":vdf,"ANISPAPER_TEST_EXTRA_VDF":vdf_alias,"ANISPAPER_TEST_DELAY_BEFORE_WATCH_MS":"500","ANISPAPER_TEST_WATCH_ARM_MARKER":marker,"ANISPAPER_TEST_FAIL_SAVE_ONCE":"1"}
-run=root+"/anis-paperd";shutil.copy2(daemon,run);os.chmod(run,0o700)
+env=os.environ|{"XDG_RUNTIME_DIR":runtime,"XDG_CONFIG_HOME":config,"ALTPAPER_STEAM_VDF":vdf,"ALTPAPER_TEST_EXTRA_VDF":vdf_alias,"ALTPAPER_TEST_DELAY_BEFORE_WATCH_MS":"500","ALTPAPER_TEST_WATCH_ARM_MARKER":marker,"ALTPAPER_TEST_FAIL_SAVE_ONCE":"1"}
+run=root+"/altpaperd";shutil.copy2(daemon,run);os.chmod(run,0o700)
 p=None
 class Rpc:
- def __init__(self): self.s=socket.socket(socket.AF_UNIX);self.s.connect(runtime+"/anispaper.sock");self.s.settimeout(2);self.buf=b""
+ def __init__(self): self.s=socket.socket(socket.AF_UNIX);self.s.connect(runtime+"/altpaper.sock");self.s.settimeout(2);self.buf=b""
  def line(self):
   while b"\n" not in self.buf:self.buf+=self.s.recv(65536)
   line,self.buf=self.buf.split(b"\n",1);return json.loads(line)
@@ -83,8 +83,8 @@ def wait_stable(r, seconds=5, window=1):
 try:
  p=subprocess.Popen([run],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
  end=time.monotonic()+3
- while not os.path.exists(runtime+"/anispaper.sock") and time.monotonic()<end:time.sleep(.02)
- if not os.path.exists(runtime+"/anispaper.sock"):
+ while not os.path.exists(runtime+"/altpaper.sock") and time.monotonic()<end:time.sleep(.02)
+ if not os.path.exists(runtime+"/altpaper.sock"):
   out,err=p.communicate(timeout=1);detail=(out+err).decode(errors="replace")
   if "Unknown error 1" in detail: print("f1_integration: skipped (sandbox forbids AF_UNIX bind)");sys.exit(77)
   raise AssertionError("socket startup: "+detail)

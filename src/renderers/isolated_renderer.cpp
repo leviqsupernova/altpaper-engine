@@ -65,7 +65,7 @@ void refreshSceneSessionEnvironment(QProcessEnvironment &environment) {
   }
   const QString runtime = environment.value(QStringLiteral("XDG_RUNTIME_DIR"));
   if (runtime.isEmpty() || manager.value(QStringLiteral("XDG_RUNTIME_DIR")) != runtime) return;
-  const QString sessionType = environment.value(QStringLiteral("ANISPAPER_SESSION_TYPE"),
+  const QString sessionType = environment.value(QStringLiteral("ALTPAPER_SESSION_TYPE"),
                                                 environment.value(QStringLiteral("XDG_SESSION_TYPE")));
   for (const QString &key : {QStringLiteral("XDG_SESSION_ID"), QStringLiteral("WAYLAND_DISPLAY")}) {
     if (!environment.value(key).isEmpty() && environment.value(key) != manager.value(key)) return;
@@ -77,12 +77,12 @@ void refreshSceneSessionEnvironment(QProcessEnvironment &environment) {
   if (!usableAuth) environment.insert(QStringLiteral("XAUTHORITY"), manager.value(QStringLiteral("XAUTHORITY")));
 }
 
-// ANISPAPER_PROFILE=1 enables parent-side frame pipeline profiling: parse,
+// ALTPAPER_PROFILE=1 enables parent-side frame pipeline profiling: parse,
 // base64 decode and JPEG decode costs (JPEG workers) or the shm copy cost
 // (scene binary transport) plus the observed inter-frame period.
 // Reports to stderr every 120 frames.
 struct ParentProfiler {
-  bool enabled = qEnvironmentVariableIsSet("ANISPAPER_PROFILE");
+  bool enabled = qEnvironmentVariableIsSet("ALTPAPER_PROFILE");
   QElapsedTimer clock;
   qint64 lastTickMs = -1;
   QVector<double> periodMs, parseMs, b64Ms, decodeMs, shmCopyMs;
@@ -191,7 +191,7 @@ bool IsolatedRenderer::start(QString *error) {
     if (physical.width() >= 64 && physical.width() <= 3840 &&
         physical.height() >= 64 && physical.height() <= 2160) {
       if (physical.width() != spec_.width || physical.height() != spec_.height) {
-        qInfo().noquote() << "anispaper isolated-renderer: physical"
+        qInfo().noquote() << "altpaper isolated-renderer: physical"
                           << physical.width() << "x" << physical.height()
                           << "overrides spec" << spec_.width << "x" << spec_.height
                           << "on" << spec_.output;
@@ -216,11 +216,11 @@ bool IsolatedRenderer::start(QString *error) {
                           ? spec_.root
                           : QFileInfo(spec_.file).absolutePath();
     const QString engineOverride =
-        qEnvironmentVariable("ANISPAPER_SCENE_ENGINE_BIN");
+        qEnvironmentVariable("ALTPAPER_SCENE_ENGINE_BIN");
     sceneEnginePath_ = !engineOverride.isEmpty()
                            ? engineOverride
                            : QCoreApplication::applicationDirPath() +
-                                 QStringLiteral("/anis-paper-scene-engine");
+                                 QStringLiteral("/altpaper-scene-engine");
     if (sceneProjectDir.isEmpty() || !QFileInfo(sceneEnginePath_).isFile()) {
       if (error) {
         *error = QStringLiteral("renderer unavailable");
@@ -241,7 +241,7 @@ bool IsolatedRenderer::start(QString *error) {
   const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
   const QString renderScaleMarker = runtimeDir.isEmpty()
       ? QString()
-      : runtimeDir + QStringLiteral("/anispaper-scene-render-scale");
+      : runtimeDir + QStringLiteral("/altpaper-scene-render-scale");
   double sceneRenderScale = 1.0;
   if (isScene && !renderScaleMarker.isEmpty()) {
     QFile marker(renderScaleMarker);
@@ -302,7 +302,7 @@ bool IsolatedRenderer::start(QString *error) {
                  QStringLiteral("_"));
     if (safe.isEmpty()) safe = QStringLiteral("default");
     const QString path =
-        runtime + QStringLiteral("/anispaper-props-") + safe + QStringLiteral(".json");
+        runtime + QStringLiteral("/altpaper-props-") + safe + QStringLiteral(".json");
     QDir().mkpath(runtime);
     QSaveFile file(path);
     if (file.open(QIODevice::WriteOnly) &&
@@ -318,14 +318,14 @@ bool IsolatedRenderer::start(QString *error) {
   // OpenGL context that libmpv needs.  A user service often lacks
   // WAYLAND_DISPLAY, so reproduce F1's safe runtime-dir discovery first.
   const QString forcedRuntime =
-      env.value(QStringLiteral("ANISPAPER_RENDERER_RUNTIME_DIR"));
+      env.value(QStringLiteral("ALTPAPER_RENDERER_RUNTIME_DIR"));
   if (!forcedRuntime.isEmpty()) {
     // A temporary daemon fixture can own its JSON-RPC socket in /tmp while its
     // isolated GUI worker still needs the real user runtime directory to
     // resolve a relative WAYLAND_DISPLAY name.
     env.insert(QStringLiteral("XDG_RUNTIME_DIR"), forcedRuntime);
   }
-  const QString selectedSession = env.value(QStringLiteral("ANISPAPER_SESSION_TYPE"),
+  const QString selectedSession = env.value(QStringLiteral("ALTPAPER_SESSION_TYPE"),
                                             env.value(QStringLiteral("XDG_SESSION_TYPE")));
   if (selectedSession != QStringLiteral("x11") &&
       !env.contains(QStringLiteral("WAYLAND_DISPLAY"))) {
@@ -353,16 +353,16 @@ bool IsolatedRenderer::start(QString *error) {
     env.insert(QStringLiteral("XDG_SESSION_TYPE"), QStringLiteral("x11"));
     // Fullscreen geometry is not evidence of a game.  The daemon's
     // evidence-based Gaming Mode owns pause/resume for all renderer types.
-    env.insert(QStringLiteral("ANISPAPER_SCENE_NO_FULLSCREEN_PAUSE"), QStringLiteral("1"));
+    env.insert(QStringLiteral("ALTPAPER_SCENE_NO_FULLSCREEN_PAUSE"), QStringLiteral("1"));
     const QString actualRuntime = env.value(QStringLiteral("XDG_RUNTIME_DIR"));
     if (!actualRuntime.isEmpty() &&
-        QFileInfo::exists(actualRuntime + QStringLiteral("/anispaper-scene-profile"))) {
-      env.insert(QStringLiteral("ANISPAPER_SCENE_PROFILE"), QStringLiteral("1"));
+        QFileInfo::exists(actualRuntime + QStringLiteral("/altpaper-scene-profile"))) {
+      env.insert(QStringLiteral("ALTPAPER_SCENE_PROFILE"), QStringLiteral("1"));
     } else {
-      env.remove(QStringLiteral("ANISPAPER_SCENE_PROFILE"));
+      env.remove(QStringLiteral("ALTPAPER_SCENE_PROFILE"));
     }
     if (sceneRenderScale < 1.0) {
-      qInfo().noquote() << "ANISPAPER_SCENE_RENDER_SCALE"
+      qInfo().noquote() << "ALTPAPER_SCENE_RENDER_SCALE"
                         << "output=" + spec_.output
                         << "scale=" + QString::number(sceneRenderScale, 'f', 2)
                         << "render=" + QString::number(childWidth) + "x" +
@@ -374,7 +374,7 @@ bool IsolatedRenderer::start(QString *error) {
   // Use a dedicated Pulse/PipeWire client name so stream-restore does not
   // reuse an old "mpv muted at 0%" session from a previous wallpaper.
   env.insert(QStringLiteral("PULSE_PROP_application.name"),
-             QStringLiteral("AnisPaper"));
+             QStringLiteral("Altpaper Engine"));
   env.insert(QStringLiteral("PULSE_PROP_media.role"), QStringLiteral("music"));
   // The scene engine child renders through a hidden GLFW X11 window (XWayland
   // in a Wayland session). A guessed :0 can target a different server or fail
@@ -668,7 +668,7 @@ void IsolatedRenderer::parseLine(const QByteArray &line) {
       const QByteArray runtime = process_.processEnvironment()
                                      .value(QStringLiteral("XDG_RUNTIME_DIR"))
                                      .toLocal8Bit();
-      relay_->setProducer(QString::fromStdString(anispaper::dmabuf::socketPath(
+      relay_->setProducer(QString::fromStdString(altpaper::dmabuf::socketPath(
           "producer-" + std::to_string(childPid_), runtime.constData())));
     }
     return;
@@ -804,9 +804,9 @@ void IsolatedRenderer::closeSceneTransport() {
   // object would remain in /dev/shm and accumulate roughly 24 MiB per 1080p
   // crash.  Only unlink the names from our own scene namespace; a malformed
   // child message must never make the daemon remove an unrelated shm object.
-  if (sceneTransportName_.startsWith(QStringLiteral("/anispaper-scene-"))) {
+  if (sceneTransportName_.startsWith(QStringLiteral("/altpaper-scene-"))) {
     const QString suffix = sceneTransportName_.mid(
-        QStringLiteral("/anispaper-scene-").size());
+        QStringLiteral("/altpaper-scene-").size());
     bool numeric = !suffix.isEmpty();
     for (const QChar ch : suffix) {
       numeric = numeric && ch >= QLatin1Char('0') && ch <= QLatin1Char('9');

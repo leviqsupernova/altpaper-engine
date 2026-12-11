@@ -1,4 +1,4 @@
-# AnisPaper F0 — probe del sistema
+# Altpaper Engine F0 — probe del sistema
 
 Fecha de ejecución: 2026-08-09 (sesión local). Este memo es el límite de
 evidencia para F0: no extrapola el resultado a otros monitores, usuarios ni
@@ -40,7 +40,7 @@ implementó bridge, daemon, plugin Plasma, renderer, UI o instalación en F0.
 
 ## Scaffold reutilizable
 
-El único binario F0 previsto es `anispaper-layer-shell-probe`. Es C++20 y usa
+El único binario F0 previsto es `altpaper-layer-shell-probe`. Es C++20 y usa
 `wayland-client`; CMake genera el cliente para el protocolo vendorizado
 `wlr-layer-shell-unstable-v1.xml` con `wayland-scanner`.
 
@@ -50,9 +50,9 @@ Cuando el socket sea accesible, el binario:
 2. Admite `--output NAME` y enumera los outputs disponibles; sin esa opción deja
    que el compositor seleccione el destino.
 3. Crea una `wl_surface` de capa `background`, anclada a los cuatro bordes,
-   sin interactividad de teclado, y pinta un fondo ANIS STAR con `F0 RUN` y un
+   sin interactividad de teclado, y pinta un fondo azul oscuro con `F0 RUN` y un
    run-ID único y legible.
-4. Registra líneas `ANISPAPER_PROBE event=...`, tiene timeout finito
+4. Registra líneas `ALTPAPER_PROBE event=...`, tiene timeout finito
    (`--timeout-ms`, 100–60000 ms) y destruye todos los objetos Wayland al salir.
 
 El script no destructivo `tools/probe/inventory.py` hace inventario sin ejecutar
@@ -107,7 +107,7 @@ python3 tools/probe/inventory.py
 Resultado del preflight dentro del sandbox (no sustituye la prueba real):
 
 ```text
-ANISPAPER_F0_INVENTORY version=1
+ALTPAPER_F0_INVENTORY version=1
 session.type=wayland
 session.desktop=KDE
 session.kwin_wayland.output=kwin 6.7.4
@@ -142,18 +142,18 @@ wayland-scanner client-header src/probe/protocols/wlr-layer-shell-unstable-v1.xm
 wayland-scanner private-code src/probe/protocols/wlr-layer-shell-unstable-v1.xml /tmp/wlr-layer-shell-unstable-v1-protocol.c
 cc -I/tmp $(pkg-config --cflags wayland-client) -c /tmp/wlr-layer-shell-unstable-v1-protocol.c -o /tmp/wlr-layer-shell-unstable-v1-protocol.o
 cc $(pkg-config --cflags wayland-client) -c src/probe/protocols/xdg-popup-stub.c -o /tmp/xdg-popup-stub.o
-c++ -std=c++20 -Wall -Wextra -Wpedantic -I/tmp src/probe/main.cpp /tmp/wlr-layer-shell-unstable-v1-protocol.o /tmp/xdg-popup-stub.o $(pkg-config --cflags --libs wayland-client) -o /tmp/anispaper-layer-shell-probe
-/tmp/anispaper-layer-shell-probe --help
-/tmp/anispaper-layer-shell-probe --timeout-ms 1000
+c++ -std=c++20 -Wall -Wextra -Wpedantic -I/tmp src/probe/main.cpp /tmp/wlr-layer-shell-unstable-v1-protocol.o /tmp/xdg-popup-stub.o $(pkg-config --cflags --libs wayland-client) -o /tmp/altpaper-layer-shell-probe
+/tmp/altpaper-layer-shell-probe --help
+/tmp/altpaper-layer-shell-probe --timeout-ms 1000
 ```
 
 Resultado:
 
 ```text
-Usage: /tmp/anispaper-layer-shell-probe [--output NAME] [--timeout-ms N]
+Usage: /tmp/altpaper-layer-shell-probe [--output NAME] [--timeout-ms N]
 Creates one zwlr_layer_shell_v1 background surface with a visible F0 run ID.
-ANISPAPER_PROBE event=start run_id=19FE4A694E2-2 timeout_ms=1000 requested_output=auto
-ANISPAPER_PROBE event=connect status=failed errno=1 message=Operation_not_permitted
+ALTPAPER_PROBE event=start run_id=19FE4A694E2-2 timeout_ms=1000 requested_output=auto
+ALTPAPER_PROBE event=connect status=failed errno=1 message=Operation_not_permitted
 ```
 
 El ID es por ejecución y por ello cambia en futuras pruebas. Ese intento fue
@@ -168,14 +168,14 @@ de esa ejecución sí pudo consultar Wayland (`session.wayland_info.status=ok`).
 El log completo se conserva en `layer-shell.txt`; sus líneas relevantes son:
 
 ```text
-ANISPAPER_PROBE event=start run_id=19FE4ABC97B-3C25D timeout_ms=8000 requested_output=auto
-ANISPAPER_PROBE event=connect status=ok
-ANISPAPER_PROBE event=global protocol=zwlr_layer_shell_v1 status=advertised version=5
-ANISPAPER_PROBE event=output status=available name=HDMI-A-1
-ANISPAPER_PROBE event=output status=available name=DP-2
-ANISPAPER_PROBE event=surface status=requested layer=background protocol_version=4 run_id=19FE4ABC97B-3C25D
-ANISPAPER_PROBE event=surface status=configured layer=background width=1422 height=754 run_id=19FE4ABC97B-3C25D
-ANISPAPER_PROBE event=finish status=timeout_clean configured=1 run_id=19FE4ABC97B-3C25D
+ALTPAPER_PROBE event=start run_id=19FE4ABC97B-3C25D timeout_ms=8000 requested_output=auto
+ALTPAPER_PROBE event=connect status=ok
+ALTPAPER_PROBE event=global protocol=zwlr_layer_shell_v1 status=advertised version=5
+ALTPAPER_PROBE event=output status=available name=HDMI-A-1
+ALTPAPER_PROBE event=output status=available name=DP-2
+ALTPAPER_PROBE event=surface status=requested layer=background protocol_version=4 run_id=19FE4ABC97B-3C25D
+ALTPAPER_PROBE event=surface status=configured layer=background width=1422 height=754 run_id=19FE4ABC97B-3C25D
+ALTPAPER_PROBE event=finish status=timeout_clean configured=1 run_id=19FE4ABC97B-3C25D
 ```
 
 Esto verifica acceso al compositor, anuncio de protocolo y entrega de
@@ -209,7 +209,7 @@ instalado, ejecutar:
 
 ```sh
 cmake -S . -B build/f0 && cmake --build build/f0
-bash tools/probe/run-f0.sh --binary build/f0/anispaper-layer-shell-probe --timeout-ms 8000 --capture spectacle
+bash tools/probe/run-f0.sh --binary build/f0/altpaper-layer-shell-probe --timeout-ms 8000 --capture spectacle
 ```
 
 El script guarda `inventory.txt`, `layer-shell.txt` y, si la captura tiene

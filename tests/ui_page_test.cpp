@@ -35,7 +35,7 @@
 static const QString evil =
     QStringLiteral("<img src=x onerror=\"window.pwned=1\"><b>Bad</b> & \"title\"");
 
-// Answers like anis-paperd; `full` adds the methods and keys of the UI contract.
+// Answers like altpaperd; `full` adds the methods and keys of the UI contract.
 class FakeDaemon : public QLocalServer {
  public:
   bool full = false;
@@ -250,7 +250,7 @@ int main(int argc, char **argv) {
   // A stand-in DepotDownloader: shows a code, then lets it expire when told.
   // Approved, it fails only when told: a loaded machine may look less often.
   const QString expire = home.filePath(QStringLiteral("expire"));
-  const QString depot = QString::fromUtf8(qgetenv("XDG_DATA_HOME")) + "/anispaper/depotdownloader/DepotDownloader";
+  const QString depot = QString::fromUtf8(qgetenv("XDG_DATA_HOME")) + "/altpaper/depotdownloader/DepotDownloader";
   const QString approve = home.filePath(QStringLiteral("approve"));
   const QString fail = home.filePath(QStringLiteral("fail"));
   write(depot, QStringLiteral("#!/bin/sh\ncat %1/steam_qr_1.txt\n"
@@ -269,7 +269,7 @@ int main(int argc, char **argv) {
   }
   const QByteArray path = qgetenv("PATH");
   qputenv("PATH", home.filePath(QStringLiteral("bin")).toUtf8() + ':' + path);
-  write(QString::fromUtf8(qgetenv("XDG_DATA_HOME")) + "/anispaper/steam-ugc/workshop-download.py", "");
+  write(QString::fromUtf8(qgetenv("XDG_DATA_HOME")) + "/altpaper/steam-ugc/workshop-download.py", "");
   QProcess fakeSteamClient;
   fakeSteamClient.start("bash", {"-c", "exec -a /usr/bin/steam sleep 120"});
   REQUIRE(fakeSteamClient.waitForStarted());
@@ -282,7 +282,7 @@ int main(int argc, char **argv) {
     REQUIRE(project.open(QIODevice::WriteOnly));
     project.write(R"({"general":{"properties":{"shadow":{"value":false},"tint":{"value":"0 0 0"},"word":{"value":""},"size":{"value":1}}}})");
   }
-  const QString socket = QString::fromUtf8(qgetenv("XDG_RUNTIME_DIR")) + "/anispaper.sock";
+  const QString socket = QString::fromUtf8(qgetenv("XDG_RUNTIME_DIR")) + "/altpaper.sock";
   REQUIRE(daemon.listen(socket));
 
   RpcClient client;
@@ -545,7 +545,7 @@ int main(int argc, char **argv) {
   daemon.close();
   daemon.peer->disconnectFromServer();
   PAGE("!document.querySelector('#offline').hidden");
-  PAGE("document.querySelector('#offTitle').textContent === 'AnisPaper is not running'");
+  PAGE("document.querySelector('#offTitle').textContent === 'Altpaper Engine is not running'");
   PAGE("!document.querySelector('#offRetry').hidden");
   REQUIRE(daemon.listen(socket));
   click("#offRetry");

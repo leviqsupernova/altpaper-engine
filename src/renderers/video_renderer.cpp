@@ -130,17 +130,17 @@ bool VideoRenderer::start(QString *error) {
   // audio stream in the same player and falls back cleanly when a file has no
   // audio track or the session has no sink.
   if (result >= 0) result = setOption("audio", "auto");
-  if (result >= 0) result = setOption("audio-client-name", "AnisPaper");
+  if (result >= 0) result = setOption("audio-client-name", "Altpaper Engine");
   if (result >= 0) result = setOption("mute", spec_.volume <= 0.0 ? "yes" : "no");
   if (result >= 0) result = setOption("keep-open", "yes");
 
   // GPU decode offload.  The vendor probe picks the interop that matches the
   // machine (VAAPI on Mesa, NVDEC on discrete NVIDIA); when the method is not
   // available for a file, mpv silently falls back to software decoding, so a
-  // misdetected vendor can only cost speed, never playback.  ANISPAPER_VIDEO_HWDEC
+  // misdetected vendor can only cost speed, never playback.  ALTPAPER_VIDEO_HWDEC
   // ("no", "vaapi", "nvdec", "auto-safe", ...) overrides the probe for testing.
   const GpuVendor vendor = detectGpuVendor();
-  const QByteArray overrideValue = qgetenv("ANISPAPER_VIDEO_HWDEC").trimmed();
+  const QByteArray overrideValue = qgetenv("ALTPAPER_VIDEO_HWDEC").trimmed();
   void *wlDisplay = waylandNativeDisplay();
   QByteArray hwdecMethod = !overrideValue.isEmpty()
                                ? overrideValue
@@ -245,7 +245,7 @@ bool VideoRenderer::start(QString *error) {
       reinterpret_cast<const char *>(functions->glGetString(GL_RENDERER));
   initializeAsyncReadback();
   ::fprintf(stderr,
-            "anispaper video: gpu-probe=%s gl-renderer=%s hwdec=%s%s "
+            "altpaper video: gpu-probe=%s gl-renderer=%s hwdec=%s%s "
             "wl-display=%s readback=%s\n",
             gpuVendorId(vendor).toLatin1().constData(),
             glRenderer ? glRenderer : "unknown", hwdecMethod.constData(),
@@ -740,7 +740,7 @@ void VideoRenderer::handleEvent(const mpv_event &event) {
     // The decoder mpv actually engaged; a hardware method that failed to
     // initialize shows up here as "no".
     char *active = mpv_get_property_string(mpv_, "hwdec-current");
-    ::fprintf(stderr, "anispaper video: hwdec-current=%s\n", active ? active : "no");
+    ::fprintf(stderr, "altpaper video: hwdec-current=%s\n", active ? active : "no");
     ::fflush(stderr);
     if (active) mpv_free(active);
     return;

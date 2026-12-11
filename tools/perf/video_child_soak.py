@@ -42,8 +42,8 @@ def main() -> int:
     if args.seconds <= 0 or args.interval <= 0:
         raise SystemExit("seconds and interval must be positive")
 
-    with tempfile.TemporaryDirectory(prefix="anispaper-video-child-") as temp:
-        binary = Path(temp) / "anis-paperd"
+    with tempfile.TemporaryDirectory(prefix="altpaper-video-child-") as temp:
+        binary = Path(temp) / "altpaperd"
         shutil.copy2(args.binary, binary)
         binary.chmod(0o700)
         command = [str(binary), "--renderer-child", "--type", "video",

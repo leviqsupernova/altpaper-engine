@@ -75,7 +75,7 @@ struct App {
 };
 
 void log(std::string_view event, std::string_view detail = {}) {
-  std::cout << "ANISPAPER_PROBE event=" << event;
+  std::cout << "ALTPAPER_PROBE event=" << event;
   if (!detail.empty()) std::cout << ' ' << detail;
   std::cout << '\n' << std::flush;
 }
@@ -156,7 +156,7 @@ std::unique_ptr<Buffer> create_buffer(App& app, int width, int height) {
   if (pixels > kMaxBufferBytes / sizeof(uint32_t)) return nullptr;
   const size_t bytes = pixels * sizeof(uint32_t);
   const char* runtime = std::getenv("XDG_RUNTIME_DIR");
-  std::string template_path = std::string(runtime != nullptr ? runtime : "/tmp") + "/anispaper-f0-XXXXXX";
+  std::string template_path = std::string(runtime != nullptr ? runtime : "/tmp") + "/altpaper-f0-XXXXXX";
   std::vector<char> path(template_path.begin(), template_path.end());
   path.push_back('\0');
   const int fd = mkstemp(path.data());
@@ -180,7 +180,7 @@ std::unique_ptr<Buffer> create_buffer(App& app, int width, int height) {
   if (result->pool == nullptr || result->object == nullptr) return nullptr;
 
   auto* data = static_cast<uint32_t*>(mapped);
-  std::fill(data, data + pixels, 0xff101622U); // ANIS STAR dark-blue, opaque ARGB.
+  std::fill(data, data + pixels, 0xff101622U); // dark blue, opaque ARGB.
   const int box_width = std::min(width - 32, 6 * 6 * static_cast<int>(app.run_id.size() + 7) + 32);
   const int box_height = std::min(height - 32, 100);
   for (int py = 16; py < 16 + box_height; ++py) {
@@ -398,7 +398,7 @@ int main(int argc, char** argv) {
 
   app.surface = wl_compositor_create_surface(app.compositor);
   app.layer_surface = zwlr_layer_shell_v1_get_layer_surface(
-      app.layer_shell, app.surface, target_output, ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, "anispaper-f0-probe");
+      app.layer_shell, app.surface, target_output, ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, "altpaper-f0-probe");
   zwlr_layer_surface_v1_add_listener(app.layer_surface, &kLayerListener, &app);
   zwlr_layer_surface_v1_set_anchor(app.layer_surface, kAnchorAll);
   zwlr_layer_surface_v1_set_size(app.layer_surface, 0, 0);

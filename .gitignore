@@ -11,7 +11,7 @@ artifacts/f3-scale-*/spectacle-*.png
 .idea/
 .DS_Store
 
-# --- ANISPAPER PUBLIC REPO ---
+# --- ALTPAPER PUBLIC REPO ---
 build/
 build-*/
 cmake-build-*/
@@ -54,7 +54,7 @@ CODEX.md
 # One-off local API/Postman workspaces.
 .postman/
 postman/
-# --- END ANISPAPER PUBLIC REPO ---
+# --- END ALTPAPER PUBLIC REPO ---
 
 # Generated profiling / validation artifacts
 tools/f1/artifacts/

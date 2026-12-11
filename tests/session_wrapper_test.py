@@ -8,11 +8,11 @@ import subprocess
 import sys
 import tempfile
 
-WRAPPER = Path(__file__).resolve().parents[1] / "packaging/systemd/anis-paperd-session-wrapper"
+WRAPPER = Path(__file__).resolve().parents[1] / "packaging/systemd/altpaperd-session-wrapper"
 
 
 def scenario(name, initial, manager, delayed=False, sockets=1, success=True):
-    with tempfile.TemporaryDirectory(prefix="anispaper-session-") as temp:
+    with tempfile.TemporaryDirectory(prefix="altpaper-session-") as temp:
         root = Path(temp)
         runtime = root / "runtime"
         runtime.mkdir()
@@ -42,7 +42,7 @@ def scenario(name, initial, manager, delayed=False, sockets=1, success=True):
         environment = {"PATH": f"{binaries}:/usr/bin:/bin", "XDG_RUNTIME_DIR": str(runtime),
                        "MOCK_ENV": str(metadata), "MOCK_CALLS": str(root / "calls"),
                        "MOCK_DELAY": "1" if delayed else "0", **initial}
-        child = "import json,os;print(json.dumps({k:os.environ.get(k) for k in ('DISPLAY','WAYLAND_DISPLAY','QT_QPA_PLATFORM','ANISPAPER_SESSION_TYPE')}))"
+        child = "import json,os;print(json.dumps({k:os.environ.get(k) for k in ('DISPLAY','WAYLAND_DISPLAY','QT_QPA_PLATFORM','ALTPAPER_SESSION_TYPE')}))"
         try:
             result = subprocess.run(["bash", str(WRAPPER), sys.executable, "-c", child],
                                     env=environment, text=True, capture_output=True, timeout=8)

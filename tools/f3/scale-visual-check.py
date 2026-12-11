@@ -85,7 +85,7 @@ def bridge_name(output):
     safe = "".join(ch if ch.isalnum() or ch in "-_ ." else "_" for ch in output.strip())
     # Match sanitizeBridgeOutput exactly; spaces are replaced, dots retained.
     safe = safe.replace(" ", "_")
-    return "/anispaper-" + (safe or "unknown")
+    return "/altpaper-" + (safe or "unknown")
 
 
 def frame_header(path):
@@ -118,8 +118,8 @@ def set_plasma_cover():
         "var all=desktops();"
         "for (var i=0;i<all.length;i++) {"
         " var desktop=all[i];"
-        " desktop.wallpaperPlugin='org.anispaper.frame';"
-        " desktop.currentConfigGroup=['Wallpaper','org.anispaper.frame','General'];"
+        " desktop.wallpaperPlugin='org.altpaper.frame';"
+        " desktop.currentConfigGroup=['Wallpaper','org.altpaper.frame','General'];"
         " desktop.writeConfig('Output','');"
         " desktop.writeConfig('ScaleMode','cover');"
         " desktop.currentConfigGroup=[];"
@@ -219,7 +219,7 @@ def main():
             path = Path("/dev/shm") / bridge_name(output).lstrip("/")
             header = wait_for(
                 f"{output} physical bridge frame",
-                lambda path=path: (lambda h: h if h["magic"] == b"ANIS" and h["frameNo"] >= 2 else None)(frame_header(path))
+                lambda path=path: (lambda h: h if h["magic"] == b"ALTP" and h["frameNo"] >= 2 else None)(frame_header(path))
                 if path.is_file() else None,
             )
             require((header["width"], header["height"]) == EXPECTED_SIZE and

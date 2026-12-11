@@ -65,13 +65,13 @@ int scriptableobject_property_set (
     return 0;
 }
 
-// AnisPaper (upstream 5da50734): getLayer() runs every frame, so free its record.
+// Altpaper Engine (upstream 5da50734): getLayer() runs every frame, so free its record.
 static void scriptableobject_finalizer (JSRuntime* rt, JSValueConst val) {
     JSClassID classId = 0;
     delete static_cast<OpaqueScriptableObjectAdapter*> (JS_GetAnyOpaque (val, &classId));
 }
 
-// AnisPaper: the property hooks above are never installed (m_exoticMethods stays
+// Altpaper Engine: the property hooks above are never installed (m_exoticMethods stays
 // empty), so `visible`, the one scripts need to work, is an ordinary accessor.
 static WallpaperEngine::Scripting::ScriptableObject* layer_of (JSValueConst value) {
     JSClassID classId = 0;

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=Altpaper Engine Frame
+Comment=Altpaper Engine wallpaper bridge
+Type=Service
+X-KDE-PluginInfo-Name=org.altpaper.frame
+X-KDE-ServiceTypes=Plasma/Wallpaper
+X-KDE-ParentApp=
+X-KDE-PluginInfo-Author=Altpaper Engine
+X-KDE-PluginInfo-Version=0.2.0
+X-KDE-PluginInfo-Category=
+X-KDE-PluginInfo-License=MIT
+X-Plasma-MainScript=ui/main.qml
+

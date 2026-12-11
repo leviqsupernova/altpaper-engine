@@ -18,7 +18,7 @@ class DmabufPublisher final {
   ~DmabufPublisher();
 
   // False when the context cannot export buffers: the caller stays on shared
-  // memory.  ANISPAPER_NO_DMABUF=1 forces that.
+  // memory.  ALTPAPER_NO_DMABUF=1 forces that.
   bool start(int width, int height);
   void stop();
   bool active() const;

@@ -26,12 +26,12 @@ def message(kind, generation=0, index=0):
 
 if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
     skip("no graphical session")
-root = tempfile.mkdtemp(prefix="anis-zc-", dir="/tmp")  # short: sun_path holds 107 bytes
+root = tempfile.mkdtemp(prefix="altp-zc-", dir="/tmp")  # short: sun_path holds 107 bytes
 runtime, config = root + "/rt", root + "/cfg"
 os.makedirs(runtime, mode=0o700)
 os.makedirs(config)
 env = os.environ | {"XDG_RUNTIME_DIR": runtime, "XDG_CONFIG_HOME": config,
-                    "ANISPAPER_TEST_OUTPUT_SIZE": "1280x720"}
+                    "ALTPAPER_TEST_OUTPUT_SIZE": "1280x720"}
 log = open(root + "/daemon.log", "wb")
 proc = subprocess.Popen([daemon], env=env, stdout=log, stderr=subprocess.STDOUT,
                         start_new_session=True)
@@ -40,7 +40,7 @@ proc = subprocess.Popen([daemon], env=env, stdout=log, stderr=subprocess.STDOUT,
 class Rpc:
     def __init__(self):
         self.s = socket.socket(socket.AF_UNIX)
-        self.s.connect(runtime + "/anispaper.sock")
+        self.s.connect(runtime + "/altpaper.sock")
         self.s.settimeout(10)
         self.buf, self.n = b"", 0
 
@@ -71,7 +71,7 @@ class View:
 
     def __init__(self):
         self.s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-        self.s.connect(runtime + "/anispaper-frames-ZC-1.sock")
+        self.s.connect(runtime + "/altpaper-frames-ZC-1.sock")
         self.s.send(message(KIND_NEED_CPU, 0, 0))
         self.held, self.frames = None, 0
 
@@ -96,7 +96,7 @@ class View:
 
 try:
     end = time.monotonic() + 10
-    while not os.path.exists(runtime + "/anispaper.sock"):
+    while not os.path.exists(runtime + "/altpaper.sock"):
         if time.monotonic() > end or proc.poll() is not None:
             raise AssertionError("daemon did not start")
         time.sleep(0.05)

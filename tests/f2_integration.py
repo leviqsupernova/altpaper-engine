@@ -139,7 +139,7 @@ def write_fixture(root):
     )
     (web / "index.html").write_text(
         "<!doctype html><html><body style='margin:0;background:#101622;color:#ffd000'>"
-        "<h1 id='f2-web'>ANISPAPER F2 WEB</h1>"
+        "<h1 id='f2-web'>ALTPAPER F2 WEB</h1>"
         "<iframe src='https://example.com/' title='cross-origin'></iframe>"
         "<script>document.body.dataset.js='enabled'</script></body></html>",
         encoding="utf-8",
@@ -210,12 +210,12 @@ def wait_running_pid(rpc, output, old_pid=0, timeout=8):
 
 
 def main():
-    assert_true(DAEMON and DAEMON.is_file(), "usage: f2_integration.py /path/to/anis-paperd")
-    with tempfile.TemporaryDirectory(prefix="anispaper-f2-") as temp:
+    assert_true(DAEMON and DAEMON.is_file(), "usage: f2_integration.py /path/to/altpaperd")
+    with tempfile.TemporaryDirectory(prefix="altpaper-f2-") as temp:
         root = pathlib.Path(temp)
         if not unix_socket_available(root):
             return 77
-        binary = root / "anis-paperd"
+        binary = root / "altpaperd"
         shutil.copy2(DAEMON, binary)
         binary.chmod(0o700)
         vdf = write_fixture(root)
@@ -228,22 +228,22 @@ def main():
             {
                 "XDG_RUNTIME_DIR": str(runtime),
                 "XDG_CONFIG_HOME": str(config),
-                "ANISPAPER_STEAM_VDF": str(vdf),
+                "ALTPAPER_STEAM_VDF": str(vdf),
                 # Test-only scaling preserves production's literal 1/3/9
                 # second policy while keeping this integration test bounded.
-                "ANISPAPER_TEST_WATCHDOG_SCALE": "0.05",
+                "ALTPAPER_TEST_WATCHDOG_SCALE": "0.05",
                 "QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu",
             }
         )
         parent_runtime = os.environ.get("XDG_RUNTIME_DIR")
         if parent_runtime:
-            env["ANISPAPER_RENDERER_RUNTIME_DIR"] = parent_runtime
+            env["ALTPAPER_RENDERER_RUNTIME_DIR"] = parent_runtime
         process = subprocess.Popen(
             [str(binary)], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
         )
         rpc = None
         try:
-            socket_path = runtime / "anispaper.sock"
+            socket_path = runtime / "altpaper.sock"
             wait_for("daemon socket", lambda: socket_path.exists(), timeout=5)
             rpc = Rpc(socket_path)
             result(rpc.call("events.subscribe"))

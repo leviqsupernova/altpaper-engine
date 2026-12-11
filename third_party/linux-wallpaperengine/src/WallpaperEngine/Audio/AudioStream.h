@@ -193,7 +193,7 @@ private:
 #else
 	AVFifo* packetList = nullptr;
 #endif
-	// AnisPaper: atomic, the reader polls these without the mutex
+	// Altpaper Engine: atomic, the reader polls these without the mutex
 	std::atomic<int> nb_packets { 0 };
 	std::atomic<size_t> size { 0 };
 	std::atomic<int64_t> duration { 0 };

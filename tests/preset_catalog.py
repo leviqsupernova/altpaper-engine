@@ -44,7 +44,7 @@ SCHEMA = {
     # An author must not be able to widen the web sandbox from the manifest.
     "pic": {"type": "file", "value": ""},
     "dir2": {"type": "directory", "value": ""},
-    "forged": {"type": "file", "value": "/etc/passwd", "anispaperGrant": True},
+    "forged": {"type": "file", "value": "/etc/passwd", "altpaperGrant": True},
 }
 
 
@@ -91,7 +91,7 @@ def by_id(rpc):
 
 def main():
     daemon = sys.argv[1]
-    root = tempfile.mkdtemp(prefix="anispaper-preset-", dir="/tmp")
+    root = tempfile.mkdtemp(prefix="altpaper-preset-", dir="/tmp")
     process = None
     try:
         runtime, config = root + "/runtime", root + "/config"
@@ -126,13 +126,13 @@ def main():
         with open(vdf, "w") as handle:
             handle.write('"libraryfolders" { "0" { "path" "%s" } }' % library)
         env = dict(os.environ, XDG_RUNTIME_DIR=runtime, XDG_CONFIG_HOME=config,
-                   ANISPAPER_STEAM_VDF=vdf)
+                   ALTPAPER_STEAM_VDF=vdf)
         env.pop("DBUS_SESSION_BUS_ADDRESS", None)
         env.pop("WAYLAND_DISPLAY", None)
         env.pop("DISPLAY", None)
         process = subprocess.Popen([daemon], env=env, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL)
-        path = runtime + "/anispaper.sock"
+        path = runtime + "/altpaper.sock"
         deadline = time.monotonic() + 10
         rpc = None
         items = {}
@@ -147,7 +147,7 @@ def main():
                 f"video keeps only what the player applies: {items['steam:400']}")
 
         original = items["steam:100"]["properties"]
-        expected = {key: {k: v for k, v in value.items() if k != "anispaperGrant"}
+        expected = {key: {k: v for k, v in value.items() if k != "altpaperGrant"}
                     for key, value in SCHEMA.items()}
         # Every moving wallpaper has a speed, declared by its author or not.
         expected["speed"] = {"type": "slider", "text": "Speed", "min": 0.1, "max": 4,
@@ -171,7 +171,7 @@ def main():
                 "preset keeps parent metadata")
         for key in ("image", "texture"):
             require(properties[key]["value"] == preset + "/files/a.jpg"
-                    and properties[key]["anispaperGrant"] is True,
+                    and properties[key]["altpaperGrant"] is True,
                     f"preset {key} must resolve inside the preset: {properties[key]}")
         for key in ("missing", "escape"):
             require(properties[key]["value"] == "keep", f"{key} must keep the default")
@@ -184,7 +184,7 @@ def main():
                     f"preset {key} must be the option {want!r}, got {got!r}")
         # A folder is not a file, and a number is not a path: neither is granted.
         for key in ("pic", "dir2"):
-            require(properties[key]["value"] == "" and "anispaperGrant" not in properties[key],
+            require(properties[key]["value"] == "" and "altpaperGrant" not in properties[key],
                     f"preset {key} of the wrong kind must keep the default: {properties[key]}")
 
         rpc.call("wallpaper.setProperties", {"id": "steam:200", "values": {"size": 3}})
@@ -211,27 +211,27 @@ def main():
                         f"a folder is not a file: {reply}")
                 continue
             require("result" in reply, f"{key}: {reply}")
-            require(shown()[key]["value"] == picture and shown()[key]["anispaperGrant"] is True,
+            require(shown()[key]["value"] == picture and shown()[key]["altpaperGrant"] is True,
                     f"user {key} must be granted: {shown()[key]}")
-        require("anispaperGrant" not in by_id(rpc)["steam:100"]["properties"]["image"],
+        require("altpaperGrant" not in by_id(rpc)["steam:100"]["properties"]["image"],
                 "a pick for one wallpaper must not be granted to another")
         for bad in ("relative.png", root + "/nope.png"):
             require(set_values({"image": bad}).get("error", {}).get("code") == -32602,
                     f"path must be rejected: {bad}")
         require("result" in set_values({"image": ""}), "clearing a file must work")
-        require(shown()["image"]["value"] == "" and "anispaperGrant" not in shown()["image"],
+        require(shown()["image"]["value"] == "" and "altpaperGrant" not in shown()["image"],
                 f"cleared file keeps no grant: {shown()['image']}")
         # A field echoing the author's own path is not a pick by the user.
         require("result" in set_values({"folder": "/usr"}), "echo must be accepted")
-        require("anispaperGrant" not in shown()["folder"],
+        require("altpaperGrant" not in shown()["folder"],
                 f"an echoed author default must not be granted: {shown()['folder']}")
         for echo in ("file:///usr", "/usr/", "//usr"):
             set_values({"folder": echo})
-            require("anispaperGrant" not in shown()["folder"],
+            require("altpaperGrant" not in shown()["folder"],
                     f"echo spelled {echo!r} must not be granted: {shown()['folder']}")
         # A manifest may declare "x " beside a hidden "x"; the keys stay distinct.
         set_values({"image ": picture, " image": picture})
-        require(shown()["image"]["value"] == "" and "anispaperGrant" not in shown()["image"],
+        require(shown()["image"]["value"] == "" and "altpaperGrant" not in shown()["image"],
                 f"a padded key must not reach another property: {shown()['image']}")
         require("result" in set_values({"image": None, "size": None}), "reset must work")
         require(shown()["size"]["value"] == 9
@@ -284,7 +284,7 @@ def main():
                 "null must reset a combo to the preset's option")
 
         # A failed save must not leave the daemon disagreeing with the disk.
-        folder = config + "/anispaper"
+        folder = config + "/altpaper"
         saved = open(folder + "/wallpaper-properties.json").read()
         os.chmod(folder, 0o500)
         try:

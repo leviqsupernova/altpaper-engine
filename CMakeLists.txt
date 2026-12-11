@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(anispaper LANGUAGES C CXX)
+project(altpaper LANGUAGES C CXX)
 
 include(CTest)
 
@@ -35,17 +35,17 @@ add_custom_command(
     VERBATIM
 )
 
-add_executable(anispaper-layer-shell-probe
+add_executable(altpaper-layer-shell-probe
     src/probe/main.cpp
     src/probe/protocols/xdg-popup-stub.c
     ${PROBE_PROTOCOL_CODE}
     ${PROBE_PROTOCOL_HEADER}
 )
 set_source_files_properties(${PROBE_PROTOCOL_CODE} PROPERTIES GENERATED TRUE)
-target_compile_features(anispaper-layer-shell-probe PRIVATE cxx_std_20)
-target_include_directories(anispaper-layer-shell-probe PRIVATE ${PROBE_GENERATED_DIR})
-target_link_libraries(anispaper-layer-shell-probe PRIVATE PkgConfig::WAYLAND_CLIENT)
-target_compile_options(anispaper-layer-shell-probe PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_features(altpaper-layer-shell-probe PRIVATE cxx_std_20)
+target_include_directories(altpaper-layer-shell-probe PRIVATE ${PROBE_GENERATED_DIR})
+target_link_libraries(altpaper-layer-shell-probe PRIVATE PkgConfig::WAYLAND_CLIENT)
+target_compile_options(altpaper-layer-shell-probe PRIVATE -Wall -Wextra -Wpedantic)
 
 find_package(Qt6 6.2 REQUIRED COMPONENTS Core Network Gui OpenGL Widgets WebEngineCore WebEngineWidgets WebChannel Quick QuickWidgets Qml QuickControls2 DBus)
 find_package(KF6Auth 6.0 QUIET)
@@ -61,8 +61,8 @@ set(CMAKE_AUTORCC ON)
 # Offscreen Wallpaper Engine scene renderer child (vendored engine).  The
 # child runs in its own process so scene parsing/shaders/GL never touch the
 # daemon or plasmashell.
-option(ANISPAPER_ENABLE_SCENE_ENGINE "Build the offscreen scene wallpaper engine child" ON)
-if(ANISPAPER_ENABLE_SCENE_ENGINE)
+option(ALTPAPER_ENABLE_SCENE_ENGINE "Build the offscreen scene wallpaper engine child" ON)
+if(ALTPAPER_ENABLE_SCENE_ENGINE)
   set(GLFW_BUILD_X11 ON CACHE BOOL "" FORCE)
   set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
   set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
@@ -77,28 +77,28 @@ if(ANISPAPER_ENABLE_SCENE_ENGINE)
   set(KISSFFT_PKGCONFIG OFF CACHE BOOL "" FORCE)
   add_subdirectory(third_party/glfw EXCLUDE_FROM_ALL)
   add_subdirectory(third_party/linux-wallpaperengine EXCLUDE_FROM_ALL)
-  add_executable(anis-paper-scene-engine src/scene_engine/main.cpp)
-  target_compile_features(anis-paper-scene-engine PRIVATE cxx_std_20)
+  add_executable(altpaper-scene-engine src/scene_engine/main.cpp)
+  target_compile_features(altpaper-scene-engine PRIVATE cxx_std_20)
   # The engine registers its GLFW driver through __attribute__((constructor)),
   # which a static library would drop when no symbol is referenced.
-  target_link_libraries(anis-paper-scene-engine PRIVATE
+  target_link_libraries(altpaper-scene-engine PRIVATE
       -Wl,--whole-archive wallpaperengine-core -Wl,--no-whole-archive
       PkgConfig::EGL PkgConfig::JPEG)
 endif()
 
-add_library(anispaper-bridge STATIC
+add_library(altpaper-bridge STATIC
     src/bridge/frame_protocol.h
     src/bridge/frame_bridge.h
     src/bridge/frame_bridge.cpp
 )
-target_compile_features(anispaper-bridge PUBLIC cxx_std_20)
-target_link_libraries(anispaper-bridge PUBLIC Qt6::Core Qt6::Gui)
-target_compile_options(anispaper-bridge PRIVATE -Wall -Wextra -Wpedantic)
-set_target_properties(anispaper-bridge PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_features(altpaper-bridge PUBLIC cxx_std_20)
+target_link_libraries(altpaper-bridge PUBLIC Qt6::Core Qt6::Gui)
+target_compile_options(altpaper-bridge PRIVATE -Wall -Wextra -Wpedantic)
+set_target_properties(altpaper-bridge PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # The scene engine's FFT, built into the daemon so it works without the engine.
-set(ANISPAPER_KISSFFT_DIR third_party/linux-wallpaperengine/src/External/kissfft)
-add_executable(anis-paperd
+set(ALTPAPER_KISSFFT_DIR third_party/linux-wallpaperengine/src/External/kissfft)
+add_executable(altpaperd
     src/daemon/main.cpp
     src/daemon/plasma_login_manager.h
     src/daemon/plasma_login_manager.cpp
@@ -126,8 +126,8 @@ add_executable(anis-paperd
     src/renderers/audio_spectrum.cpp
     src/renderers/network_cutoff.h
     src/renderers/network_cutoff.cpp
-    ${ANISPAPER_KISSFFT_DIR}/kiss_fft.c
-    ${ANISPAPER_KISSFFT_DIR}/kiss_fftr.c
+    ${ALTPAPER_KISSFFT_DIR}/kiss_fft.c
+    ${ALTPAPER_KISSFFT_DIR}/kiss_fftr.c
     src/renderers/renderer_manager.h
     src/renderers/renderer_manager.cpp
     src/renderers/renderer_child.h
@@ -135,9 +135,9 @@ add_executable(anis-paperd
     src/renderers/dmabuf_publisher.h
     src/renderers/dmabuf_publisher.cpp
 )
-target_compile_features(anis-paperd PRIVATE cxx_std_20)
-target_include_directories(anis-paperd PRIVATE ${ANISPAPER_KISSFFT_DIR})
-target_link_libraries(anis-paperd PRIVATE
+target_compile_features(altpaperd PRIVATE cxx_std_20)
+target_include_directories(altpaperd PRIVATE ${ALTPAPER_KISSFFT_DIR})
+target_link_libraries(altpaperd PRIVATE
     Qt6::Core
     Qt6::Network
     Qt6::DBus
@@ -149,7 +149,7 @@ target_link_libraries(anis-paperd PRIVATE
     Qt6::QuickWidgets
     Qt6::Quick
     Qt6::WebChannel
-    anispaper-bridge
+    altpaper-bridge
     PkgConfig::WAYLAND_CLIENT
     PkgConfig::XRANDR
     PkgConfig::X11
@@ -159,34 +159,34 @@ target_link_libraries(anis-paperd PRIVATE
     OpenGL::GL
 )
 if(KF6Auth_FOUND)
-  target_link_libraries(anis-paperd PRIVATE KF6::AuthCore)
-  target_compile_definitions(anis-paperd PRIVATE ANISPAPER_HAVE_KF6AUTH=1)
+  target_link_libraries(altpaperd PRIVATE KF6::AuthCore)
+  target_compile_definitions(altpaperd PRIVATE ALTPAPER_HAVE_KF6AUTH=1)
 endif()
-target_compile_options(anis-paperd PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(altpaperd PRIVATE -Wall -Wextra -Wpedantic)
 
-add_executable(anispaper-plasma-output-map
+add_executable(altpaper-plasma-output-map
     src/daemon/plasma_output_map_helper.cpp
     src/daemon/plasma_wallpaper_activator.h
     src/daemon/plasma_wallpaper_activator.cpp
     ${OUTPUT_ORDER_CODE}
     ${OUTPUT_ORDER_HEADER})
 set_source_files_properties(${OUTPUT_ORDER_CODE} PROPERTIES GENERATED TRUE)
-target_compile_features(anispaper-plasma-output-map PRIVATE cxx_std_20)
-target_include_directories(anispaper-plasma-output-map PRIVATE ${PROBE_GENERATED_DIR})
-target_link_libraries(anispaper-plasma-output-map PRIVATE Qt6::Core Qt6::Gui Qt6::DBus PkgConfig::WAYLAND_CLIENT PkgConfig::XRANDR PkgConfig::X11)
-target_compile_options(anispaper-plasma-output-map PRIVATE -Wall -Wextra -Wpedantic)
-add_dependencies(anis-paperd anispaper-plasma-output-map)
+target_compile_features(altpaper-plasma-output-map PRIVATE cxx_std_20)
+target_include_directories(altpaper-plasma-output-map PRIVATE ${PROBE_GENERATED_DIR})
+target_link_libraries(altpaper-plasma-output-map PRIVATE Qt6::Core Qt6::Gui Qt6::DBus PkgConfig::WAYLAND_CLIENT PkgConfig::XRANDR PkgConfig::X11)
+target_compile_options(altpaper-plasma-output-map PRIVATE -Wall -Wextra -Wpedantic)
+add_dependencies(altpaperd altpaper-plasma-output-map)
 
-add_executable(anis-paper-ui
+add_executable(altpaper-ui
     src/ui/main.cpp
     src/ui/rpc_client.h
     src/ui/rpc_client.cpp
     src/ui/catalog_model.h
     src/ui/catalog_model.cpp
-    src/ui/anispaper-ui.qrc
+    src/ui/altpaper-ui.qrc
 )
-target_compile_features(anis-paper-ui PRIVATE cxx_std_20)
-target_link_libraries(anis-paper-ui PRIVATE
+target_compile_features(altpaper-ui PRIVATE cxx_std_20)
+target_link_libraries(altpaper-ui PRIVATE
     Qt6::Core
     Qt6::Gui
     Qt6::Network
@@ -195,88 +195,89 @@ target_link_libraries(anis-paper-ui PRIVATE
     Qt6::WebChannel
     ZLIB::ZLIB
 )
-target_compile_options(anis-paper-ui PRIVATE -Wall -Wextra -Wpedantic)
-target_compile_definitions(anis-paper-ui PRIVATE
-    ANISPAPER_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_compile_options(altpaper-ui PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_definitions(altpaper-ui PRIVATE
+    ALTPAPER_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
-# This QML extension registers image://anispaper on the Plasma wallpaper
+# This QML extension registers image://altpaper on the Plasma wallpaper
 # engine. Keep its build-tree layout identical to the installed local module
 # so the dummy QQuickView test exercises the real dynamic plugin.
-set(ANISPAPER_FRAME_QML_BUILD_DIR
-    ${CMAKE_CURRENT_BINARY_DIR}/qml/org/anispaper/frame)
-file(MAKE_DIRECTORY ${ANISPAPER_FRAME_QML_BUILD_DIR})
+set(ALTPAPER_FRAME_QML_BUILD_DIR
+    ${CMAKE_CURRENT_BINARY_DIR}/qml/org/altpaper/frame)
+file(MAKE_DIRECTORY ${ALTPAPER_FRAME_QML_BUILD_DIR})
 configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/packaging/plasma/org.anispaper.frame/contents/ui/org/anispaper/frame/qmldir
-    ${ANISPAPER_FRAME_QML_BUILD_DIR}/qmldir
+    ${CMAKE_CURRENT_SOURCE_DIR}/packaging/plasma/org.altpaper.frame/contents/ui/org/altpaper/frame/qmldir
+    ${ALTPAPER_FRAME_QML_BUILD_DIR}/qmldir
     COPYONLY)
 configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/packaging/plasma/org.anispaper.frame/contents/ui/org/anispaper/frame/FrameBridgeSupport.qml
-    ${ANISPAPER_FRAME_QML_BUILD_DIR}/FrameBridgeSupport.qml
+    ${CMAKE_CURRENT_SOURCE_DIR}/packaging/plasma/org.altpaper.frame/contents/ui/org/altpaper/frame/FrameBridgeSupport.qml
+    ${ALTPAPER_FRAME_QML_BUILD_DIR}/FrameBridgeSupport.qml
     COPYONLY)
 configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/packaging/plasma/org.anispaper.frame/contents/ui/org/anispaper/frame/AnisPaperView.qml
-    ${ANISPAPER_FRAME_QML_BUILD_DIR}/AnisPaperView.qml
+    ${CMAKE_CURRENT_SOURCE_DIR}/packaging/plasma/org.altpaper.frame/contents/ui/org/altpaper/frame/AltpaperView.qml
+    ${ALTPAPER_FRAME_QML_BUILD_DIR}/AltpaperView.qml
     COPYONLY)
-add_library(anispaperframeprovider MODULE
+add_library(altpaperframeprovider MODULE
     src/plasma/frame_image_provider.h
     src/plasma/frame_image_provider.cpp
-    src/plasma/anispaper_frame_plugin.cpp
+    src/plasma/altpaper_frame_plugin.cpp
     src/plasma/dmabuf_frame_item.h
     src/plasma/dmabuf_frame_item.cpp
     src/plasma/layout_watcher.h
 )
-target_compile_features(anispaperframeprovider PRIVATE cxx_std_20)
-target_link_libraries(anispaperframeprovider PRIVATE anispaper-bridge Qt6::Core Qt6::Gui Qt6::Quick Qt6::Qml PkgConfig::EGL)
-target_compile_options(anispaperframeprovider PRIVATE -Wall -Wextra -Wpedantic)
-set_target_properties(anispaperframeprovider PROPERTIES
-    LIBRARY_OUTPUT_DIRECTORY ${ANISPAPER_FRAME_QML_BUILD_DIR}
-    RUNTIME_OUTPUT_DIRECTORY ${ANISPAPER_FRAME_QML_BUILD_DIR}
+target_compile_features(altpaperframeprovider PRIVATE cxx_std_20)
+target_link_libraries(altpaperframeprovider PRIVATE altpaper-bridge Qt6::Core Qt6::Gui Qt6::Quick Qt6::Qml PkgConfig::EGL)
+target_compile_options(altpaperframeprovider PRIVATE -Wall -Wextra -Wpedantic)
+set_target_properties(altpaperframeprovider PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY ${ALTPAPER_FRAME_QML_BUILD_DIR}
+    RUNTIME_OUTPUT_DIRECTORY ${ALTPAPER_FRAME_QML_BUILD_DIR}
 )
 
-install(TARGETS anis-paperd anispaper-plasma-output-map anis-paper-ui RUNTIME DESTINATION bin)
-install(FILES packaging/applications/org.anispaper.ui.desktop DESTINATION share/applications)
-install(FILES packaging/plasma/AnisStarlight.colors DESTINATION share/color-schemes)
-if(ANISPAPER_ENABLE_SCENE_ENGINE)
-  install(TARGETS anis-paper-scene-engine RUNTIME DESTINATION bin)
+install(TARGETS altpaperd altpaper-plasma-output-map altpaper-ui RUNTIME DESTINATION bin)
+install(FILES packaging/applications/org.altpaper.ui.desktop DESTINATION share/applications)
+install(FILES packaging/plasma/AltpaperStarlight.colors DESTINATION share/color-schemes)
+if(ALTPAPER_ENABLE_SCENE_ENGINE)
+  install(TARGETS altpaper-scene-engine RUNTIME DESTINATION bin)
 endif()
-install(PROGRAMS tools/sddm/anispaper-sddm-install
-        DESTINATION libexec/anispaper)
-install(PROGRAMS packaging/systemd/anis-paperd-session-wrapper
-        DESTINATION libexec/anispaper)
-install(FILES assets/anispaper/fallback.jpg DESTINATION share/anispaper)
-install(FILES assets/anis-star.png DESTINATION share/icons/hicolor/256x256/apps)
-install(TARGETS anispaperframeprovider
-    LIBRARY DESTINATION share/plasma/wallpapers/org.anispaper.frame/contents/ui/org/anispaper/frame
-    RUNTIME DESTINATION share/plasma/wallpapers/org.anispaper.frame/contents/ui/org/anispaper/frame)
+install(PROGRAMS tools/sddm/altpaper-sddm-install
+        DESTINATION libexec/altpaper)
+install(PROGRAMS packaging/systemd/altpaperd-session-wrapper
+        DESTINATION libexec/altpaper)
+install(FILES assets/altpaper/fallback.jpg DESTINATION share/altpaper)
+install(FILES assets/altpaper.png DESTINATION share/icons/hicolor/256x256/apps)
+install(FILES assets/altpaper.svg DESTINATION share/icons/hicolor/scalable/apps)
+install(TARGETS altpaperframeprovider
+    LIBRARY DESTINATION share/plasma/wallpapers/org.altpaper.frame/contents/ui/org/altpaper/frame
+    RUNTIME DESTINATION share/plasma/wallpapers/org.altpaper.frame/contents/ui/org/altpaper/frame)
 install(FILES
-    packaging/plasma/org.anispaper.frame/metadata.desktop
-    packaging/plasma/org.anispaper.frame/metadata.json
-    DESTINATION share/plasma/wallpapers/org.anispaper.frame)
+    packaging/plasma/org.altpaper.frame/metadata.desktop
+    packaging/plasma/org.altpaper.frame/metadata.json
+    DESTINATION share/plasma/wallpapers/org.altpaper.frame)
 install(FILES
-    packaging/plasma/org.anispaper.frame/contents/config/main.xml
-    DESTINATION share/plasma/wallpapers/org.anispaper.frame/contents/config)
+    packaging/plasma/org.altpaper.frame/contents/config/main.xml
+    DESTINATION share/plasma/wallpapers/org.altpaper.frame/contents/config)
 install(FILES
-    packaging/plasma/org.anispaper.frame/contents/ui/main.qml
-    DESTINATION share/plasma/wallpapers/org.anispaper.frame/contents/ui)
+    packaging/plasma/org.altpaper.frame/contents/ui/main.qml
+    DESTINATION share/plasma/wallpapers/org.altpaper.frame/contents/ui)
 install(FILES
-    packaging/plasma/org.anispaper.frame/contents/ui/org/anispaper/frame/qmldir
-    packaging/plasma/org.anispaper.frame/contents/ui/org/anispaper/frame/FrameBridgeSupport.qml
-    packaging/plasma/org.anispaper.frame/contents/ui/org/anispaper/frame/AnisPaperView.qml
-    DESTINATION share/plasma/wallpapers/org.anispaper.frame/contents/ui/org/anispaper/frame)
+    packaging/plasma/org.altpaper.frame/contents/ui/org/altpaper/frame/qmldir
+    packaging/plasma/org.altpaper.frame/contents/ui/org/altpaper/frame/FrameBridgeSupport.qml
+    packaging/plasma/org.altpaper.frame/contents/ui/org/altpaper/frame/AltpaperView.qml
+    DESTINATION share/plasma/wallpapers/org.altpaper.frame/contents/ui/org/altpaper/frame)
 # KWin script: reports fullscreen/maximized windows to the daemon over D-Bus so
 # occluded wallpapers can pause.  KWin exposes no window-state protocol to
 # ordinary Wayland clients, so this has to run inside the compositor.  The user
 # still has to enable it once (System Settings > Window Management > KWin
 # Scripts, or kwriteconfig6 --file kwinrc --group Plugins --key
-# anispaper-fullscreenEnabled true).
-install(FILES packaging/kwin/anispaper-fullscreen/metadata.json
-    DESTINATION share/kwin/scripts/anispaper-fullscreen)
-install(FILES packaging/kwin/anispaper-fullscreen/contents/code/main.js
-    DESTINATION share/kwin/scripts/anispaper-fullscreen/contents/code)
-configure_file(packaging/systemd/anispaper.service.in anispaper.service @ONLY)
+# altpaper-fullscreenEnabled true).
+install(FILES packaging/kwin/altpaper-fullscreen/metadata.json
+    DESTINATION share/kwin/scripts/altpaper-fullscreen)
+install(FILES packaging/kwin/altpaper-fullscreen/contents/code/main.js
+    DESTINATION share/kwin/scripts/altpaper-fullscreen/contents/code)
+configure_file(packaging/systemd/altpaper.service.in altpaper.service @ONLY)
 # User units are discovered under $XDG_DATA_HOME/systemd/user.  With
 # --prefix ~/.local this expands to ~/.local/share/systemd/user, not lib/.
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/anispaper.service DESTINATION share/systemd/user)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/altpaper.service DESTINATION share/systemd/user)
 if(BUILD_TESTING)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_test(NAME sddm_helper
@@ -286,119 +287,119 @@ if(BUILD_TESTING)
               ${CMAKE_CURRENT_SOURCE_DIR})
   add_test(NAME session_wrapper
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/session_wrapper_test.py)
-  add_executable(anispaper-plasma-login-manager-test
+  add_executable(altpaper-plasma-login-manager-test
       tests/plasma_login_manager_test.cpp
       src/daemon/plasma_login_manager.h
       src/daemon/plasma_login_manager.cpp)
-  target_compile_features(anispaper-plasma-login-manager-test PRIVATE cxx_std_20)
-  target_link_libraries(anispaper-plasma-login-manager-test PRIVATE Qt6::Core)
-  target_compile_options(anispaper-plasma-login-manager-test PRIVATE -Wall -Wextra -Wpedantic)
+  target_compile_features(altpaper-plasma-login-manager-test PRIVATE cxx_std_20)
+  target_link_libraries(altpaper-plasma-login-manager-test PRIVATE Qt6::Core)
+  target_compile_options(altpaper-plasma-login-manager-test PRIVATE -Wall -Wextra -Wpedantic)
   # The repository's FUSE-backed workspace is mounted noexec for direct test
   # binaries.  Running through the native ELF loader preserves the same test
   # process and also works on ordinary executable filesystems.
-  find_program(ANISPAPER_ELF_LOADER NAMES ld-linux-x86-64.so.2
+  find_program(ALTPAPER_ELF_LOADER NAMES ld-linux-x86-64.so.2
       PATHS /lib64 /lib NO_DEFAULT_PATH)
-  if(ANISPAPER_ELF_LOADER)
+  if(ALTPAPER_ELF_LOADER)
     add_test(NAME plasma_login_manager
-        COMMAND ${ANISPAPER_ELF_LOADER} $<TARGET_FILE:anispaper-plasma-login-manager-test>)
+        COMMAND ${ALTPAPER_ELF_LOADER} $<TARGET_FILE:altpaper-plasma-login-manager-test>)
   else()
     add_test(NAME plasma_login_manager
-        COMMAND $<TARGET_FILE:anispaper-plasma-login-manager-test>)
+        COMMAND $<TARGET_FILE:altpaper-plasma-login-manager-test>)
   endif()
-  add_executable(anispaper-static-image-test
+  add_executable(altpaper-static-image-test
       tests/static_image_renderer_test.cpp
       src/renderers/renderer.h
       src/renderers/static_image_renderer.h
       src/renderers/static_image_renderer.cpp)
-  target_compile_features(anispaper-static-image-test PRIVATE cxx_std_20)
-  target_link_libraries(anispaper-static-image-test PRIVATE Qt6::Core Qt6::Gui)
-  target_compile_options(anispaper-static-image-test PRIVATE -Wall -Wextra -Wpedantic)
+  target_compile_features(altpaper-static-image-test PRIVATE cxx_std_20)
+  target_link_libraries(altpaper-static-image-test PRIVATE Qt6::Core Qt6::Gui)
+  target_compile_options(altpaper-static-image-test PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME static_image_renderer
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/static_image_renderer_test.py
-              $<TARGET_FILE:anispaper-static-image-test>)
-  add_executable(anispaper-scene-transport-bridge-test
+              $<TARGET_FILE:altpaper-static-image-test>)
+  add_executable(altpaper-scene-transport-bridge-test
       tests/scene_transport_bridge_test.cpp)
   # Keep the deterministic mid-copy hook out of the bridge linked by the
   # daemon and Plasma provider.  This test-only library has the identical
   # public ABI, with instrumentation compiled solely for this executable.
-  add_library(anispaper-bridge-test STATIC
+  add_library(altpaper-bridge-test STATIC
       src/bridge/frame_protocol.h
       src/bridge/frame_bridge.h
       src/bridge/frame_bridge.cpp)
-  target_compile_features(anispaper-bridge-test PUBLIC cxx_std_20)
-  target_link_libraries(anispaper-bridge-test PUBLIC Qt6::Core Qt6::Gui)
-  target_compile_definitions(anispaper-bridge-test PRIVATE ANISPAPER_BRIDGE_TESTING=1)
-  target_compile_options(anispaper-bridge-test PRIVATE -Wall -Wextra -Wpedantic)
-  set_target_properties(anispaper-bridge-test PROPERTIES POSITION_INDEPENDENT_CODE ON)
-  target_compile_features(anispaper-scene-transport-bridge-test PRIVATE cxx_std_20)
-  target_link_libraries(anispaper-scene-transport-bridge-test PRIVATE anispaper-bridge-test Qt6::Core Qt6::Gui)
-  target_compile_definitions(anispaper-scene-transport-bridge-test PRIVATE ANISPAPER_BRIDGE_TESTING=1)
-  target_compile_options(anispaper-scene-transport-bridge-test PRIVATE -Wall -Wextra -Wpedantic)
-  if(ANISPAPER_ELF_LOADER)
+  target_compile_features(altpaper-bridge-test PUBLIC cxx_std_20)
+  target_link_libraries(altpaper-bridge-test PUBLIC Qt6::Core Qt6::Gui)
+  target_compile_definitions(altpaper-bridge-test PRIVATE ALTPAPER_BRIDGE_TESTING=1)
+  target_compile_options(altpaper-bridge-test PRIVATE -Wall -Wextra -Wpedantic)
+  set_target_properties(altpaper-bridge-test PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  target_compile_features(altpaper-scene-transport-bridge-test PRIVATE cxx_std_20)
+  target_link_libraries(altpaper-scene-transport-bridge-test PRIVATE altpaper-bridge-test Qt6::Core Qt6::Gui)
+  target_compile_definitions(altpaper-scene-transport-bridge-test PRIVATE ALTPAPER_BRIDGE_TESTING=1)
+  target_compile_options(altpaper-scene-transport-bridge-test PRIVATE -Wall -Wextra -Wpedantic)
+  if(ALTPAPER_ELF_LOADER)
     add_test(NAME scene_transport_bridge
-        COMMAND ${ANISPAPER_ELF_LOADER} $<TARGET_FILE:anispaper-scene-transport-bridge-test>)
+        COMMAND ${ALTPAPER_ELF_LOADER} $<TARGET_FILE:altpaper-scene-transport-bridge-test>)
   else()
     add_test(NAME scene_transport_bridge
-        COMMAND $<TARGET_FILE:anispaper-scene-transport-bridge-test>)
+        COMMAND $<TARGET_FILE:altpaper-scene-transport-bridge-test>)
   endif()
-  add_executable(anispaper-dmabuf-channel-test tests/dmabuf_channel_test.cpp)
-  target_compile_features(anispaper-dmabuf-channel-test PRIVATE cxx_std_20)
-  target_link_libraries(anispaper-dmabuf-channel-test PRIVATE anispaper-bridge Qt6::Core Qt6::Gui)
-  target_compile_options(anispaper-dmabuf-channel-test PRIVATE -Wall -Wextra -Wpedantic)
-  add_test(NAME dmabuf_channel COMMAND anispaper-dmabuf-channel-test)
-  add_executable(anispaper-dmabuf-hidden-views-test tests/dmabuf_hidden_views_test.cpp)
-  target_compile_features(anispaper-dmabuf-hidden-views-test PRIVATE cxx_std_20)
-  target_link_libraries(anispaper-dmabuf-hidden-views-test PRIVATE anispaper-bridge Qt6::Core Qt6::Gui)
-  target_compile_options(anispaper-dmabuf-hidden-views-test PRIVATE -Wall -Wextra -Wpedantic)
-  add_test(NAME dmabuf_hidden_views COMMAND anispaper-dmabuf-hidden-views-test)
-  add_executable(anispaper-layout-test tests/layout_test.cpp)
-  target_compile_features(anispaper-layout-test PRIVATE cxx_std_20)
-  target_link_libraries(anispaper-layout-test PRIVATE Qt6::Core)
-  target_compile_options(anispaper-layout-test PRIVATE -Wall -Wextra -Wpedantic)
-  add_test(NAME layout COMMAND anispaper-layout-test)
-  add_executable(anispaper-scene-project-test tests/scene_project_test.cpp)
-  target_compile_features(anispaper-scene-project-test PRIVATE cxx_std_20)
-  target_link_libraries(anispaper-scene-project-test PRIVATE Qt6::Core)
-  target_compile_options(anispaper-scene-project-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
-  add_test(NAME scene_project COMMAND anispaper-scene-project-test)
+  add_executable(altpaper-dmabuf-channel-test tests/dmabuf_channel_test.cpp)
+  target_compile_features(altpaper-dmabuf-channel-test PRIVATE cxx_std_20)
+  target_link_libraries(altpaper-dmabuf-channel-test PRIVATE altpaper-bridge Qt6::Core Qt6::Gui)
+  target_compile_options(altpaper-dmabuf-channel-test PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME dmabuf_channel COMMAND altpaper-dmabuf-channel-test)
+  add_executable(altpaper-dmabuf-hidden-views-test tests/dmabuf_hidden_views_test.cpp)
+  target_compile_features(altpaper-dmabuf-hidden-views-test PRIVATE cxx_std_20)
+  target_link_libraries(altpaper-dmabuf-hidden-views-test PRIVATE altpaper-bridge Qt6::Core Qt6::Gui)
+  target_compile_options(altpaper-dmabuf-hidden-views-test PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME dmabuf_hidden_views COMMAND altpaper-dmabuf-hidden-views-test)
+  add_executable(altpaper-layout-test tests/layout_test.cpp)
+  target_compile_features(altpaper-layout-test PRIVATE cxx_std_20)
+  target_link_libraries(altpaper-layout-test PRIVATE Qt6::Core)
+  target_compile_options(altpaper-layout-test PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME layout COMMAND altpaper-layout-test)
+  add_executable(altpaper-scene-project-test tests/scene_project_test.cpp)
+  target_compile_features(altpaper-scene-project-test PRIVATE cxx_std_20)
+  target_link_libraries(altpaper-scene-project-test PRIVATE Qt6::Core)
+  target_compile_options(altpaper-scene-project-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+  add_test(NAME scene_project COMMAND altpaper-scene-project-test)
   # The engine on made-up projects: needs a display and a session bus.
-  find_program(ANISPAPER_DBUS_RUN_SESSION dbus-run-session)
-  if(ANISPAPER_DBUS_RUN_SESSION AND TARGET anis-paper-scene-engine)
-    add_test(NAME scene_failures COMMAND ${ANISPAPER_DBUS_RUN_SESSION} --
+  find_program(ALTPAPER_DBUS_RUN_SESSION dbus-run-session)
+  if(ALTPAPER_DBUS_RUN_SESSION AND TARGET altpaper-scene-engine)
+    add_test(NAME scene_failures COMMAND ${ALTPAPER_DBUS_RUN_SESSION} --
         ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/scene_failures_smoke.py
-        $<TARGET_FILE:anis-paper-scene-engine>)
+        $<TARGET_FILE:altpaper-scene-engine>)
     set_tests_properties(scene_failures PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
-    add_test(NAME scene_attack COMMAND ${ANISPAPER_DBUS_RUN_SESSION} --
+    add_test(NAME scene_attack COMMAND ${ALTPAPER_DBUS_RUN_SESSION} --
         ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/scene_attack_test.py
-        $<TARGET_FILE:anis-paper-scene-engine>)
+        $<TARGET_FILE:altpaper-scene-engine>)
     set_tests_properties(scene_attack PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 400)
     add_test(NAME scene_daemon_attack COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/scene_daemon_attack.py
-        $<TARGET_FILE:anis-paperd> $<TARGET_FILE:anis-paper-scene-engine>)
+        $<TARGET_FILE:altpaperd> $<TARGET_FILE:altpaper-scene-engine>)
     set_tests_properties(scene_daemon_attack PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
     add_test(NAME scene_audio_stop COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/scene_audio_stop_test.py
-        $<TARGET_FILE:anis-paperd> $<TARGET_FILE:anis-paper-scene-engine>)
+        $<TARGET_FILE:altpaperd> $<TARGET_FILE:altpaper-scene-engine>)
     set_tests_properties(scene_audio_stop PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
     add_test(NAME scene_audio_attack COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/scene_audio_attack.py
-        $<TARGET_FILE:anis-paperd> $<TARGET_FILE:anis-paper-scene-engine> --cycles 100)
+        $<TARGET_FILE:altpaperd> $<TARGET_FILE:altpaper-scene-engine> --cycles 100)
     set_tests_properties(scene_audio_attack PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1200)
   endif()
-  add_executable(anispaper-isolated-renderer-cleanup-test
+  add_executable(altpaper-isolated-renderer-cleanup-test
       tests/isolated_renderer_cleanup_test.cpp
       src/renderers/renderer.h
       src/renderers/isolated_renderer.h
       src/renderers/isolated_renderer.cpp
       src/common/wayland_monitor.h
       src/common/wayland_monitor.cpp)
-  target_compile_features(anispaper-isolated-renderer-cleanup-test PRIVATE cxx_std_20)
-  target_link_libraries(anispaper-isolated-renderer-cleanup-test PRIVATE
-      anispaper-bridge Qt6::Core Qt6::Gui Qt6::DBus PkgConfig::WAYLAND_CLIENT PkgConfig::XRANDR PkgConfig::X11)
-  target_compile_definitions(anispaper-isolated-renderer-cleanup-test PRIVATE
-      ANISPAPER_ISOLATED_RENDERER_TESTING=1)
-  target_compile_options(anispaper-isolated-renderer-cleanup-test PRIVATE -Wall -Wextra -Wpedantic)
-  add_executable(anispaper-scene-session-recovery-test
+  target_compile_features(altpaper-isolated-renderer-cleanup-test PRIVATE cxx_std_20)
+  target_link_libraries(altpaper-isolated-renderer-cleanup-test PRIVATE
+      altpaper-bridge Qt6::Core Qt6::Gui Qt6::DBus PkgConfig::WAYLAND_CLIENT PkgConfig::XRANDR PkgConfig::X11)
+  target_compile_definitions(altpaper-isolated-renderer-cleanup-test PRIVATE
+      ALTPAPER_ISOLATED_RENDERER_TESTING=1)
+  target_compile_options(altpaper-isolated-renderer-cleanup-test PRIVATE -Wall -Wextra -Wpedantic)
+  add_executable(altpaper-scene-session-recovery-test
       tests/scene_session_recovery_test.cpp
       src/renderers/renderer.h
       src/renderers/isolated_renderer.h src/renderers/isolated_renderer.cpp
@@ -406,150 +407,150 @@ if(BUILD_TESTING)
       src/renderers/scene_renderer.h src/renderers/scene_renderer.cpp
       src/renderers/static_image_renderer.h src/renderers/static_image_renderer.cpp
       src/common/wayland_monitor.h src/common/wayland_monitor.cpp)
-  target_compile_features(anispaper-scene-session-recovery-test PRIVATE cxx_std_20)
-  target_link_libraries(anispaper-scene-session-recovery-test PRIVATE
-      anispaper-bridge Qt6::Core Qt6::Gui Qt6::DBus PkgConfig::WAYLAND_CLIENT PkgConfig::XRANDR PkgConfig::X11)
-  find_program(ANISPAPER_DBUS_RUN_SESSION dbus-run-session)
-  if(ANISPAPER_DBUS_RUN_SESSION)
-    if(ANISPAPER_ELF_LOADER)
-      add_test(NAME scene_session_recovery COMMAND ${ANISPAPER_DBUS_RUN_SESSION} --
-          ${ANISPAPER_ELF_LOADER} $<TARGET_FILE:anispaper-scene-session-recovery-test>)
+  target_compile_features(altpaper-scene-session-recovery-test PRIVATE cxx_std_20)
+  target_link_libraries(altpaper-scene-session-recovery-test PRIVATE
+      altpaper-bridge Qt6::Core Qt6::Gui Qt6::DBus PkgConfig::WAYLAND_CLIENT PkgConfig::XRANDR PkgConfig::X11)
+  find_program(ALTPAPER_DBUS_RUN_SESSION dbus-run-session)
+  if(ALTPAPER_DBUS_RUN_SESSION)
+    if(ALTPAPER_ELF_LOADER)
+      add_test(NAME scene_session_recovery COMMAND ${ALTPAPER_DBUS_RUN_SESSION} --
+          ${ALTPAPER_ELF_LOADER} $<TARGET_FILE:altpaper-scene-session-recovery-test>)
     else()
-      add_test(NAME scene_session_recovery COMMAND ${ANISPAPER_DBUS_RUN_SESSION} --
-          $<TARGET_FILE:anispaper-scene-session-recovery-test>)
+      add_test(NAME scene_session_recovery COMMAND ${ALTPAPER_DBUS_RUN_SESSION} --
+          $<TARGET_FILE:altpaper-scene-session-recovery-test>)
     endif()
     set_tests_properties(scene_session_recovery PROPERTIES TIMEOUT 60)
   endif()
-  if(ANISPAPER_ELF_LOADER)
+  if(ALTPAPER_ELF_LOADER)
     add_test(NAME isolated_renderer_cleanup
-        COMMAND ${ANISPAPER_ELF_LOADER} $<TARGET_FILE:anispaper-isolated-renderer-cleanup-test>)
+        COMMAND ${ALTPAPER_ELF_LOADER} $<TARGET_FILE:altpaper-isolated-renderer-cleanup-test>)
   else()
     add_test(NAME isolated_renderer_cleanup
-        COMMAND $<TARGET_FILE:anispaper-isolated-renderer-cleanup-test>)
+        COMMAND $<TARGET_FILE:altpaper-isolated-renderer-cleanup-test>)
   endif()
-  add_executable(anispaper-plasma-wallpaper-activator-test
+  add_executable(altpaper-plasma-wallpaper-activator-test
       tests/plasma_wallpaper_activator_test.cpp
       src/daemon/plasma_wallpaper_activator.h
       src/daemon/plasma_wallpaper_activator.cpp)
-  target_compile_features(anispaper-plasma-wallpaper-activator-test PRIVATE cxx_std_20)
-  target_link_libraries(anispaper-plasma-wallpaper-activator-test PRIVATE Qt6::Core Qt6::DBus)
-  target_compile_options(anispaper-plasma-wallpaper-activator-test PRIVATE -Wall -Wextra -Wpedantic)
-  if(ANISPAPER_ELF_LOADER)
+  target_compile_features(altpaper-plasma-wallpaper-activator-test PRIVATE cxx_std_20)
+  target_link_libraries(altpaper-plasma-wallpaper-activator-test PRIVATE Qt6::Core Qt6::DBus)
+  target_compile_options(altpaper-plasma-wallpaper-activator-test PRIVATE -Wall -Wextra -Wpedantic)
+  if(ALTPAPER_ELF_LOADER)
     add_test(NAME plasma_wallpaper_activator
-        COMMAND ${ANISPAPER_ELF_LOADER} $<TARGET_FILE:anispaper-plasma-wallpaper-activator-test>)
+        COMMAND ${ALTPAPER_ELF_LOADER} $<TARGET_FILE:altpaper-plasma-wallpaper-activator-test>)
   else()
     add_test(NAME plasma_wallpaper_activator
-        COMMAND $<TARGET_FILE:anispaper-plasma-wallpaper-activator-test>)
+        COMMAND $<TARGET_FILE:altpaper-plasma-wallpaper-activator-test>)
   endif()
-  add_executable(anispaper-gpu-vendor-test
+  add_executable(altpaper-gpu-vendor-test
       tests/gpu_vendor_test.cpp
       src/common/gpu_vendor.h
       src/common/gpu_vendor.cpp)
-  target_compile_features(anispaper-gpu-vendor-test PRIVATE cxx_std_20)
-  target_link_libraries(anispaper-gpu-vendor-test PRIVATE Qt6::Core)
-  target_compile_options(anispaper-gpu-vendor-test PRIVATE -Wall -Wextra -Wpedantic)
-  if(ANISPAPER_ELF_LOADER)
+  target_compile_features(altpaper-gpu-vendor-test PRIVATE cxx_std_20)
+  target_link_libraries(altpaper-gpu-vendor-test PRIVATE Qt6::Core)
+  target_compile_options(altpaper-gpu-vendor-test PRIVATE -Wall -Wextra -Wpedantic)
+  if(ALTPAPER_ELF_LOADER)
     add_test(NAME gpu_vendor
-        COMMAND ${ANISPAPER_ELF_LOADER} $<TARGET_FILE:anispaper-gpu-vendor-test>)
+        COMMAND ${ALTPAPER_ELF_LOADER} $<TARGET_FILE:altpaper-gpu-vendor-test>)
   else()
     add_test(NAME gpu_vendor
-        COMMAND $<TARGET_FILE:anispaper-gpu-vendor-test>)
+        COMMAND $<TARGET_FILE:altpaper-gpu-vendor-test>)
     endif()
-    add_executable(anispaper-wallpaper-properties-test
+    add_executable(altpaper-wallpaper-properties-test
         tests/wallpaper_properties_test.cpp
         src/renderers/wallpaper_properties.h)
-    target_compile_features(anispaper-wallpaper-properties-test PRIVATE cxx_std_20)
-    target_link_libraries(anispaper-wallpaper-properties-test PRIVATE Qt6::Core)
-    target_compile_options(anispaper-wallpaper-properties-test PRIVATE -Wall -Wextra -Wpedantic)
-    if(ANISPAPER_ELF_LOADER)
+    target_compile_features(altpaper-wallpaper-properties-test PRIVATE cxx_std_20)
+    target_link_libraries(altpaper-wallpaper-properties-test PRIVATE Qt6::Core)
+    target_compile_options(altpaper-wallpaper-properties-test PRIVATE -Wall -Wextra -Wpedantic)
+    if(ALTPAPER_ELF_LOADER)
       add_test(NAME wallpaper_properties
-          COMMAND ${ANISPAPER_ELF_LOADER} $<TARGET_FILE:anispaper-wallpaper-properties-test>)
+          COMMAND ${ALTPAPER_ELF_LOADER} $<TARGET_FILE:altpaper-wallpaper-properties-test>)
     else()
       add_test(NAME wallpaper_properties
-          COMMAND $<TARGET_FILE:anispaper-wallpaper-properties-test>)
+          COMMAND $<TARGET_FILE:altpaper-wallpaper-properties-test>)
     endif()
-  add_test(NAME f1_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f1_integration.py $<TARGET_FILE:anis-paperd>)
+  add_test(NAME f1_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f1_integration.py $<TARGET_FILE:altpaperd>)
   set_tests_properties(f1_integration PROPERTIES SKIP_RETURN_CODE 77)
-  add_test(NAME layout_rpc COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/layout_rpc_test.py $<TARGET_FILE:anis-paperd>)
-  add_test(NAME layout_attack COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/layout_attack_test.py $<TARGET_FILE:anis-paperd>)
-  add_test(NAME f2_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f2_integration.py $<TARGET_FILE:anis-paperd>)
+  add_test(NAME layout_rpc COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/layout_rpc_test.py $<TARGET_FILE:altpaperd>)
+  add_test(NAME layout_attack COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/layout_attack_test.py $<TARGET_FILE:altpaperd>)
+  add_test(NAME f2_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f2_integration.py $<TARGET_FILE:altpaperd>)
   set_tests_properties(f2_integration PROPERTIES SKIP_RETURN_CODE 77)
-  add_test(NAME f2_renderer_child COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f2_renderer_child.py $<TARGET_FILE:anis-paperd>)
+  add_test(NAME f2_renderer_child COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f2_renderer_child.py $<TARGET_FILE:altpaperd>)
   set_tests_properties(f2_renderer_child PROPERTIES SKIP_RETURN_CODE 77)
-  add_executable(anispaper-f3-plugin-smoke tests/f3_plugin_smoke.cpp)
-  target_compile_features(anispaper-f3-plugin-smoke PRIVATE cxx_std_20)
-  target_link_libraries(anispaper-f3-plugin-smoke PRIVATE anispaper-bridge Qt6::Core Qt6::Gui Qt6::Quick Qt6::Qml)
-  target_compile_definitions(anispaper-f3-plugin-smoke PRIVATE
-      ANISPAPER_FRAME_QML_IMPORT_PATH="${CMAKE_CURRENT_BINARY_DIR}/qml"
-      ANISPAPER_FRAME_QML_SOURCE_DIR="${ANISPAPER_FRAME_QML_BUILD_DIR}")
-  target_compile_options(anispaper-f3-plugin-smoke PRIVATE -Wall -Wextra -Wpedantic)
-  add_dependencies(anispaper-f3-plugin-smoke anispaperframeprovider)
-  add_test(NAME f3_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f3_integration.py $<TARGET_FILE:anis-paperd> $<TARGET_FILE:anispaper-f3-plugin-smoke>)
+  add_executable(altpaper-f3-plugin-smoke tests/f3_plugin_smoke.cpp)
+  target_compile_features(altpaper-f3-plugin-smoke PRIVATE cxx_std_20)
+  target_link_libraries(altpaper-f3-plugin-smoke PRIVATE altpaper-bridge Qt6::Core Qt6::Gui Qt6::Quick Qt6::Qml)
+  target_compile_definitions(altpaper-f3-plugin-smoke PRIVATE
+      ALTPAPER_FRAME_QML_IMPORT_PATH="${CMAKE_CURRENT_BINARY_DIR}/qml"
+      ALTPAPER_FRAME_QML_SOURCE_DIR="${ALTPAPER_FRAME_QML_BUILD_DIR}")
+  target_compile_options(altpaper-f3-plugin-smoke PRIVATE -Wall -Wextra -Wpedantic)
+  add_dependencies(altpaper-f3-plugin-smoke altpaperframeprovider)
+  add_test(NAME f3_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f3_integration.py $<TARGET_FILE:altpaperd> $<TARGET_FILE:altpaper-f3-plugin-smoke>)
   set_tests_properties(f3_integration PROPERTIES SKIP_RETURN_CODE 77)
-  if(ANISPAPER_ENABLE_SCENE_ENGINE)
+  if(ALTPAPER_ENABLE_SCENE_ENGINE)
     pkg_check_modules(GLEW REQUIRED IMPORTED_TARGET glew)
-    add_executable(anispaper-dmabuf-proof-producer tests/dmabuf_proof_producer.cpp)
-    target_compile_features(anispaper-dmabuf-proof-producer PRIVATE cxx_std_20)
-    target_link_libraries(anispaper-dmabuf-proof-producer PRIVATE glfw PkgConfig::GLEW PkgConfig::EGL)
+    add_executable(altpaper-dmabuf-proof-producer tests/dmabuf_proof_producer.cpp)
+    target_compile_features(altpaper-dmabuf-proof-producer PRIVATE cxx_std_20)
+    target_link_libraries(altpaper-dmabuf-proof-producer PRIVATE glfw PkgConfig::GLEW PkgConfig::EGL)
   endif()
-  add_executable(anispaper-dmabuf-proof-viewer tests/dmabuf_proof_viewer.cpp)
-  target_compile_features(anispaper-dmabuf-proof-viewer PRIVATE cxx_std_20)
-  target_link_libraries(anispaper-dmabuf-proof-viewer PRIVATE Qt6::Gui Qt6::Quick Qt6::Qml)
-  target_compile_definitions(anispaper-dmabuf-proof-viewer PRIVATE
-      ANISPAPER_FRAME_QML_IMPORT_PATH="${CMAKE_CURRENT_BINARY_DIR}/qml")
-  add_dependencies(anispaper-dmabuf-proof-viewer anispaperframeprovider)
-  add_test(NAME f4_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f4_integration.py $<TARGET_FILE:anis-paperd> $<TARGET_FILE:anispaper-ui-backend-test>)
+  add_executable(altpaper-dmabuf-proof-viewer tests/dmabuf_proof_viewer.cpp)
+  target_compile_features(altpaper-dmabuf-proof-viewer PRIVATE cxx_std_20)
+  target_link_libraries(altpaper-dmabuf-proof-viewer PRIVATE Qt6::Gui Qt6::Quick Qt6::Qml)
+  target_compile_definitions(altpaper-dmabuf-proof-viewer PRIVATE
+      ALTPAPER_FRAME_QML_IMPORT_PATH="${CMAKE_CURRENT_BINARY_DIR}/qml")
+  add_dependencies(altpaper-dmabuf-proof-viewer altpaperframeprovider)
+  add_test(NAME f4_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/f4_integration.py $<TARGET_FILE:altpaperd> $<TARGET_FILE:altpaper-ui-backend-test>)
   set_tests_properties(f4_integration PROPERTIES SKIP_RETURN_CODE 77)
-  add_test(NAME web_child COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_child.py $<TARGET_FILE:anis-paperd>)
-  add_test(NAME dmabuf_child COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dmabuf_child.py $<TARGET_FILE:anis-paperd>)
+  add_test(NAME web_child COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_child.py $<TARGET_FILE:altpaperd>)
+  add_test(NAME dmabuf_child COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dmabuf_child.py $<TARGET_FILE:altpaperd>)
   set_tests_properties(dmabuf_child PROPERTIES SKIP_RETURN_CODE 77)
-  add_test(NAME orphan_child COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/orphan_child.py $<TARGET_FILE:anis-paperd>)
+  add_test(NAME orphan_child COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/orphan_child.py $<TARGET_FILE:altpaperd>)
   set_tests_properties(orphan_child PROPERTIES SKIP_RETURN_CODE 77)
-  add_test(NAME preset_catalog COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/preset_catalog.py $<TARGET_FILE:anis-paperd>)
+  add_test(NAME preset_catalog COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/preset_catalog.py $<TARGET_FILE:altpaperd>)
   set_tests_properties(web_child PROPERTIES SKIP_RETURN_CODE 77)
   # Real sound from a private sound server; about 12 minutes.
-  add_test(NAME web_audio_attack COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_audio_attack.py $<TARGET_FILE:anis-paperd>)
+  add_test(NAME web_audio_attack COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_audio_attack.py $<TARGET_FILE:altpaperd>)
   set_tests_properties(web_audio_attack PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500)
-  add_test(NAME web_offline_daemon COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_offline_daemon.py $<TARGET_FILE:anis-paperd>)
+  add_test(NAME web_offline_daemon COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_offline_daemon.py $<TARGET_FILE:altpaperd>)
   set_tests_properties(web_offline_daemon PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
-  add_test(NAME zero_copy_preview COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/zero_copy_preview_test.py $<TARGET_FILE:anis-paperd>)
+  add_test(NAME zero_copy_preview COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/zero_copy_preview_test.py $<TARGET_FILE:altpaperd>)
   set_tests_properties(zero_copy_preview PROPERTIES SKIP_RETURN_CODE 77)
-  add_executable(anispaper-color-builder-test tests/color_builder_test.cpp
+  add_executable(altpaper-color-builder-test tests/color_builder_test.cpp
     third_party/linux-wallpaperengine/src/WallpaperEngine/Data/Builders/ColorBuilder.cpp
     third_party/linux-wallpaperengine/src/WallpaperEngine/Logging/Log.cpp)
-  target_include_directories(anispaper-color-builder-test PRIVATE third_party/linux-wallpaperengine/src)
-  add_test(NAME color_builder COMMAND anispaper-color-builder-test)
-  add_test(NAME pause_rules COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/pause_rules.py $<TARGET_FILE:anis-paperd>)
+  target_include_directories(altpaper-color-builder-test PRIVATE third_party/linux-wallpaperengine/src)
+  add_test(NAME color_builder COMMAND altpaper-color-builder-test)
+  add_test(NAME pause_rules COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/pause_rules.py $<TARGET_FILE:altpaperd>)
   set_tests_properties(pause_rules PROPERTIES SKIP_RETURN_CODE 77)
-  add_test(NAME pause_attack COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/pause_attack.py $<TARGET_FILE:anis-paperd>)
+  add_test(NAME pause_attack COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/pause_attack.py $<TARGET_FILE:altpaperd>)
   set_tests_properties(pause_attack PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
   add_test(NAME audio_fps_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/audio_fps_contract.py)
   add_test(NAME web_sandbox_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_sandbox_contract.py)
   add_test(NAME ui_preview_cards_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_preview_cards_contract.py)
   add_test(NAME game_pause_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/game_pause_contract.py)
   add_test(NAME gaming_blacklist_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/gaming_blacklist_contract.py)
-  add_executable(anispaper-ui-backend-test
+  add_executable(altpaper-ui-backend-test
       tests/ui_backend_test.cpp
       src/ui/rpc_client.h src/ui/rpc_client.cpp
       src/ui/catalog_model.h src/ui/catalog_model.cpp)
-  target_compile_features(anispaper-ui-backend-test PRIVATE cxx_std_20)
-  target_include_directories(anispaper-ui-backend-test PRIVATE src/ui)
-  target_link_libraries(anispaper-ui-backend-test PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Widgets ZLIB::ZLIB)
-  target_compile_definitions(anispaper-ui-backend-test PRIVATE
+  target_compile_features(altpaper-ui-backend-test PRIVATE cxx_std_20)
+  target_include_directories(altpaper-ui-backend-test PRIVATE src/ui)
+  target_link_libraries(altpaper-ui-backend-test PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Widgets ZLIB::ZLIB)
+  target_compile_definitions(altpaper-ui-backend-test PRIVATE
       DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
-  add_test(NAME ui_backend COMMAND anispaper-ui-backend-test)
-  add_executable(anispaper-ui-page-test
+  add_test(NAME ui_backend COMMAND altpaper-ui-backend-test)
+  add_executable(altpaper-ui-page-test
       tests/ui_page_test.cpp
       src/ui/rpc_client.h src/ui/rpc_client.cpp
       src/ui/catalog_model.h src/ui/catalog_model.cpp
-      src/ui/anispaper-ui.qrc)
-  target_compile_definitions(anispaper-ui-page-test PRIVATE
+      src/ui/altpaper-ui.qrc)
+  target_compile_definitions(altpaper-ui-page-test PRIVATE
       DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
-  target_compile_features(anispaper-ui-page-test PRIVATE cxx_std_20)
-  target_include_directories(anispaper-ui-page-test PRIVATE src/ui)
-  target_link_libraries(anispaper-ui-page-test PRIVATE
+  target_compile_features(altpaper-ui-page-test PRIVATE cxx_std_20)
+  target_include_directories(altpaper-ui-page-test PRIVATE src/ui)
+  target_link_libraries(altpaper-ui-page-test PRIVATE
       Qt6::Core Qt6::Gui Qt6::Network Qt6::Widgets Qt6::WebChannel Qt6::WebEngineWidgets ZLIB::ZLIB)
-  add_test(NAME ui_page COMMAND anispaper-ui-page-test)
+  add_test(NAME ui_page COMMAND altpaper-ui-page-test)
   set_tests_properties(ui_page PROPERTIES TIMEOUT 180)
   find_program(NODE_EXECUTABLE NAMES node nodejs)
   if(NODE_EXECUTABLE)

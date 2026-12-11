@@ -89,12 +89,12 @@ int main(int argc, char **argv) {
   if (!require(qmlImport.isValid(), "could not create temporary QML import root")) {
     return 1;
   }
-  const QString sourceModule = QStringLiteral(ANISPAPER_FRAME_QML_SOURCE_DIR);
-  const QString targetModule = qmlImport.path() + QStringLiteral("/org/anispaper/frame");
+  const QString sourceModule = QStringLiteral(ALTPAPER_FRAME_QML_SOURCE_DIR);
+  const QString targetModule = qmlImport.path() + QStringLiteral("/org/altpaper/frame");
   QDir().mkpath(targetModule);
   for (const QString &file : {QStringLiteral("qmldir"),
                               QStringLiteral("FrameBridgeSupport.qml"),
-                              QStringLiteral("libanispaperframeprovider.so")}) {
+                              QStringLiteral("libaltpaperframeprovider.so")}) {
     if (!QFile::copy(sourceModule + QLatin1Char('/') + file,
                      targetModule + QLatin1Char('/') + file)) {
       std::fprintf(stderr, "f3_plugin_smoke: could not copy QML module file %s\n",
@@ -102,7 +102,7 @@ int main(int argc, char **argv) {
       return 1;
     }
   }
-  QPluginLoader moduleLoader(targetModule + QStringLiteral("/libanispaperframeprovider.so"));
+  QPluginLoader moduleLoader(targetModule + QStringLiteral("/libaltpaperframeprovider.so"));
   if (!require(moduleLoader.instance() != nullptr,
                moduleLoader.errorString().toUtf8().constData())) {
     return 1;
@@ -120,7 +120,7 @@ int main(int argc, char **argv) {
   QQmlComponent component(view.engine());
   const QString qml = QStringLiteral(R"QML(
 import QtQuick
-import org.anispaper.frame 1.0
+import org.altpaper.frame 1.0
 Item {
     width: 96
     height: 64
@@ -134,7 +134,7 @@ Item {
         objectName: "bridgeImage"
         anchors.fill: parent
         cache: false
-        source: "image://anispaper/F3-QML?f=" + parent.frameNo
+        source: "image://altpaper/F3-QML?f=" + parent.frameNo
     }
 }
 )QML");
@@ -157,7 +157,7 @@ Item {
 
   auto *imageObject = root->findChild<QObject *>(QStringLiteral("bridgeImage"));
   auto *provider = dynamic_cast<QQuickImageProvider *>(
-      view.engine()->imageProvider(QStringLiteral("anispaper")));
+      view.engine()->imageProvider(QStringLiteral("altpaper")));
   QSize nativeSize;
   const QImage first = provider ? provider->requestImage(QStringLiteral("F3-QML?f=1"),
                                                           &nativeSize, {})

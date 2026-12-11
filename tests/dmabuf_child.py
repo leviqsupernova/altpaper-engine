@@ -17,7 +17,7 @@ import sys
 import tempfile
 import time
 
-MESSAGE = struct.Struct("=10I2Q4I4I")  # anispaper::dmabuf::Message
+MESSAGE = struct.Struct("=10I2Q4I4I")  # altpaper::dmabuf::Message
 MAGIC = 0x42444E41
 BUFFER, FRAME, RELEASE, NEED_CPU, SNAPSHOT = 1, 2, 3, 6, 7
 
@@ -30,7 +30,7 @@ def require(ok, message):
 class Child:
     def __init__(self, binary, kind, source, size=(640, 360)):
         env = dict(os.environ)
-        env.pop("ANISPAPER_CHILD_SHM_TRANSPORT", None)
+        env.pop("ALTPAPER_CHILD_SHM_TRANSPORT", None)
         env.pop("QTWEBENGINE_CHROMIUM_FLAGS", None)
         self.process = subprocess.Popen(
             [binary, "--renderer-child", "--type", kind, "--file", str(source),
@@ -107,7 +107,7 @@ def check(binary, kind, source, size, animated=True, expect=(), window=None):
         require(transport == size, f"{kind}: transport {transport}, want {size}")
 
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-        sock.connect(f"{os.environ['XDG_RUNTIME_DIR']}/anispaper-frames-producer-"
+        sock.connect(f"{os.environ['XDG_RUNTIME_DIR']}/altpaper-frames-producer-"
                      f"{child.process.pid}.sock")
         buffers = []
         while len(buffers) < 3:
@@ -177,12 +177,12 @@ def check(binary, kind, source, size, animated=True, expect=(), window=None):
 
 def main():
     if len(sys.argv) != 2:
-        print("usage: dmabuf_child.py /path/to/anis-paperd", file=sys.stderr)
+        print("usage: dmabuf_child.py /path/to/altpaperd", file=sys.stderr)
         return 1
     if not os.environ.get("WAYLAND_DISPLAY") or not shutil.which("ffmpeg"):
         print("dmabuf_child: SKIP needs a Wayland session and ffmpeg")
         return 77
-    with tempfile.TemporaryDirectory(prefix="anispaper-dmabuf-") as directory:
+    with tempfile.TemporaryDirectory(prefix="altpaper-dmabuf-") as directory:
         video = pathlib.Path(directory) / "clip.mp4"
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
                         "testsrc=size=320x240:rate=30:duration=2", "-pix_fmt", "yuv420p",

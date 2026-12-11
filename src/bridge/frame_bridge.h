@@ -9,16 +9,16 @@
 
 #include <cstddef>
 #include <memory>
-#ifdef ANISPAPER_BRIDGE_TESTING
+#ifdef ALTPAPER_BRIDGE_TESTING
 #include <functional>
 #endif
 
 // POSIX shared memory is used rather than an anonymous memfd because the
 // Plasma plugin is an independent process and must be able to map the bridge
-// by output name.  The stable public name is /anispaper-<sanitized-output>.
+// by output name.  The stable public name is /altpaper-<sanitized-output>.
 // /dev/shm is machine-wide, so a process whose XDG_RUNTIME_DIR is not the
 // session's own (a disposable test daemon and its readers) puts the first 8 hex
-// digits of the MD5 of that path in front: /anispaper-<hash>-<output>.
+// digits of the MD5 of that path in front: /altpaper-<hash>-<output>.
 QString sanitizeBridgeOutput(const QString &output);
 QString bridgeShmName(const QString &output);
 
@@ -67,7 +67,7 @@ class FrameBridge final {
   // Owned on-demand copy for previews/snapshots.  This is intentionally not a
   // per-frame transport buffer.
   QImage snapshot() const;
-#ifdef ANISPAPER_BRIDGE_TESTING
+#ifdef ALTPAPER_BRIDGE_TESTING
   // Test-only deterministic interleave point after the public busy marker and
   // halfway through a direct copy.  It is not compiled into production.
   void setSceneCopyHookForTesting(std::function<void()> hook);

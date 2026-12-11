@@ -2,7 +2,7 @@
 """A disposable daemon starts and stops scenes that play sound, many times over.
 Every engine must leave by itself, with status 0, before the daemon's kill guard.
 
-  tests/scene_audio_stop_test.py anis-paperd anis-paper-scene-engine [--cycles N]
+  tests/scene_audio_stop_test.py altpaperd altpaper-scene-engine [--cycles N]
 
 Sound goes to SDL's dummy driver and no PulseAudio or PipeWire server can be
 reached, so the session's is never touched. Needs a graphical session and
@@ -68,9 +68,9 @@ def main():
         skip("no graphical session")
     daemon_bin, engine_bin = sys.argv[1], sys.argv[2]
     cycles = int(sys.argv[sys.argv.index("--cycles") + 1]) if "--cycles" in sys.argv else 200
-    with tempfile.TemporaryDirectory(prefix="anis-audio-stop-", dir="/tmp") as temporary:
+    with tempfile.TemporaryDirectory(prefix="altp-audio-stop-", dir="/tmp") as temporary:
         root = pathlib.Path(temporary)
-        for name in ("rt", "cfg/anispaper", "assets", "walls"):
+        for name in ("rt", "cfg/altpaper", "assets", "walls"):
             (root / name).mkdir(parents=True)
         (root / "rt").chmod(0o700)
         audio_scene(root / "walls/loops", "loops", [("loop", 0.6)] * 12)
@@ -85,7 +85,7 @@ def main():
         wrapper.write_text(WRAPPER.format(engine=os.path.abspath(engine_bin), log=str(log),
                                           errors=str(errors)))
         wrapper.chmod(0o755)
-        (root / "cfg/anispaper/settings.json").write_text(json.dumps(
+        (root / "cfg/altpaper/settings.json").write_text(json.dumps(
             {"customFolders": [str(root / "walls")], "favorites": [], "fpsCap": 30,
              "defaultVolume": 0, "retryQuota": 3, "gamingMode": "off"}))
         wayland = os.environ["WAYLAND_DISPLAY"]
@@ -94,9 +94,9 @@ def main():
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("PIPEWIRE_", "PULSE_"))}
         env.update(XDG_RUNTIME_DIR=str(root / "rt"), XDG_CONFIG_HOME=str(root / "cfg"),
-                   WAYLAND_DISPLAY=wayland, ANISPAPER_WE_ASSETS=str(root / "assets"),
-                   ANISPAPER_SCENE_ENGINE_BIN=str(wrapper), ANISPAPER_SCENE_NO_DMABUF="1",
-                   ANISPAPER_TEST_OUTPUTS=f"{OUTPUT}:640x360+0+0", SDL_AUDIODRIVER="dummy",
+                   WAYLAND_DISPLAY=wayland, ALTPAPER_WE_ASSETS=str(root / "assets"),
+                   ALTPAPER_SCENE_ENGINE_BIN=str(wrapper), ALTPAPER_SCENE_NO_DMABUF="1",
+                   ALTPAPER_TEST_OUTPUTS=f"{OUTPUT}:640x360+0+0", SDL_AUDIODRIVER="dummy",
                    PULSE_SERVER="unix:/nonexistent", PIPEWIRE_REMOTE="/nonexistent")
         daemon = Daemon(daemon_bin, root, env)
         try:

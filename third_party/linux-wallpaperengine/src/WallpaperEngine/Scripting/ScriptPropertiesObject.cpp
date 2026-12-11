@@ -54,7 +54,7 @@ int scriptproperties_property_set (
     return -1;
 }
 
-// AnisPaper: the creator remembers each declared default; finish() returns them
+// Altpaper Engine: the creator remembers each declared default; finish() returns them
 // overridden by what the scene sets.
 JSValue scriptpropertiescreator_add (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     if (argc > 0 && JS_IsObject (argv[0])) {

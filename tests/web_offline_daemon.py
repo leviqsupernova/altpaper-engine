@@ -6,7 +6,7 @@ Each run of the page fetches /start?<run> on load, listens after a while, and
 from its first sound keeps asking the network (must fail), keeps loading a
 file of its own (must work) and keeps animating (frames must keep coming).
 
-usage: web_offline_daemon.py /path/to/anis-paperd
+usage: web_offline_daemon.py /path/to/altpaperd
 """
 
 import contextlib
@@ -82,18 +82,18 @@ class Daemon:
                    XDG_DATA_HOME=root + "/data", XDG_CACHE_HOME=root + "/cache",
                    XAUTHORITY=os.environ.get("XAUTHORITY", os.path.expanduser("~/.Xauthority")),
                    DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent",
-                   ANISPAPER_STEAM_VDF=library_vdf, ANISPAPER_FAKE_AUDIO="440,440",
-                   ANISPAPER_WEB_CONSOLE="1", **extra)
+                   ALTPAPER_STEAM_VDF=library_vdf, ALTPAPER_FAKE_AUDIO="440,440",
+                   ALTPAPER_WEB_CONSOLE="1", **extra)
         env.pop("WAYLAND_DISPLAY", None)
         self.log = root + "/daemon.log"
         self.process = subprocess.Popen([binary], env=env, stdout=open(self.log, "wb"),
                                         stderr=subprocess.STDOUT, start_new_session=True)
         deadline = time.monotonic() + 15
-        while not os.path.exists(self.runtime + "/anispaper.sock"):
+        while not os.path.exists(self.runtime + "/altpaper.sock"):
             if time.monotonic() > deadline or self.process.poll() is not None:
                 raise AssertionError("daemon did not start")
             time.sleep(0.05)
-        self.rpc = Rpc(self.runtime + "/anispaper.sock")
+        self.rpc = Rpc(self.runtime + "/altpaper.sock")
         self.server = server
 
     def stop(self):
@@ -107,7 +107,7 @@ class Daemon:
 
     def said(self):
         return [line.split(" ", 1)[1] for line in open(self.log, errors="replace").read().splitlines()
-                if line.startswith("ANISPAPER_AUDIO ")]
+                if line.startswith("ALTPAPER_AUDIO ")]
 
     def renderer(self, output):
         for entry in self.rpc.call("status.get")["result"].get("renderers", []):
@@ -120,7 +120,7 @@ class Daemon:
         self.pids.add(pid)
         out = []
         with contextlib.suppress(OSError):
-            for line in open(f"/tmp/anispaper-web-console-{pid}.log", errors="replace"):
+            for line in open(f"/tmp/altpaper-web-console-{pid}.log", errors="replace"):
                 at = line.find("msg=S ")
                 if at >= 0:
                     with contextlib.suppress(ValueError):
@@ -158,7 +158,7 @@ def tree_cpu(pid):
 def frames_seen(daemon, output, seconds):
     """Zero-copy frames a view is sent in `seconds`."""
     view = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-    view.connect(f"{daemon.runtime}/anispaper-frames-{output}.sock")
+    view.connect(f"{daemon.runtime}/altpaper-frames-{output}.sock")
     import struct
     held, count = None, 0
     view.send(struct.pack(FMT, 0x42444E41, KIND_NEED_CPU, *([0] * 8), 0x00FFFFFFFFFFFFFF,
@@ -252,7 +252,7 @@ def library(root):
 
 
 def scenario(binary, name, extra, zero_copy, layout=None):
-    root = tempfile.mkdtemp(prefix="anis-wo-", dir="/tmp")  # short: sun_path
+    root = tempfile.mkdtemp(prefix="altp-wo-", dir="/tmp")  # short: sun_path
     daemon = None
     problems = []
     try:
@@ -310,7 +310,7 @@ def scenario(binary, name, extra, zero_copy, layout=None):
                       sep="\n")
         for pid in daemon.pids if daemon else ():
             with contextlib.suppress(OSError):
-                os.unlink(f"/tmp/anispaper-web-console-{pid}.log")
+                os.unlink(f"/tmp/altpaper-web-console-{pid}.log")
         shutil.rmtree(root, ignore_errors=True)
 
 
@@ -325,11 +325,11 @@ def main():
     one = "WO-1:1280x720+0+0"
     two = "WO-1:1280x720+0+0,WO-2:1280x720+1280+0"
     for name, extra, zero_copy, layout in (
-            ("zero-copy", {"ANISPAPER_TEST_OUTPUTS": one}, True, None),
-            ("shared memory", {"ANISPAPER_TEST_OUTPUTS": one, "ANISPAPER_NO_DMABUF": "1",
-                               "ANISPAPER_SCENE_NO_DMABUF": "1"}, False, None),
-            ("clone", {"ANISPAPER_TEST_OUTPUTS": two}, False, "clone"),
-            ("span", {"ANISPAPER_TEST_OUTPUTS": two}, False, "span")):
+            ("zero-copy", {"ALTPAPER_TEST_OUTPUTS": one}, True, None),
+            ("shared memory", {"ALTPAPER_TEST_OUTPUTS": one, "ALTPAPER_NO_DMABUF": "1",
+                               "ALTPAPER_SCENE_NO_DMABUF": "1"}, False, None),
+            ("clone", {"ALTPAPER_TEST_OUTPUTS": two}, False, "clone"),
+            ("span", {"ALTPAPER_TEST_OUTPUTS": two}, False, "span")):
         problems = scenario(sys.argv[1], name, extra, zero_copy, layout)
         print(f"web_offline_daemon: {name}: {'FAIL ' + '; '.join(problems) if problems else 'ok'}",
               flush=True)

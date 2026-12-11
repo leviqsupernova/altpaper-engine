@@ -1,12 +1,12 @@
-# Performance pipeline `scene` — anis-paper-scene-engine → Plasma
+# Performance pipeline `scene` — altpaper-scene-engine → Plasma
 
 Escena de benchmark: `steam:1155012801` (Steam Workshop 431960), salida `HDMI-A-1`
-1920x1080, `--fps 60` pedido al engine. Mediciones con `ANISPAPER_SCENE_PROFILE=1`
-(child) y `ANISPAPER_PROFILE=1` (daemon), ventanas de 120 frames.
+1920x1080, `--fps 60` pedido al engine. Mediciones con `ALTPAPER_SCENE_PROFILE=1`
+(child) y `ALTPAPER_PROFILE=1` (daemon), ventanas de 120 frames.
 
 ## FASE 1 — BASELINE (arquitectura JPEG/base64/JSON, ~26 FPS)
 
-### Child `anis-paper-scene-engine` (avg ms / p95 ms, n=120 por ventana)
+### Child `altpaper-scene-engine` (avg ms / p95 ms, n=120 por ventana)
 
 | Etapa                | avg   | p95   | notas                                              |
 |----------------------|-------|-------|----------------------------------------------------|
@@ -21,7 +21,7 @@ Escena de benchmark: `steam:1155012801` (Steam Workshop 431960), salida `HDMI-A-
 El resto del periodo (~17 ms) es render/update GPU del engine + swap.
 CPU child ≈ 47 %, RAM ≈ 207 MB.
 
-### Parent `anis-paperd`
+### Parent `altpaperd`
 
 | Etapa        | avg   | p95  |
 |--------------|-------|------|
@@ -34,10 +34,10 @@ CPU child ≈ 47 %, RAM ≈ 207 MB.
 CPU daemon ≈ 71 %, RAM ≈ 161 MB. Cada `frame_` pasa
 `JPEG bytes → QImage RGB → convert RGBA8888 → copia al SHM` = 3+ copias.
 
-### Plugin Plasma (`org.anispaper.frame`)
+### Plugin Plasma (`org.altpaper.frame`)
 
 - `Timer { interval: 33 }` → **techo ~30 FPS aunque el engine dé más**.
-- Cada tick recarga `image://anispaper/<output>?f=N` con `cache:false`,
+- Cada tick recarga `image://altpaper/<output>?f=N` con `cache:false`,
   `asynchronous:false` → carga síncrona en GUI thread de plasmashell.
 - Provider: **por request hace `shm_open` + `mmap` + `QImage::copy()` (8.3 MB)
   + `munmap` + `close`** → syscall storm + copia completa por frame.
@@ -84,7 +84,7 @@ Puntos 7 y 8 quedan pendientes documentados abajo.
 ### Cambios aplicados
 
 **Child `src/scene_engine/main.cpp`**
-- `SceneTransport`: POSIX shm `/anispaper-scene-<pid>`, header propio `ANST`
+- `SceneTransport`: POSIX shm `/altpaper-scene-<pid>`, header propio `ANST`
   v1 (64 bytes, `static_assert`) + 3 slots RGBA8888, publicación
   latest-frame-wins con atomic acquire/release (GCC builtins) y reclaim del
   nombre si existe uno stale (`EEXIST`).
@@ -98,9 +98,9 @@ Puntos 7 y 8 quedan pendientes documentados abajo.
   emite `{"event":"transport",...}` y luego `ready`. Por frame: captura
   submitSeq → poll del PBO más antiguo → memcpy al slot shm (o heap de
   fallback) → publish + línea JSON enana `{"event":"frame","shm":true,"seq":N}`.
-- Fallback JPEG/base64 conservado (`ANISPAPER_SCENE_JPEG=1` o fallo de
+- Fallback JPEG/base64 conservado (`ALTPAPER_SCENE_JPEG=1` o fallo de
   transporte) con la ruta RGBA→RGB + `jpegEncode`; `pixelHash` debug intacto.
-- Profiler `ANISPAPER_SCENE_PROFILE=1` con etapas renombradas:
+- Profiler `ALTPAPER_SCENE_PROFILE=1` con etapas renombradas:
   `submit/wait/map+copy/ipc-write` (jpeg/b64 solo reportan si el fallback
   está activo).
 
@@ -129,7 +129,7 @@ Puntos 7 y 8 quedan pendientes documentados abajo.
 
 ### Medido (mismo benchmark, con el daemon viejo y su engine coexistiendo)
 
-Child (`ANISPAPER_SCENE_PROFILE=1`, ventanas de 120):
+Child (`ALTPAPER_SCENE_PROFILE=1`, ventanas de 120):
 
 | Etapa      | avg   | p95   | notas                                        |
 |------------|-------|-------|----------------------------------------------|
@@ -149,10 +149,10 @@ sin fugas de FBO/PBO visibles, ~700 frames publicados en los primeros 16 s.
 
 ### FASE 3 — Despliegue y medición end-to-end (HECHO)
 
-Despliegue: binarios a `~/.local/bin` (backups `anis-paperd-pre-f6` /
+Despliegue: binarios a `~/.local/bin` (backups `altpaperd-pre-f6` /
 `apse-pre-f6`), plugin `.so` + `main.qml` a
-`~/.local/share/plasma/wallpapers/org.anispaper.frame/...`, daemon vía
-`systemctl --user restart anispaper.service`, wallpaper restaurado con
+`~/.local/share/plasma/wallpapers/org.altpaper.frame/...`, daemon vía
+`systemctl --user restart altpaper.service`, wallpaper restaurado con
 JSON-RPC `wallpaper.apply` (`steam:1155012801` en `HDMI-A-1`).
 
 **Plugin Plasma — regresión detectada y corregida (FrameWatcher push):**
@@ -163,7 +163,7 @@ JSON-RPC `wallpaper.apply` (`steam:1155012801` en `HDMI-A-1`).
 - El `QImage::copy()` fuera (conclusión del análisis: el QML rebuild es el
   coste, cueste o no el shm).
 - Solución: clase **`FrameWatcher`** (QObject) en el plugin; poll cada 16 ms
-  de **solo los 32 bytes del header ANIS** vía `shm_open`+`pread`+`close`
+  de **solo los 32 bytes del header ALTP** vía `shm_open`+`pread`+`close`
   (~3 syscalls, ~5 µs; sin mapeo persistente → sobrevive a recreación del
   bridge tras restart del daemon), `frameNoChanged` solo cuando cambia la
   secuencia. `main.qml`: `frameNo: watcher.frameNo` (binding push), Timer
@@ -180,8 +180,8 @@ JSON-RPC `wallpaper.apply` (`steam:1155012801` en `HDMI-A-1`).
 | parent b64-decode           | 2.2 ms        | **0 (eliminado)** |
 | parent jpeg-decode          | 14.2 ms       | **0 (eliminado)** |
 | parent shm-copy             | —             | **2.9 ms**   |
-| CPU `anis-paperd`           | ~71 %         | **~16 %**    |
-| CPU `anis-paper-scene-engine`| ~47 %        | **~24 %**    |
+| CPU `altpaperd`           | ~71 %         | **~16 %**    |
+| CPU `altpaper-scene-engine`| ~47 %        | **~24 %**    |
 | CPU plasmashell             | ~107 % @30 Hz | **~170 % @48 Hz** (≈3.4 %/frame, igual coste unitario; +60 % frames) |
 
 Tests: `ctest` → 5/6 verde (`f2_renderer_child` preexistente: falta
@@ -208,7 +208,7 @@ offscreen:
 
 1. `GLFWOpenGLDriver::dispatchEventQueue()` dormía hasta completar 16.67 ms a
    `--fps 60`.
-2. `WallpaperApplication::render()` ejecutaba **después** el callback AnisPaper
+2. `WallpaperApplication::render()` ejecutaba **después** el callback Altpaper Engine
    (PBO/SHM), medido en ~2.8 ms avg, más el resto del trabajo posterior.
 
 Por construcción el periodo real era aproximadamente `16.67 ms + callback +
@@ -283,12 +283,12 @@ Tras instalar una compilación que incluya `frame_image_provider.cpp` y cuando
 el plugin se haya cargado, se puede activar el perfil creando el marcador:
 
 ```sh
-touch "$XDG_RUNTIME_DIR/anispaper-frame-profile"
-journalctl --user -f | rg 'ANISPAPER_PLASMA_PROVIDER'
-rm "$XDG_RUNTIME_DIR/anispaper-frame-profile"
+touch "$XDG_RUNTIME_DIR/altpaper-frame-profile"
+journalctl --user -f | rg 'ALTPAPER_PLASMA_PROVIDER'
+rm "$XDG_RUNTIME_DIR/altpaper-frame-profile"
 ```
 
-Revisa el log `ANISPAPER_PLASMA_PROVIDER_TIMING` por salida cada ~5 s:
+Revisa el log `ALTPAPER_PLASMA_PROVIDER_TIMING` por salida cada ~5 s:
 requests, secuencias nuevas devueltas, requests repetidos y duración de
 `requestImage()`. `new_sequences_returned` cuenta secuencias distintas
 devueltas por el provider durante esa ventana; no equivale a frames subidos a
@@ -340,7 +340,7 @@ componente ni mide potencia total del equipo.
 El `fpsCap` original (30) se restauró tras esta comparación inicial. Los IDs
 siguieron siendo `steam:3269963590` en DP-1 y `steam:3786911609` en HDMI-A-1;
 ambos terminaron con `hasFrame=true`, sin fallback y `crashes=0`. El JSON
-crudo quedó en `/tmp/anispaper-amd-ab-20260929.json`.
+crudo quedó en `/tmp/altpaper-amd-ab-20260929.json`.
 
 #### Ajuste para cadencia de 60 FPS — misma RX 6600
 
@@ -368,10 +368,10 @@ solicitada. Las cifras son frames publicados/recibidos antes del upload de
 textura y presentación del compositor; no prueban cada presentación a 60 Hz.
 
 El marcador de perfil y el marcador de resolución reducida se retiraron al
-finalizar. JSON de las mediciones: `/tmp/anispaper-amd-noswap-20260929.json`,
-`/tmp/anispaper-amd-noswap-unprofiled-20260929.json`,
-`/tmp/anispaper-amd-ab-90-20260929.json` y
-`/tmp/anispaper-amd-ab-100-profile-20260929.json`.
+finalizar. JSON de las mediciones: `/tmp/altpaper-amd-noswap-20260929.json`,
+`/tmp/altpaper-amd-noswap-unprofiled-20260929.json`,
+`/tmp/altpaper-amd-ab-90-20260929.json` y
+`/tmp/altpaper-amd-ab-100-profile-20260929.json`.
 
 ---
 
@@ -407,12 +407,12 @@ de 16 muestras a un segundo de `top`; `%CPU` es la convención por core de
 | Proceso | Antes | Después | Cambio |
 |---|---:|---:|---:|
 | sistema | 62.0 % | **51.2 %** | **−10.8 pp (−17.4 % relativo)** |
-| `anis-paperd` | 60.5 % | **27.3 %** | **−33.2 pp (−54.9 % relativo)** |
+| `altpaperd` | 60.5 % | **27.3 %** | **−33.2 pp (−54.9 % relativo)** |
 | scene DP-2 | 30.8 % | 30.1 % | dentro de variación normal |
 | scene HDMI-A-1 | 33.7 % | 28.1 % | dentro de variación normal |
 
-En la comprobación final sin `ANISPAPER_PROFILE` ni
-`ANISPAPER_SCENE_PROFILE`, ambos bridges estaban activos, con `hasFrame=true`,
+En la comprobación final sin `ALTPAPER_PROFILE` ni
+`ALTPAPER_SCENE_PROFILE`, ambos bridges estaban activos, con `hasFrame=true`,
 `fallback=false`, `safeMode=false`, watchdog global `count=0`, y FPS observados
 de 57.90 y 58.0. `preview.frame` devolvió JPEG válidos de 1920×1080 para ambas
 salidas. `plasmashell` siguió vivo durante toda la prueba.
@@ -459,13 +459,13 @@ selectores ni herramientas X11. Al detectar el juego, cada renderer recibe
 Verificación de transición contra el servicio:
 
 ```sh
-python3 tools/perf/anispaper_rpc.py settings.set '{"gamingMode":"on"}'
+python3 tools/perf/altpaper_rpc.py settings.set '{"gamingMode":"on"}'
 sleep 2
-python3 tools/perf/anispaper_rpc.py status.get
-python3 tools/perf/anispaper_rpc.py settings.set '{"gamingMode":"off"}'
+python3 tools/perf/altpaper_rpc.py status.get
+python3 tools/perf/altpaper_rpc.py settings.set '{"gamingMode":"off"}'
 sleep 3
-python3 tools/perf/anispaper_rpc.py status.get
-python3 tools/perf/anispaper_rpc.py settings.set '{"gamingMode":"auto"}'
+python3 tools/perf/altpaper_rpc.py status.get
+python3 tools/perf/altpaper_rpc.py settings.set '{"gamingMode":"auto"}'
 ```
 
 Con `on`, `gaming.active=true`, `gamingPaused=true` en DP-2 y HDMI-A-1 y los
@@ -477,7 +477,7 @@ se desactivó al terminar.
 Medición de 8 muestras (`top -b -n 8 -d 1`) en la misma sesión, dos salidas
 activas:
 
-| estado | plasmashell | anis-paperd | scene child | video child |
+| estado | plasmashell | altpaperd | scene child | video child |
 |---|---:|---:|---:|---:|
 | activo | 282–309% | 58–63% | 22–27% | 61–70% |
 | Gaming Mode | 0–1% | 0% | 2–3% | 0% |
@@ -486,7 +486,7 @@ La prueba de `SteamAppId` es una comprobación de detección, no una partida de
 SMITE 2. En una segunda pasada sí se observó SMITE 2 real (AppID 2437170,
 Proton/GE-Proton11-3): Gaming Mode automático quedó activo, ambos renderers
 quedaron pausados, `hasFrame=true`, `safeMode=false`, y ocho muestras de `top`
-mostraron `anis-paperd` 0–1%, scene 0–3%, video 0–2% y `plasmashell` 1%,
+mostraron `altpaperd` 0–1%, scene 0–3%, video 0–2% y `plasmashell` 1%,
 mientras el proceso del juego se mantuvo alrededor de 644–685% (`top` por
 core). La sesión no tenía MangoHud ni un contador FPS exportado por el juego,
 por lo que no se inventa un FPS numérico; la comprobación visual de FPS debe

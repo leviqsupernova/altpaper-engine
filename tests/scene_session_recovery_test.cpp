@@ -65,20 +65,20 @@ int main(int argc, char **argv) {
   const QString auth = fixture.path() + QStringLiteral("/rotated cookie");
   writeFile(auth, "cookie");
   writeFile(engine, "#!/usr/bin/env bash\n"
-                    "printf '%s\\n' \"$DISPLAY\" \"$XAUTHORITY\" >> \"$ANISPAPER_SESSION_TEST_RECORD\"\n"
+                    "printf '%s\\n' \"$DISPLAY\" \"$XAUTHORITY\" >> \"$ALTPAPER_SESSION_TEST_RECORD\"\n"
                     "printf '{\"event\":\"ready\"}\\n'\n"
-                    "while IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$ANISPAPER_SESSION_TEST_COMMANDS\"; [[ $line == *stop* ]] && exit 0; done\n");
+                    "while IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$ALTPAPER_SESSION_TEST_COMMANDS\"; [[ $line == *stop* ]] && exit 0; done\n");
   require(QFile::setPermissions(engine, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner),
           "could not make mock engine executable");
   writeFile(fixture.path() + QStringLiteral("/scene.json"), "{}");
-  qputenv("ANISPAPER_SCENE_ENGINE_BIN", engine.toUtf8());
-  qputenv("ANISPAPER_SESSION_TEST_RECORD", record.toUtf8());
-  qputenv("ANISPAPER_SESSION_TEST_COMMANDS", commands.toUtf8());
-  qputenv("ANISPAPER_SESSION_TYPE", "wayland");
+  qputenv("ALTPAPER_SCENE_ENGINE_BIN", engine.toUtf8());
+  qputenv("ALTPAPER_SESSION_TEST_RECORD", record.toUtf8());
+  qputenv("ALTPAPER_SESSION_TEST_COMMANDS", commands.toUtf8());
+  qputenv("ALTPAPER_SESSION_TYPE", "wayland");
   qputenv("XDG_SESSION_TYPE", "wayland");
   qputenv("XDG_SESSION_ID", "fixture-session");
   qputenv("XDG_RUNTIME_DIR", fixture.path().toUtf8());
-  qunsetenv("ANISPAPER_RENDERER_RUNTIME_DIR");
+  qunsetenv("ALTPAPER_RENDERER_RUNTIME_DIR");
   qunsetenv("DISPLAY");
   qunsetenv("WAYLAND_DISPLAY");
   qunsetenv("XAUTHORITY");

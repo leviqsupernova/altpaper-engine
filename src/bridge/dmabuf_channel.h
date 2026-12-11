@@ -21,7 +21,7 @@
 #include <string>
 #include <vector>
 
-namespace anispaper::dmabuf {
+namespace altpaper::dmabuf {
 
 constexpr uint32_t kMagic = 0x42444e41;  // "ANDB"
 constexpr uint32_t kMaxBuffers = 4;
@@ -76,7 +76,7 @@ inline void closeFds(std::vector<Buffer>& buffers) {
 // `name` must already be a safe file name (see sanitizeBridgeOutput).
 inline std::string socketPath(const std::string& name,
                               const char* runtime = ::getenv("XDG_RUNTIME_DIR")) {
-    return std::string(runtime ? runtime : "/tmp") + "/anispaper-frames-" + name + ".sock";
+    return std::string(runtime ? runtime : "/tmp") + "/altpaper-frames-" + name + ".sock";
 }
 
 inline bool fillAddress(const std::string& path, sockaddr_un& address) {
@@ -365,4 +365,4 @@ private:
     uint32_t generation_ = 0;
 };
 
-}  // namespace anispaper::dmabuf
+}  // namespace altpaper::dmabuf

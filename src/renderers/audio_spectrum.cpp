@@ -22,7 +22,7 @@ void logSilence(const char *why) {
   static bool logged = false;
   if (logged) return;
   logged = true;
-  std::fprintf(stderr, "ANISPAPER_AUDIO %s: the page hears silence\n", why);
+  std::fprintf(stderr, "ALTPAPER_AUDIO %s: the page hears silence\n", why);
 }
 
 }  // namespace
@@ -39,8 +39,8 @@ struct AudioSpectrum::Capture {
   kiss_fftr_cfg fft = kiss_fftr_alloc(kFrames, 0, nullptr, nullptr);
 
   Capture() {
-    // ANISPAPER_FAKE_AUDIO="<left Hz>,<right Hz>": a test tone instead of capture.
-    if (const char *fake = std::getenv("ANISPAPER_FAKE_AUDIO")) {
+    // ALTPAPER_FAKE_AUDIO="<left Hz>,<right Hz>": a test tone instead of capture.
+    if (const char *fake = std::getenv("ALTPAPER_FAKE_AUDIO")) {
       double hz[2] = {};
       std::sscanf(fake, "%lf,%lf", &hz[0], &hz[1]);
       for (int i = 0; i < kFrames * 2; ++i) {
@@ -50,7 +50,7 @@ struct AudioSpectrum::Capture {
       return;
     }
     loop = pa_mainloop_new();
-    context = pa_context_new(pa_mainloop_get_api(loop), "AnisPaper");
+    context = pa_context_new(pa_mainloop_get_api(loop), "Altpaper Engine");
     pa_context_set_state_callback(context, &Capture::onContext, this);
     if (pa_context_connect(context, nullptr, PA_CONTEXT_NOAUTOSPAWN, nullptr) < 0) {
       logSilence("PulseAudio unavailable");

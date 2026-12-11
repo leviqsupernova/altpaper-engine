@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only AnisPaper memory/SHM soak sampler.
+"""Read-only Altpaper Engine memory/SHM soak sampler.
 
 It never changes settings, wallpapers, services, or processes.  The caller
 chooses a bounded duration; each row is flushed so an interrupted soak still
@@ -35,11 +35,11 @@ def processes() -> dict[str, tuple[int, str]]:
             pid = int(pid_text)
         except (ValueError, IndexError):
             continue
-        if "anis-paper-scene-engine" in command:
+        if "altpaper-scene-engine" in command:
             result.setdefault("scene", (pid, command))
         elif "--renderer-child --type video" in command:
             result.setdefault("video", (pid, command))
-        elif command.endswith("/anis-paperd") or command == "anis-paperd":
+        elif command.endswith("/altpaperd") or command == "altpaperd":
             result.setdefault("daemon", (pid, command))
         elif "plasmashell" in command and "pgrep" not in command:
             result.setdefault("plasmashell", (pid, command))
@@ -89,7 +89,7 @@ def shm_stats() -> tuple[int, int, list[str]]:
     total = 0
     try:
         for entry in pathlib.Path("/dev/shm").iterdir():
-            if not entry.name.startswith("anispaper-"):
+            if not entry.name.startswith("altpaper-"):
                 continue
             try:
                 total += entry.stat().st_size
@@ -103,7 +103,7 @@ def shm_stats() -> tuple[int, int, list[str]]:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--socket", type=pathlib.Path, default=pathlib.Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "anispaper.sock")
+    parser.add_argument("--socket", type=pathlib.Path, default=pathlib.Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "altpaper.sock")
     parser.add_argument("--output", type=pathlib.Path, required=True)
     parser.add_argument("--duration-seconds", type=float, default=6 * 60 * 60)
     parser.add_argument("--interval-seconds", type=float, default=30.0)

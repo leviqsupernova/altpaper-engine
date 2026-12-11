@@ -1,7 +1,7 @@
 #pragma once
 
 // One wallpaper on several screens, and where the picture sits.  The daemon
-// writes the result to $XDG_RUNTIME_DIR/anispaper-layout.json; every Plasma
+// writes the result to $XDG_RUNTIME_DIR/altpaper-layout.json; every Plasma
 // view and every daemon snapshot places pictures with placeRect().
 
 #include <QJsonArray>
@@ -12,11 +12,11 @@
 
 #include <algorithm>
 
-namespace anispaper {
+namespace altpaper {
 
 // Key of the one renderer that feeds all screens in clone and span.
 inline const QString kSharedOutput = QStringLiteral("*");
-inline const QString kLayoutFileName = QStringLiteral("anispaper-layout.json");
+inline const QString kLayoutFileName = QStringLiteral("altpaper-layout.json");
 
 inline bool validFit(const QString &fit) {
   return fit == QLatin1String("fill") || fit == QLatin1String("fit") ||
@@ -93,4 +93,4 @@ struct ScreenView {
   }
 };
 
-}  // namespace anispaper
+}  // namespace altpaper

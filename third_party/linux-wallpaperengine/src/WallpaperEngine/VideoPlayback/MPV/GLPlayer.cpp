@@ -10,11 +10,11 @@
 using namespace WallpaperEngine::VideoPlayback::MPV;
 
 namespace {
-std::set<GLPlayer*> anispaperPlayers;
+std::set<GLPlayer*> altpaperPlayers;
 }
 
 void GLPlayer::holdAll (const bool held) {
-    for (auto* player : anispaperPlayers) {
+    for (auto* player : altpaperPlayers) {
 	if (player->m_handle) {
 	    mpv_set_property_string (player->m_handle, "pause", held || player->m_paused ? "yes" : "no");
 	}
@@ -34,7 +34,7 @@ GLPlayer::GLPlayer (
 
     this->prepareGL ();
     this->setSource (file);
-    anispaperPlayers.insert (this);
+    altpaperPlayers.insert (this);
 }
 
 GLPlayer::GLPlayer (
@@ -46,11 +46,11 @@ GLPlayer::GLPlayer (
 
     this->prepareGL ();
     this->setSource (std::move (stream));
-    anispaperPlayers.insert (this);
+    altpaperPlayers.insert (this);
 }
 
 GLPlayer::~GLPlayer () {
-    anispaperPlayers.erase (this);
+    altpaperPlayers.erase (this);
     // clean up any kept resources
     this->stop ();
 
@@ -302,7 +302,7 @@ void GLPlayer::play () {
 void GLPlayer::stop () {
     // clean up mpv and get it ready to start again at some point
     if (this->m_renderContext) {
-	// AnisPaper: drop the queued frame, or mpv's video thread waits 200 ms for
+	// Altpaper Engine: drop the queued frame, or mpv's video thread waits 200 ms for
 	// someone to draw it. WallpaperApplication::cleanup() paused every player.
 	int skip = 1;
 	int block = 0;

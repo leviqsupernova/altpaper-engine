@@ -4,16 +4,16 @@ disposable daemon with made-up screens.  No GPU and no wallpaper needed."""
 import json, os, shutil, socket, stat, subprocess, sys, tempfile, time
 
 daemon = sys.argv[1]
-root = tempfile.mkdtemp(prefix="anispaper-layout-attack-", dir="/tmp")
+root = tempfile.mkdtemp(prefix="altpaper-layout-attack-", dir="/tmp")
 runtime, config = root + "/runtime", root + "/config"
 os.makedirs(runtime, 0o700)
-state_dir = config + "/anispaper"
+state_dir = config + "/altpaper"
 state_path = state_dir + "/wallpapers.json"
 SCREENS = "ATK-A:2560x1440+0+0,ATK-B:1920x1080+2560+0"
 env = os.environ | {
     "XDG_RUNTIME_DIR": runtime, "XDG_CONFIG_HOME": config, "HOME": root,
     "QT_QPA_PLATFORM": "offscreen", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent",
-    "ANISPAPER_TEST_OUTPUTS": SCREENS,
+    "ALTPAPER_TEST_OUTPUTS": SCREENS,
 }
 process = None
 failed = []
@@ -30,7 +30,7 @@ class Rpc:
         self.s = socket.socket(socket.AF_UNIX)
         for _ in range(200):
             try:
-                self.s.connect(runtime + "/anispaper.sock"); break
+                self.s.connect(runtime + "/altpaper.sock"); break
             except OSError:
                 time.sleep(.05)
         self.s.settimeout(10)
@@ -158,7 +158,7 @@ try:
         if got["mode"] != mode:
             break
     check("50 mode switches", got["mode"] == mode, got)
-    views = json.load(open(runtime + "/anispaper-layout.json"))["outputs"]
+    views = json.load(open(runtime + "/altpaper-layout.json"))["outputs"]
     want_source = "*" if mode != "separate" else "ATK-A"
     check("view file follows the last switch", views["ATK-A"]["source"] == want_source, views)
     stop()

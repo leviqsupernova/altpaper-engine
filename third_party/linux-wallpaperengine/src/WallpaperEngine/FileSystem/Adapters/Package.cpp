@@ -15,7 +15,7 @@ using namespace WallpaperEngine::FileSystem;
 using namespace WallpaperEngine::FileSystem::Adapters;
 
 namespace {
-// AnisPaper: packages are authored on Windows, where "materials/sky.json" finds
+// Altpaper Engine: packages are authored on Windows, where "materials/sky.json" finds
 // "materials/SKY.json". An exact match still wins.
 auto findEntry (const WallpaperEngine::Data::Assets::FileEntryList& files, const std::string& name) {
     const auto it = std::ranges::find_if (files, [&name] (const auto& file) { return file->filename == name; });

@@ -1,7 +1,7 @@
 #pragma once
 
-// AnisPaper: CEF-based web wallpaper support is intentionally NOT vendored.
-// Web wallpapers are handled by AnisPaper's own Qt WebEngine renderer.
+// Altpaper Engine: CEF-based web wallpaper support is intentionally NOT vendored.
+// Web wallpapers are handled by Altpaper Engine's own Qt WebEngine renderer.
 // This stub keeps the engine sources compiling for scene/video types.
 
 namespace WallpaperEngine::Application {

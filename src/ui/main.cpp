@@ -103,9 +103,9 @@ class PreviewSchemeHandler : public QWebEngineUrlSchemeHandler {
 };
 
 void registerPreviewScheme() {
-  QWebEngineUrlScheme scheme(QByteArrayLiteral("anispaper"));
+  QWebEngineUrlScheme scheme(QByteArrayLiteral("altpaper"));
   scheme.setSyntax(QWebEngineUrlScheme::Syntax::Host);
-  // Do not set LocalScheme: Chromium then treats anispaper:// like file:// and
+  // Do not set LocalScheme: Chromium then treats altpaper:// like file:// and
   // blocks qrc:/ui/index.html from loading thumbs ("Not allowed to load local resource").
   scheme.setFlags(QWebEngineUrlScheme::SecureScheme | QWebEngineUrlScheme::CorsEnabled |
                   QWebEngineUrlScheme::ContentSecurityPolicyIgnored
@@ -133,13 +133,13 @@ int main(int argc, char *argv[]) {
   registerPreviewScheme();
 
   QApplication app(argc, argv);
-  app.setApplicationName(QStringLiteral("AnisPaper"));
-  app.setOrganizationName(QStringLiteral("AnisPaper"));
-  app.setDesktopFileName(QStringLiteral("org.anispaper.ui"));
-  app.setWindowIcon(QIcon(QStringLiteral(":/anis-star.png")));
+  app.setApplicationName(QStringLiteral("Altpaper Engine"));
+  app.setOrganizationName(QStringLiteral("Altpaper"));
+  app.setDesktopFileName(QStringLiteral("org.altpaper.ui"));
+  app.setWindowIcon(QIcon(QStringLiteral(":/altpaper.png")));
 
   auto *profile = QWebEngineProfile::defaultProfile();
-  profile->installUrlSchemeHandler("anispaper", new PreviewSchemeHandler(profile));
+  profile->installUrlSchemeHandler("altpaper", new PreviewSchemeHandler(profile));
   profile->setHttpCacheMaximumSize(16 * 1024 * 1024);
   profile->setPersistentCookiesPolicy(QWebEngineProfile::NoPersistentCookies);
   profile->setSpellCheckEnabled(false);
@@ -147,10 +147,10 @@ int main(int argc, char *argv[]) {
   RpcClient client;
 
   auto *view = new QWebEngineView;
-  view->setWindowTitle(QStringLiteral("AnisPaper"));
+  view->setWindowTitle(QStringLiteral("Altpaper Engine"));
   view->resize(1320, 860);
   view->setMinimumSize(1080, 720);
-  const QIcon appIcon(QStringLiteral(":/anis-star.png"));
+  const QIcon appIcon(QStringLiteral(":/altpaper.png"));
   view->setWindowIcon(appIcon);
 
   auto *settings = view->settings();

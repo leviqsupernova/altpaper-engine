@@ -6,7 +6,7 @@
 
 #include "../bridge/dmabuf_channel.h"
 
-#ifndef ANISPAPER_GL_PROTOTYPES  // set by an includer that declared GL itself
+#ifndef ALTPAPER_GL_PROTOTYPES  // set by an includer that declared GL itself
 #include <GL/glew.h>
 #endif
 
@@ -15,7 +15,7 @@
 
 #include <vector>
 
-namespace anispaper {
+namespace altpaper {
 
 struct DmabufRing {
     static constexpr int kCount = 3;
@@ -98,4 +98,4 @@ struct DmabufRing {
     }
 };
 
-}  // namespace anispaper
+}  // namespace altpaper

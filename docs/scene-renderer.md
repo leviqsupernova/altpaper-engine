@@ -4,7 +4,7 @@
 
 Los wallpapers de Wallpaper Engine con `"type": "scene"` se renderizan
 **animados** usando el motor upstream `almamu/linux-wallpaperengine`, en un
-proceso hijo **aislado** lanzado por `anis-paperd`. `plasmashell` nunca ejecuta
+proceso hijo **aislado** lanzado por `altpaperd`. `plasmashell` nunca ejecuta
 shaders ni el motor: sólo dibuja frames sencillos llegados por SHM (diseño F0).
 
 ```
@@ -16,7 +16,7 @@ wallpaperengine-core (vendored, third_party/linux-wallpaperengine)
 FBO interno del wallpaper
         ↓ glBlitFramebuffer + readback asíncrono PBO
 triple-buffer POSIX SHM privado del child (RGBA8888)
-        ↓ copia validada al FrameBridge SHM público /anispaper-<output>
+        ↓ copia validada al FrameBridge SHM público /altpaper-<output>
         ↓ watcher Plasma + QML Image + provider con mmap/cache por output
 escritorio
 ```
@@ -32,8 +32,8 @@ frontera que consume el plugin Plasma.
 
 | Binario | Rol |
 | --- | --- |
-| `anis-paper-scene-engine` | Child offscreen del motor; sin Qt. Flags: `--file <projectDir> --width --height --fps --scaling fill|fit|stretch` |
-| `anis-paperd` | Selecciona el child vía `SceneRenderer::nativeSupported()` (binario junto al daemon o `ANISPAPER_SCENE_ENGINE_BIN`); `IsolatedRenderer` lo gestiona con watchdog/backoff igual que video/web |
+| `altpaper-scene-engine` | Child offscreen del motor; sin Qt. Flags: `--file <projectDir> --width --height --fps --scaling fill|fit|stretch` |
+| `altpaperd` | Selecciona el child vía `SceneRenderer::nativeSupported()` (binario junto al daemon o `ALTPAPER_SCENE_ENGINE_BIN`); `IsolatedRenderer` lo gestiona con watchdog/backoff igual que video/web |
 
 ## Detección y dependencias
 
@@ -41,7 +41,7 @@ El child necesita las **assets de Wallpaper Engine**
 (`steamapps/common/wallpaper_engine/assets`, para shaders base y el VFS de
 combinado/bloom). Resolución automática:
 
-1. `ANISPAPER_WE_ASSETS` (override explícito, si set)
+1. `ALTPAPER_WE_ASSETS` (override explícito, si set)
 2. `<steamapps>/common/wallpaper_engine/assets` derivado del path del project
 3. `~/.local/share/Steam/steamapps/common/wallpaper_engine/assets`
 
@@ -49,7 +49,7 @@ Si no se encuentra → `fatal` del child → fallback `SceneRenderer`
 (static) vía watchdog existente.
 
 El contexto GL es EGL/X11 sobre XWayland (GLX si EGL no está disponible o con
-`ANISPAPER_SCENE_NO_DMABUF=1`). El child usa el `DISPLAY` de la sesión;
+`ALTPAPER_SCENE_NO_DMABUF=1`). El child usa el `DISPLAY` de la sesión;
 el daemon no inventa `:0`. Si el servicio arrancó antes de la importación del
 entorno gráfico, consulta `Environment` del manager systemd de usuario por
 D-Bus, valida runtime/sesión y recupera `DISPLAY`/`XAUTHORITY`. Mientras falte
@@ -58,7 +58,7 @@ bridge y sin consumir la cuota de crashes. Una sesión sin XWayland puede seguir
 usando video; las escenas nativas esperan un servidor X real.
 La ventana GLFW se crea con
 `GLFW_VISIBLE FALSE` y **nunca** se invoca `showWindow()` (parche
-`settings.render.offscreen` de AnisPaper sobre upstream). No hay ventana
+`settings.render.offscreen` de Altpaper Engine sobre upstream). No hay ventana
 flotante ni KWin dialog: `xwininfo -root -tree` no muestra ninguna ventana
 del motor.
 
@@ -71,7 +71,7 @@ La ruta visible upstream conserva su swap habitual.
 
 ## Ciclo de vida y protocolo
 
-- El daemon spawnea al hijo con cwd neutro y `ANISPAPER_SCENE_ENGINE_BIN`
+- El daemon spawnea al hijo con cwd neutro y `ALTPAPER_SCENE_ENGINE_BIN`
   opcional; si el child muere, el watchdog (3 crashes ⇒ backoff 1/3/9s) lo
   reinicia y, tras stable 60s, resetea el contador. Ante fallos crónicos la
   cadena de fallback `SceneRenderer`/`StaticImageRenderer` sigue existiendo
@@ -91,13 +91,13 @@ física del wl_output; el child manda `--scaling <scaledMode>` al motor
 
 ## Debugging
 
-- `ANISPAPER_SCENE_DEBUG=1`: cada 30 frames el child emite por stderr
+- `ALTPAPER_SCENE_DEBUG=1`: cada 30 frames el child emite por stderr
   `scene-engine frame=N pixelHash=<fnv64>` — si `pixelHash` no cambia entre
   dos líneas, el scene está congelado.
-- `journalctl --user -u anispaper.service` muestra stderr del child
+- `journalctl --user -u altpaper.service` muestra stderr del child
   (warnings de GLSL/parámetros del scene).
 - La validación Ripple directamente: `tools/f8` style checks — aplicar,
-  muestrear `/dev/shm/anispaper-<output>` (offset 12 frameNo, 28 stride,
+  muestrear `/dev/shm/altpaper-<output>` (offset 12 frameNo, 28 stride,
   32 píxeles RGBA) y hacer 3 capturas `spectacle -f -o` con diff de crops.
 
 ## Limitaciones conocidas
@@ -111,7 +111,7 @@ física del wl_output; el child manda `--scaling <scaledMode>` al motor
 - Scenes muy GPU-pesados compiten con el escritorio; si el child se queda
   sin renders por CPU, el FPS baja pero el pipeline no se desincroniza.
 - En una RX 6600 con dos monitores 1080p, cap 60 y el swap oculto omitido,
-  AnisPaper midió ~59 FPS publicados por salida con sensor GPU en 27 W. Es una
+  Altpaper Engine midió ~59 FPS publicados por salida con sensor GPU en 27 W. Es una
   medición de una sesión concreta y anterior a confirmar presentación por KWin;
   detalles y límites en [`performance-scene.md`](performance-scene.md).
 - Web wallpapers **no** pasan por este motor (stub sin CEF): los dirige el

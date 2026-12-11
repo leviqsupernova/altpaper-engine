@@ -16,7 +16,7 @@ public:
     ~CFBO () override;
 
     [[nodiscard]] const std::string& getName () const;
-    // AnisPaper: someone looked this buffer up by name, so it has to be drawn
+    // Altpaper Engine: someone looked this buffer up by name, so it has to be drawn
     void markSampled () { m_sampled = true; }
     [[nodiscard]] bool isSampled () const { return m_sampled; }
     [[nodiscard]] const float& getScale () const;

@@ -4,7 +4,7 @@
 
 using namespace WallpaperEngine::Scripting::Modules;
 
-// AnisPaper: a C module's exports are declared when it is created but can only
+// Altpaper Engine: a C module's exports are declared when it is created but can only
 // be given values while it initialises, so they wait on a global object named
 // after the module.
 static int module_init (JSContext* ctx, JSModuleDef* module) {

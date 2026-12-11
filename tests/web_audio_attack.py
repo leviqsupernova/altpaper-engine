@@ -2,7 +2,7 @@
 """Attacks on what a web page hears: real sound from a private sound server
 (tests/private_sound.py), never the session's own.
 
-usage: web_audio_attack.py /path/to/anis-paperd [case ...]
+usage: web_audio_attack.py /path/to/altpaperd [case ...]
 """
 
 import contextlib
@@ -52,7 +52,7 @@ class Child:
     def said(self):
         return [line.split(" ", 1)[1] for line in
                 self.log.read_text(errors="replace").splitlines()
-                if line.startswith("ANISPAPER_AUDIO ")]
+                if line.startswith("ALTPAPER_AUDIO ")]
 
     def calls(self):
         out = []
@@ -114,16 +114,16 @@ class Child:
 def page_child(binary, html, env_extra, temporary=None, seconds=30):
     with contextlib.ExitStack() as stack:
         if temporary is None:
-            temporary = stack.enter_context(tempfile.TemporaryDirectory(prefix="anispaper-web-"))
+            temporary = stack.enter_context(tempfile.TemporaryDirectory(prefix="altpaper-web-"))
         page = pathlib.Path(temporary) / "index.html"
         page.write_text(html, encoding="utf-8")
         log = pathlib.Path(temporary) / "stderr"
-        env = dict(os.environ, ANISPAPER_CHILD_SHM_TRANSPORT="0", ANISPAPER_WEB_CONSOLE="1",
+        env = dict(os.environ, ALTPAPER_CHILD_SHM_TRANSPORT="0", ALTPAPER_WEB_CONSOLE="1",
                    **env_extra)
         env.pop("QTWEBENGINE_CHROMIUM_FLAGS", None)
         errors = stack.enter_context(open(log, "wb"))
         child = stack.enter_context(web_child(binary, page, env, stderr=errors, seconds=seconds))
-        console = f"/tmp/anispaper-web-console-{child.pid}.log"
+        console = f"/tmp/altpaper-web-console-{child.pid}.log"
         try:
             yield Child(child, log, console)
         finally:
@@ -439,7 +439,7 @@ def case_cutoff_refused(binary, sound):
         extra = LISTEN + (f"setInterval(function(){{new Image().src='{web}/still?'+Math.random()}},500);")
         # It never stops asking, so the cutoff is tried 20 s after load.
         with page_child(wrapper, probe(extra), {"PULSE_SERVER": sound.pulse,
-                                                 "ANISPAPER_REAL_BINARY": binary},
+                                                 "ALTPAPER_REAL_BINARY": binary},
                         seconds=60) as child:
             time.sleep(30)
             start = len([p for p in paths if p.startswith("/still?")])

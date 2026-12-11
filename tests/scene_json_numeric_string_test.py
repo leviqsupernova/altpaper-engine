@@ -41,7 +41,7 @@ int main() {
     return 0;
 }
 '''
-    with tempfile.TemporaryDirectory(prefix="anispaper-scene-json-") as temp:
+    with tempfile.TemporaryDirectory(prefix="altpaper-scene-json-") as temp:
         directory = pathlib.Path(temp)
         program = directory / "scene_json_numeric_string_test.cpp"
         binary = directory / "scene_json_numeric_string_test"

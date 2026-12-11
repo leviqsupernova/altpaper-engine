@@ -74,7 +74,7 @@ def main():
         import dbus, dbus.lowlevel, dbus.service  # noqa: F401
     except ImportError:
         skip("needs python-dbus")
-    with tempfile.TemporaryDirectory(prefix="anis-bus-", dir="/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="altp-bus-", dir="/tmp") as directory:
         config = pathlib.Path(directory) / "bus.conf"
         config.write_text(
             "<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><policy context='default'>"
@@ -108,12 +108,12 @@ def attack(binary, measure, dbus):
         bus.flush()
 
     def gaming():
-        return dbus.Interface(bus.get_object("org.anispaper.Daemon", "/Gaming"),
-                              "org.anispaper.Gaming")
+        return dbus.Interface(bus.get_object("org.altpaper.Daemon", "/Gaming"),
+                              "org.altpaper.Gaming")
 
-    with tempfile.TemporaryDirectory(prefix="anis-attack-", dir="/tmp") as temporary:
+    with tempfile.TemporaryDirectory(prefix="altp-attack-", dir="/tmp") as temporary:
         root = pathlib.Path(temporary)
-        for name in ("rt", "cfg/anispaper", "drm/card0-" + OUTPUT, "drm/card0-" + SECOND,
+        for name in ("rt", "cfg/altpaper", "drm/card0-" + OUTPUT, "drm/card0-" + SECOND,
                      "walls/video", "walls/web", "walls/hang"):
             (root / name).mkdir(parents=True)
         (root / "rt").chmod(0o700)
@@ -139,7 +139,7 @@ def attack(binary, measure, dbus):
             page.replace("</div>", "</div><img src='never.png'>"))
         (root / "walls/hang/project.json").write_text(
             json.dumps({"type": "web", "file": "index.html", "title": "attack hang"}))
-        settings_path = root / "cfg/anispaper/settings.json"
+        settings_path = root / "cfg/altpaper/settings.json"
         settings_path.write_text(json.dumps(
             {"customFolders": [str(root / "walls")], "favorites": [], "fpsCap": 60,
              "defaultVolume": 0.5, "retryQuota": 3, "gamingMode": "off"}))
@@ -147,8 +147,8 @@ def attack(binary, measure, dbus):
         if not wayland.startswith("/"):
             wayland = os.environ["XDG_RUNTIME_DIR"] + "/" + wayland
         env = dict(os.environ, XDG_RUNTIME_DIR=str(root / "rt"), XDG_CONFIG_HOME=str(root / "cfg"),
-                   WAYLAND_DISPLAY=wayland, ANISPAPER_DRM_DIR=str(root / "drm"),
-                   ANISPAPER_TEST_OUTPUTS=f"{OUTPUT}:1280x720+0+0,{SECOND}:1280x720+1280+0")
+                   WAYLAND_DISPLAY=wayland, ALTPAPER_DRM_DIR=str(root / "drm"),
+                   ALTPAPER_TEST_OUTPUTS=f"{OUTPUT}:1280x720+0+0,{SECOND}:1280x720+1280+0")
         daemon = Daemon(binary, root, env)
         try:
             end = time.monotonic() + 15
@@ -204,7 +204,7 @@ def attack(binary, measure, dbus):
             # --- bad window reports: wrong D-Bus type, unknown names, many names.
             proxy = gaming()
             try:
-                bus.call_blocking("org.anispaper.Daemon", "/Gaming", "org.anispaper.Gaming",
+                bus.call_blocking("org.altpaper.Daemon", "/Gaming", "org.altpaper.Gaming",
                                   "setCoveredOutputs", "s", ["PAUSE-1"])
                 check("string instead of list refused", False, "accepted")
             except dbus.DBusException:
@@ -368,7 +368,7 @@ def attack(binary, measure, dbus):
                 pass
 
             # --- a blacklisted game that crashes: the pause ends without it.
-            token = f"Anis-Attack-Game-{os.getpid()}"
+            token = f"Altp-Attack-Game-{os.getpid()}"
             daemon.set(gamingMode="auto", gamingBlacklist=[f"  {token.upper()}  "])
             time.sleep(1.5)
             if daemon.call("status.get")["result"]["gaming"]["active"]:

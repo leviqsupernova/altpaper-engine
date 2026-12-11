@@ -35,7 +35,7 @@ int main() {
   QTemporaryDir dir;
   const QString root = dir.path();
   const auto problem = [&root](const QString &scene) {
-    return anispaper::sceneProjectProblem(root, root + QLatin1Char('/') + scene);
+    return altpaper::sceneProjectProblem(root, root + QLatin1Char('/') + scene);
   };
 
   assert(problem("scene.json").contains("neither"));

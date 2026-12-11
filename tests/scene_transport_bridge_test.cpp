@@ -93,16 +93,16 @@ int main(int argc, char **argv) {
   // /dev/shm is machine-wide: only the session's own runtime dir has the plain
   // names, so test daemons in parallel checkouts cannot replace each other's.
   qputenv("XDG_RUNTIME_DIR", "/run/user/" + QByteArray::number(::getuid()));
-  ok = require(bridgeShmName(QStringLiteral("DP 1")) == QStringLiteral("/anispaper-DP_1"),
+  ok = require(bridgeShmName(QStringLiteral("DP 1")) == QStringLiteral("/altpaper-DP_1"),
                "the session's bridge name changed") && ok;
   qputenv("XDG_RUNTIME_DIR", "/run/user/" + QByteArray::number(::getuid()) + "/");
-  ok = require(bridgeShmName(QStringLiteral("DP 1")) == QStringLiteral("/anispaper-DP_1"),
+  ok = require(bridgeShmName(QStringLiteral("DP 1")) == QStringLiteral("/altpaper-DP_1"),
                "a trailing '/' changes the session's bridge name") && ok;
   QTemporaryDir runtime;
   qputenv("XDG_RUNTIME_DIR", runtime.path().toUtf8());
   const QString scoped = bridgeShmName(QStringLiteral("DP 1"));
-  ok = require(scoped.size() == QStringLiteral("/anispaper-01234567-DP_1").size() &&
-                   scoped.startsWith(QStringLiteral("/anispaper-")) &&
+  ok = require(scoped.size() == QStringLiteral("/altpaper-01234567-DP_1").size() &&
+                   scoped.startsWith(QStringLiteral("/altpaper-")) &&
                    scoped.endsWith(QStringLiteral("-DP_1")),
                "a private runtime dir does not scope the bridge name") && ok;
   QTemporaryDir other;

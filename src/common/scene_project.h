@@ -11,7 +11,7 @@
 #include <QString>
 #include <QStringList>
 
-namespace anispaper {
+namespace altpaper {
 
 // The packages the scene engine mounts.
 inline const QStringList kScenePackages{QStringLiteral("scene.pkg"),
@@ -119,4 +119,4 @@ inline QString sceneProjectProblem(const QString &projectDir, const QString &sce
   return {};
 }
 
-}  // namespace anispaper
+}  // namespace altpaper

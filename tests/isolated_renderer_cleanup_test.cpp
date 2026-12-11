@@ -30,7 +30,7 @@ bool require(bool value, const char *message) {
 class Transport final {
  public:
   Transport() {
-    name_ = QByteArray("/anispaper-isolated-cleanup-") + QByteArray::number(::getpid());
+    name_ = QByteArray("/altpaper-isolated-cleanup-") + QByteArray::number(::getpid());
     ::shm_unlink(name_.constData());
     fd_ = ::shm_open(name_.constData(), O_CREAT | O_EXCL | O_RDWR, 0600);
     if (fd_ < 0) return;
@@ -79,7 +79,7 @@ bool stopKillsStuckEngine() {
   script.write("#!/bin/sh\ntrap '' TERM\nexec sleep 60\n");
   script.close();
   script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-  qputenv("ANISPAPER_SCENE_ENGINE_BIN", engine.toUtf8());
+  qputenv("ALTPAPER_SCENE_ENGINE_BIN", engine.toUtf8());
   qputenv("DISPLAY", ":99");
   qputenv("XDG_RUNTIME_DIR", dir.path().toUtf8());
   qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");

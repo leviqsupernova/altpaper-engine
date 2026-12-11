@@ -3,14 +3,14 @@
 import json, os, shutil, socket, subprocess, sys, tempfile, time
 
 daemon = sys.argv[1]
-root = tempfile.mkdtemp(prefix="anispaper-layout-", dir="/tmp")
+root = tempfile.mkdtemp(prefix="altpaper-layout-", dir="/tmp")
 runtime, config = root + "/runtime", root + "/config"
-os.makedirs(runtime, 0o700); os.makedirs(config + "/anispaper")
-state_path = config + "/anispaper/wallpapers.json"
+os.makedirs(runtime, 0o700); os.makedirs(config + "/altpaper")
+state_path = config + "/altpaper/wallpapers.json"
 env = os.environ | {
     "XDG_RUNTIME_DIR": runtime, "XDG_CONFIG_HOME": config, "HOME": root,
     "QT_QPA_PLATFORM": "offscreen", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent",
-    "ANISPAPER_TEST_OUTPUTS": "LAYOUT-A:2560x1440+0+0,LAYOUT-B:1920x1080+2560+0",
+    "ALTPAPER_TEST_OUTPUTS": "LAYOUT-A:2560x1440+0+0,LAYOUT-B:1920x1080+2560+0",
 }
 process = None
 
@@ -20,7 +20,7 @@ def start():
     client = socket.socket(socket.AF_UNIX)
     for _ in range(200):
         try:
-            client.connect(runtime + "/anispaper.sock"); break
+            client.connect(runtime + "/altpaper.sock"); break
         except OSError:
             time.sleep(.05)
     client.settimeout(10)
@@ -35,7 +35,7 @@ def stop():
     process.terminate(); process.wait(10)
 
 def views():
-    with open(runtime + "/anispaper-layout.json") as f:
+    with open(runtime + "/altpaper-layout.json") as f:
         return json.load(f)["outputs"]
 
 try:

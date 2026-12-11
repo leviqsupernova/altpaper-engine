@@ -1,0 +1,5 @@
+module org.altpaper.frame
+plugin altpaperframeprovider
+classname AltpaperFramePlugin
+FrameBridgeSupport 1.0 FrameBridgeSupport.qml
+AltpaperView 1.0 AltpaperView.qml

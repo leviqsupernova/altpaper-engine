@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace anispaper {
+namespace altpaper {
 
 // Largest buffer on any side, and in total (two 4K screens side by side).
 constexpr int kMaxPictureSide = 7680;
@@ -32,4 +32,4 @@ inline PictureSize pictureSize(int width, int height, int coverW, int coverH) {
           std::max(1, static_cast<int>(std::lround(height * scale)))};
 }
 
-}  // namespace anispaper
+}  // namespace altpaper

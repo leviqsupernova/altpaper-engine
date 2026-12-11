@@ -91,7 +91,7 @@ JSValue engine_set_interval (JSContext* ctx, JSValueConst this_val, int argc, JS
 	return JS_EXCEPTION;
     }
 
-    // AnisPaper: timers that each start another would double every frame
+    // Altpaper Engine: timers that each start another would double every frame
     if (it->second.timerCount () >= 1000) {
 	return JS_ThrowRangeError (ctx, "more than 1000 timers");
     }
@@ -126,7 +126,7 @@ JSValue engine_set_timeout (JSContext* ctx, JSValueConst this_val, int argc, JSV
 	return JS_EXCEPTION;
     }
 
-    // AnisPaper: timers that each start another would double every frame
+    // Altpaper Engine: timers that each start another would double every frame
     if (it->second.timerCount () >= 1000) {
 	return JS_ThrowRangeError (ctx, "more than 1000 timers");
     }
@@ -197,7 +197,7 @@ EngineObject::EngineObject (ScriptEngine& engine, Render::Wallpapers::CScene& sc
     );
     // TODO: ADD THE REST OF THE DEFINITION!
 
-    // AnisPaper: the timer functions find this object here; without it they all failed
+    // Altpaper Engine: the timer functions find this object here; without it they all failed
     engineInstances.emplace (this->m_instanceId, *this);
 }
 
@@ -270,7 +270,7 @@ void EngineObject::clearTimeout (uint32_t id) {
     this->m_timeouts.erase (id);
 }
 
-// AnisPaper: a callback may set or clear timers, its own included, so walk a list
+// Altpaper Engine: a callback may set or clear timers, its own included, so walk a list
 // of ids and hold a reference to whatever is being called.
 void EngineObject::tick () {
     const auto now = std::chrono::steady_clock::now ();

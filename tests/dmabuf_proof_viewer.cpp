@@ -25,15 +25,15 @@ int main(int argc, char **argv) {
   if (!qml.open(QIODevice::WriteOnly)) return 1;
   // The wallpaper's own view; the layout file in XDG_RUNTIME_DIR places it.
   qml.write(
-      "import QtQuick\nimport org.anispaper.frame 1.0\n"
-      "AnisPaperView { }\n");
+      "import QtQuick\nimport org.altpaper.frame 1.0\n"
+      "AltpaperView { }\n");
   qml.close();
 
   QQuickView view;
-  view.engine()->addImportPath(QStringLiteral(ANISPAPER_FRAME_QML_IMPORT_PATH));
-  view.setTitle(QStringLiteral("anispaper dmabuf proof"));
+  view.engine()->addImportPath(QStringLiteral(ALTPAPER_FRAME_QML_IMPORT_PATH));
+  view.setTitle(QStringLiteral("altpaper dmabuf proof"));
   view.setResizeMode(QQuickView::SizeRootObjectToView);
-  const QStringList size = qEnvironmentVariable("ANISPAPER_VIEWER_SIZE", "1280x720").split('x');
+  const QStringList size = qEnvironmentVariable("ALTPAPER_VIEWER_SIZE", "1280x720").split('x');
   view.resize(size.value(0).toInt(), size.value(1).toInt());
   view.setSource(QUrl::fromLocalFile(qml.fileName()));
   if (view.status() != QQuickView::Ready) return 1;
@@ -49,10 +49,10 @@ int main(int argc, char **argv) {
   clock.start();
   QObject::connect(&view, &QQuickWindow::frameSwapped, &app, [&] { ++swapped; },
                    Qt::QueuedConnection);
-  if (qEnvironmentVariableIsSet("ANISPAPER_VIEWER_FULLSCREEN")) view.showFullScreen();
+  if (qEnvironmentVariableIsSet("ALTPAPER_VIEWER_FULLSCREEN")) view.showFullScreen();
   else view.show();
 
-  // ANISPAPER_VIEWER_WATCH=1: report blank pictures (flashes), path changes and
+  // ALTPAPER_VIEWER_WATCH=1: report blank pictures (flashes), path changes and
   // every change of the mean colour.
   QTimer watch;
   int blank = 0, grabs = 0;
@@ -89,7 +89,7 @@ int main(int argc, char **argv) {
     }
     std::fflush(stdout);
   });
-  if (qEnvironmentVariableIsSet("ANISPAPER_VIEWER_WATCH")) watch.start(30);
+  if (qEnvironmentVariableIsSet("ALTPAPER_VIEWER_WATCH")) watch.start(30);
 
   QTimer::singleShot(seconds * 1000, &app, [&] {
     const bool active = frame->property("active").toBool();
@@ -99,7 +99,7 @@ int main(int argc, char **argv) {
                 swapped, swapped * 1000.0 / clock.elapsed());
     if (watch.isActive()) std::printf("watch: grabs=%d blank=%d\n", grabs, blank);
     if (!shot.isEmpty()) view.grabWindow().save(shot);
-    app.exit(active || qEnvironmentVariableIsSet("ANISPAPER_VIEWER_ALLOW_SHM") ? 0 : 2);
+    app.exit(active || qEnvironmentVariableIsSet("ALTPAPER_VIEWER_ALLOW_SHM") ? 0 : 2);
   });
   return app.exec();
 }

@@ -188,7 +188,7 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     this->registerProperty ("color", *image.color->value);
     this->registerProperty ("parallaxDepth", *image.parallaxDepth->value);
 
-    // AnisPaper: scripts on an effect's visibility and on its constants
+    // Altpaper Engine: scripts on an effect's visibility and on its constants
     auto& scripts = this->getScene ().getScriptEngine ();
     for (size_t effect = 0; effect < image.effects.size (); effect++) {
 	const std::string base = std::to_string (image.id) + "_" + std::to_string (effect);
@@ -630,7 +630,7 @@ void CImage::setup () {
 	const bool allEffectsInvisible
 	    = std::ranges::none_of (this->m_image.effects, [] (const auto& effect) { return mayShow (*effect); });
 
-	// AnisPaper: a hidden one is still built, for whoever samples its composite
+	// Altpaper Engine: a hidden one is still built, for whoever samples its composite
 	if (allEffectsInvisible && this->m_image.visible->value->getBool ()) {
 	    return;
 	}
@@ -643,7 +643,7 @@ void CImage::setup () {
 	    auto* pass = new CPass (std::forward<decltype (args)> (args)...);
 	    this->m_built.push_back ({ .pass = pass, .blending = pass->getBlendingMode () });
 	} catch (const std::exception& e) {
-	    sLog.error ("AnisPaper: skipping failed pass on object ", this->m_image.id, ": ", e.what ());
+	    sLog.error ("Altpaper Engine: skipping failed pass on object ", this->m_image.id, ": ", e.what ());
 	}
     };
 
@@ -663,7 +663,7 @@ void CImage::setup () {
 
 	    // do not add non-visible effects, this might need some adjustements tho as some effects might not be
 	    // visible but affect the output of the image...
-	    // AnisPaper: unless a script can show it later; wire() leaves it out until then
+	    // Altpaper Engine: unless a script can show it later; wire() leaves it out until then
 	    if (!mayShow (*cur)) {
 		continue;
 	    }
@@ -813,7 +813,7 @@ uint64_t CImage::visibility () const {
     return state;
 }
 
-// AnisPaper: chains the passes of the visible effects. Run again when a script
+// Altpaper Engine: chains the passes of the visible effects. Run again when a script
 // changes what is visible; no pass is rebuilt, only reconnected.
 void CImage::wire () {
     this->m_passes.clear ();
@@ -980,7 +980,7 @@ void CImage::pinpongFramebuffer (std::shared_ptr<const CFBO>* drawTo, std::share
 }
 
 void CImage::render () {
-    // AnisPaper: a solid layer without area (a script holder) draws nothing; setup()
+    // Altpaper Engine: a solid layer without area (a script holder) draws nothing; setup()
     // would otherwise stretch it over the whole scene.
     if (this->m_image.model->solidlayer && this->m_image.emptySize) {
 	return;
@@ -990,7 +990,7 @@ void CImage::render () {
 	return;
     }
 
-    // AnisPaper: a hidden layer is still drawn into its composite when something
+    // Altpaper Engine: a hidden layer is still drawn into its composite when something
     // samples it; wire() keeps its last pass off the screen
     if (!this->getImage ().visible->value->getBool () && !this->m_mainFBO->isSampled ()) {
 	return;
@@ -1028,7 +1028,7 @@ void CImage::render () {
     auto cur = this->m_passes.begin ();
 
     for (const auto end = this->m_passes.end (); cur != end; ++cur) {
-	// AnisPaper: a hidden layer's last pass fills its composite, alpha included
+	// Altpaper Engine: a hidden layer's last pass fills its composite, alpha included
 	if (std::next (cur) == end && this->getImage ().visible->value->getBool ()) {
 	    glColorMask (true, true, true, false);
 	}
@@ -1038,7 +1038,7 @@ void CImage::render () {
 	(*cur)->render ();
     }
 
-    // AnisPaper: others sample `_a`; after an even number of passes a hidden
+    // Altpaper Engine: others sample `_a`; after an even number of passes a hidden
     // layer's picture is in `_b`
     if (!this->getImage ().visible->value->getBool () && !this->m_passes.empty ()
 	&& this->m_currentSubFBO != this->m_mainFBO) {
@@ -1065,7 +1065,7 @@ const glm::vec3& CImage::getColor () const { return this->m_image.color->value->
 
 const glm::vec4& CImage::getColor4 () const { return this->m_color4; }
 
-// AnisPaper: g_Color4 is the only opacity some shaders (solid layers) read
+// Altpaper Engine: g_Color4 is the only opacity some shaders (solid layers) read
 void CImage::updateColor4 (bool withOpacity) {
     this->m_color4 = this->m_image.color->value->getVec4 ();
 
@@ -1090,7 +1090,7 @@ glm::vec2 CImage::resolveGeometrySize (float sceneWidth, float sceneHeight, glm:
 	size.y = static_cast<float> (this->getImage ().model->height.value ());
     }
 
-    // AnisPaper: a hidden composition layer holds what is behind its own rectangle;
+    // Altpaper Engine: a hidden composition layer holds what is behind its own rectangle;
     // getSize() answers with the size of the framebuffer it reads.
     // shortcut: visible ones keep that rectangle, as changing it moves pictures that
     // look right today; compare them with Wallpaper Engine before widening this.

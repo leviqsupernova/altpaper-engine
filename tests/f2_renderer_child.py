@@ -132,8 +132,8 @@ def shm_slot_pixels(transport, seq):
     import mmap as mmap_module
 
     name = transport["path"]
-    require(name.startswith("/anispaper-scene-"),
-            f"transport name is outside the anispaper namespace: {name}")
+    require(name.startswith("/altpaper-scene-"),
+            f"transport name is outside the altpaper namespace: {name}")
     width = int(transport["width"])
     height = int(transport["height"])
     stride = int(transport["stride"])
@@ -175,10 +175,10 @@ def shm_slot_pixels(transport, seq):
 
 
 def main():
-    require(DAEMON and DAEMON.is_file(), "usage: f2_renderer_child.py /path/to/anis-paperd")
-    with tempfile.TemporaryDirectory(prefix="anispaper-f2-child-") as directory:
+    require(DAEMON and DAEMON.is_file(), "usage: f2_renderer_child.py /path/to/altpaperd")
+    with tempfile.TemporaryDirectory(prefix="altpaper-f2-child-") as directory:
         root = pathlib.Path(directory)
-        binary = root / "anis-paperd"
+        binary = root / "altpaperd"
         shutil.copy2(DAEMON, binary)
         binary.chmod(0o700)
         runtime = root / "runtime"

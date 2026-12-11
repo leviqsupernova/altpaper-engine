@@ -2,7 +2,7 @@
 #include "WallpaperEngine/Logging/Log.h"
 #include "WallpaperEngine/Render/Wallpapers/CScene.h"
 #include "WallpaperEngine/Render/Wallpapers/CVideo.h"
-// AnisPaper: CWeb.h is excluded (no CEF in the vendored build).
+// Altpaper Engine: CWeb.h is excluded (no CEF in the vendored build).
 
 #include "WallpaperEngine/Data/Model/Project.h"
 #include "WallpaperEngine/Data/Model/Wallpaper.h"
@@ -356,9 +356,9 @@ std::unique_ptr<CWallpaper> CWallpaper::fromWallpaper (
     }
 
     if (wallpaper.is<Web> ()) {
-	// AnisPaper: CEF is not vendored; web wallpapers are rendered by
-	// AnisPaper's own Qt WebEngine child instead of this engine.
-	sLog.exception ("Web wallpapers are not supported by the AnisPaper-curated scene engine");
+	// Altpaper Engine: CEF is not vendored; web wallpapers are rendered by
+	// Altpaper Engine's own Qt WebEngine child instead of this engine.
+	sLog.exception ("Web wallpapers are not supported by the Altpaper Engine-curated scene engine");
     }
 
     sLog.exception ("Unsupported wallpaper type");

@@ -9,14 +9,14 @@
 #include <cstddef>
 #include <ctime>
 
-namespace anispaper {
+namespace altpaper {
 inline quint64 monotonicNsHeader() {
   timespec stamp{};
   if (::clock_gettime(CLOCK_MONOTONIC, &stamp) != 0) return 0;
   return static_cast<quint64>(stamp.tv_sec) * 1000000000ULL +
          static_cast<quint64>(stamp.tv_nsec);
 }
-}  // namespace anispaper
+}  // namespace altpaper
 
 // Child-side (single writer) frame transport for the isolated video/web
 // renderer workers.  Wire ABI is identical to the scene engine transport
@@ -31,7 +31,7 @@ class ShmFrameTransport {
  public:
   static constexpr quint32 kBuffers = 3;
 
-  // Creates `/anispaper-scene-<pid>` sized for width x height RGBA frames.
+  // Creates `/altpaper-scene-<pid>` sized for width x height RGBA frames.
   // The "scene" namespace is shared on purpose: daemon boot cleanup and the
   // parent's unlink guard already own that prefix for renderer children.
   bool create(int width, int height);
@@ -53,7 +53,7 @@ class ShmFrameTransport {
     const quint64 next = frameNo_ + 1;
     uchar *slot = slotBase_ + static_cast<size_t>(next % kBuffers) * slotBytes_;
     if (!writer(slot, static_cast<qsizetype>(stride_))) return false;
-    header_->timestampNs = anispaper::monotonicNsHeader();
+    header_->timestampNs = altpaper::monotonicNsHeader();
     __atomic_store_n(&header_->writeIndex, static_cast<quint32>(next % kBuffers),
                      __ATOMIC_RELEASE);
     __atomic_store_n(&header_->frameNo, next, __ATOMIC_RELEASE);

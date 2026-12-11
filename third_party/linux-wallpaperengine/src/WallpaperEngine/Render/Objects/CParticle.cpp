@@ -52,7 +52,7 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle) :
     this->registerProperty ("angles", *particle.angles->value);
     this->registerProperty ("visible", *particle.visible->value);
     this->registerProperty ("parallaxDepth", *particle.parallaxDepth->value);
-    // AnisPaper: read at each spawn, so a script can recolour the particles
+    // Altpaper Engine: read at each spawn, so a script can recolour the particles
     this->registerProperty ("colorn", *particle.instanceOverride.colorn->value);
 
     this->detectTexture ();
@@ -244,7 +244,7 @@ void CParticle::update (float dt) {
     float screenWidth = static_cast<float> (getScene ().getWidth ());
     float screenHeight = static_cast<float> (getScene ().getHeight ());
 
-    // AnisPaper: a script can move the emitter, so a new origin counts as well
+    // Altpaper Engine: a script can move the emitter, so a new origin counts as well
     const glm::vec3 currentOrigin = m_particle.origin->value->getVec3 ();
 
     if (screenWidth != m_lastScreenWidth || screenHeight != m_lastScreenHeight || currentOrigin != m_lastOrigin) {

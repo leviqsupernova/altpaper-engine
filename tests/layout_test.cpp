@@ -6,7 +6,7 @@
 
 #include <cstdio>
 
-using namespace anispaper;
+using namespace altpaper;
 
 namespace {
 int failures = 0;

@@ -42,7 +42,7 @@ class RendererManager final : public QObject {
   // What the screen `output` shows: its picture, placed.
   QImage lastFrame(const QString &output) const;
   // Which renderer feeds each screen and where the picture goes on it.
-  void setViews(const QHash<QString, anispaper::ScreenView> &views);
+  void setViews(const QHash<QString, altpaper::ScreenView> &views);
   // The running renderer was made for another size (centre toggled, screens
   // changed) and has to be applied again.
   bool needsRestart(const QString &output) const;
@@ -152,7 +152,7 @@ class RendererManager final : public QObject {
   // Outputs the KWin script reports as covered; empty when nothing covers a
   // wallpaper.
   QSet<QString> coveredOutputs_;
-  QHash<QString, anispaper::ScreenView> views_;
+  QHash<QString, altpaper::ScreenView> views_;
   QSet<QString> maximizedOutputs_;
   bool userPaused_ = false;
   bool pauseOnFullscreen_ = true;

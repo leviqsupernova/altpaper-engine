@@ -1,10 +1,10 @@
-# AnisPaper vendored build of Almamu/linux-wallpaperengine.
+# Altpaper Engine vendored build of Almamu/linux-wallpaperengine.
 # Differences vs upstream (see CMakeLists.txt.orig): library-only target,
 # X11/offscreen-only drivers (no layer-shell Wayland windows), no CEF/web
-# support (AnisPaper renders web wallpapers with its own Qt WebEngine child),
+# support (Altpaper Engine renders web wallpapers with its own Qt WebEngine child),
 # no tests and no standalone binary.
 cmake_minimum_required(VERSION 3.20)
-project(anispaper-wallpaperengine LANGUAGES C CXX)
+project(altpaper-wallpaperengine LANGUAGES C CXX)
 
 # Embed scene-script builtins (builtins.js) into a generated header, mirroring upstream.
 set(WPENGINE_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -60,7 +60,7 @@ file(GLOB_RECURSE WE_SOURCES CONFIGURE_DEPENDS
     "src/External/MimeTypes/MimeTypes.cpp"
 )
 
-# Excluded from the AnisPaper build:
+# Excluded from the Altpaper Engine build:
 #  - Testing/            (needs Catch2, unused at runtime)
 #  - Wayland drivers     (offscreen child renders through X11/GLFW hidden window)
 #  - main.cpp            (replaced by src/scene_engine/main.cpp)

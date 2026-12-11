@@ -1,11 +1,11 @@
-// anis-paper-scene-engine — offscreen Wallpaper Engine scene renderer child.
+// altpaper-scene-engine — offscreen Wallpaper Engine scene renderer child.
 //
 // Renders a "scene" wallpaper offscreen using the vendored
 // almamu/linux-wallpaperengine engine (hidden GLFW X11 window, never mapped).
-// Frames are streamed to the AnisPaper daemon through a binary shared-memory
+// Frames are streamed to the Altpaper Engine daemon through a binary shared-memory
 // transport (triple-buffered RGBA8888, latest-frame-wins); the JSON-lines
 // channel carries only small control/notification messages.  A JPEG/base64
-// fallback remains available for debugging (ANISPAPER_SCENE_JPEG=1) or when
+// fallback remains available for debugging (ALTPAPER_SCENE_JPEG=1) or when
 // the transport cannot be created.  Plasma only displays the resulting
 // frames; all engine complexity (shaders, particles, GL) stays inside this
 // isolated process.
@@ -52,7 +52,7 @@ namespace {
 using namespace WallpaperEngine::Application;
 using namespace WallpaperEngine::Render;
 
-// ANISPAPER_SCENE_PROFILE=1 enables per-stage frame profiling.  Samples are
+// ALTPAPER_SCENE_PROFILE=1 enables per-stage frame profiling.  Samples are
 // collected in small ring vectors and reported to stderr every kProfileWindow
 // frames with average + P95 so hot-path costs can be measured without
 // polluting the JSON control channel.
@@ -61,7 +61,7 @@ constexpr int kProfileWindow = 120;
 struct StageProfiler {
     using Clock = ::std::chrono::steady_clock;
 
-    bool enabled = ::getenv ("ANISPAPER_SCENE_PROFILE") != nullptr;
+    bool enabled = ::getenv ("ALTPAPER_SCENE_PROFILE") != nullptr;
     Clock::time_point callbackStart;
     Clock::time_point prevCallback;
     bool havePrev = false;
@@ -240,7 +240,7 @@ uint64_t fnv1aSample (const unsigned char* data, size_t length, size_t step) {
 // ---------------------------------------------------------------------------
 // Binary scene transport (child -> daemon)
 //
-// POSIX shm object named /anispaper-scene-<pid>, owned by this child. Layout:
+// POSIX shm object named /altpaper-scene-<pid>, owned by this child. Layout:
 // SceneTransportHeader followed by `buffers` RGBA8888 slots. Publication is
 // latest-frame-wins: the writer never blocks; the reader skips to the newest
 // published slot and retries if the index moves mid-copy. No image bytes are
@@ -286,7 +286,7 @@ struct SceneTransport {
         destroy ();
         slotBytes = static_cast<size_t> (width) * static_cast<size_t> (height) * 4;
         mappingSize = sizeof (SceneTransportHeader) + slotBytes * kTransportBuffers;
-        name = "/anispaper-scene-" + ::std::to_string (::getpid ());
+        name = "/altpaper-scene-" + ::std::to_string (::getpid ());
         fd = ::shm_open (name.c_str (), O_RDWR | O_CREAT | O_EXCL, 0600);
         if (fd < 0 && errno == EEXIST) {
             // Stale object from a crashed previous run; reclaim the name.
@@ -502,8 +502,8 @@ struct AsyncReadback {
 AsyncReadback g_readback;
 SceneTransport g_transport;
 // Zero-copy path: buffers shared with the daemon (and through it with Plasma).
-anispaper::DmabufRing g_ring;
-anispaper::dmabuf::Server g_frames;
+altpaper::DmabufRing g_ring;
+altpaper::dmabuf::Server g_frames;
 
 // Rectangle of the wallpaper's own framebuffer to blit into an output frame,
 // already ordered so that the blit produces a top-down picture.
@@ -540,11 +540,11 @@ bool captureSource (WallpaperApplication& app, int width, int height, CaptureSou
     const int sx1 = ::std::clamp (static_cast<int> (uend * srcWidth + 0.5f), 1, srcWidth);
     const int sy0 = ::std::clamp (static_cast<int> (vstart * srcHeight), 0, srcHeight - 1);
     const int sy1 = ::std::clamp (static_cast<int> (vend * srcHeight + 0.5f), 1, srcHeight);
-    // ANISPAPER_SCENE_GEOMETRY=1 dumps the full coordinate chain once so the
+    // ALTPAPER_SCENE_GEOMETRY=1 dumps the full coordinate chain once so the
     // scene source resolution, the UV crop, the hidden GLFW viewport and the
     // transport size can be compared without guessing.
     static bool geometryLogged = false;
-    if (!geometryLogged && ::getenv ("ANISPAPER_SCENE_GEOMETRY") != nullptr) {
+    if (!geometryLogged && ::getenv ("ALTPAPER_SCENE_GEOMETRY") != nullptr) {
         geometryLogged = true;
         const auto& output = renderContext.getOutput ();
         const auto& viewports = output.getViewports ();
@@ -648,7 +648,7 @@ void readbackNow (WallpaperApplication& app, int width, int height, uint64_t seq
 // Locates the wallpaper_engine "assets" folder derived from the project path
 // (.../steamapps/workshop/content/431960/<id> -> .../steamapps/common/wallpaper_engine/assets).
 ::std::optional<::std::filesystem::path> findAssetsDir (const ::std::filesystem::path& projectDir) {
-    const char* env = ::getenv ("ANISPAPER_WE_ASSETS");
+    const char* env = ::getenv ("ALTPAPER_WE_ASSETS");
     if (env && *env && ::std::filesystem::is_directory (env)) {
         return ::std::filesystem::path (env);
     }
@@ -815,13 +815,13 @@ int main (int argc, char* argv []) {
         return 2;
     }
 
-    if (::std::getenv ("ANISPAPER_TEST_CRASH_ON_START") != nullptr) {
+    if (::std::getenv ("ALTPAPER_TEST_CRASH_ON_START") != nullptr) {
         ::kill (::getpid (), SIGKILL);
     }
 
     const auto assetsDir = findAssetsDir (projectDir);
     if (!assetsDir) {
-        emitFatal ("cannot locate wallpaper_engine assets directory (set ANISPAPER_WE_ASSETS)");
+        emitFatal ("cannot locate wallpaper_engine assets directory (set ALTPAPER_WE_ASSETS)");
         return 2;
     }
 
@@ -830,7 +830,7 @@ int main (int argc, char* argv []) {
     volume = ::std::clamp (volume, 0, 128);
     g_targetFps = fps;
     ::std::vector<::std::string> engineArgs {
-        "anis-paper-scene-engine",
+        "altpaper-scene-engine",
         "--fps",
         ::std::to_string (fps),
         "--volume",
@@ -851,16 +851,16 @@ int main (int argc, char* argv []) {
     // The daemon owns evidence-based Gaming Mode.  A generic fullscreen
     // geometry match (for example an IDE) is not enough to pause a wallpaper;
     // the child receives --no-fullscreen-pause through the environment below.
-    if (::getenv ("ANISPAPER_SCENE_NO_FULLSCREEN_PAUSE")) {
+    if (::getenv ("ALTPAPER_SCENE_NO_FULLSCREEN_PAUSE")) {
         // Keep option/value pairs intact: inserting between --fps and its
         // value makes argparse treat the numeric FPS as the wallpaper ID.
         engineArgs.insert (engineArgs.end () - 1, "--no-fullscreen-pause");
     }
-    // Debug-only: ANISPAPER_SCENE_SCREENSHOT=<file.png> asks the upstream
+    // Debug-only: ALTPAPER_SCENE_SCREENSHOT=<file.png> asks the upstream
     // engine to write the frame through its own CPU screenshot path.  That
     // path is independent of our GPU capture, so it is the ground truth used
     // to validate crop/scale/orientation of the SHM frames.
-    if (const char* shot = ::getenv ("ANISPAPER_SCENE_SCREENSHOT"); shot && *shot) {
+    if (const char* shot = ::getenv ("ALTPAPER_SCENE_SCREENSHOT"); shot && *shot) {
         const auto projectIndex = engineArgs.size () - 1;
         engineArgs.insert (engineArgs.begin () + projectIndex, "--screenshot");
         engineArgs.insert (engineArgs.begin () + projectIndex + 1, shot);
@@ -880,7 +880,7 @@ int main (int argc, char* argv []) {
         ApplicationContext& context
             = *new ApplicationContext (static_cast<int> (engineArgv.size ()), engineArgv.data ());
         context.loadSettingsFromArgv ();
-        // AnisPaper patch: keep the GLFW window hidden; we read the wallpaper framebuffer.
+        // Altpaper Engine patch: keep the GLFW window hidden; we read the wallpaper framebuffer.
         context.settings.render.offscreen = true;
 
         WallpaperApplication app (context);
@@ -891,9 +891,9 @@ int main (int argc, char* argv []) {
         ::std::thread stdinThread (stdinCommandLoop, &context);
         stdinThread.detach ();
 
-        const bool debug = ::getenv ("ANISPAPER_SCENE_DEBUG") != nullptr;
-        // ANISPAPER_SCENE_JPEG=1 forces the legacy JPEG/base64 diagnostic path.
-        const bool jpegFallback = ::getenv ("ANISPAPER_SCENE_JPEG") != nullptr;
+        const bool debug = ::getenv ("ALTPAPER_SCENE_DEBUG") != nullptr;
+        // ALTPAPER_SCENE_JPEG=1 forces the legacy JPEG/base64 diagnostic path.
+        const bool jpegFallback = ::getenv ("ALTPAPER_SCENE_JPEG") != nullptr;
         uint64_t frameNo = 0;
         uint64_t submitSeq = 0;
         bool readyEmitted = false;
@@ -927,7 +927,7 @@ int main (int argc, char* argv []) {
                     const auto& all = application.getRenderContext ().getWallpapers ();
                     const auto it = all.find ("default");
                     if (it != all.end () && it->second) {
-                        const auto size = anispaper::pictureSize (
+                        const auto size = altpaper::pictureSize (
                             it->second->getWidth (), it->second->getHeight (), coverW, coverH);
                         if (size.width > 0) {
                             width = static_cast<int> (size.width * pictureScale);
@@ -951,17 +951,17 @@ int main (int argc, char* argv []) {
                                        "falling back to JPEG over JSON\n");
                     ::fflush (stderr);
                 }
-                if (useTransport && ::getenv ("ANISPAPER_SCENE_NO_DMABUF") == nullptr) {
-                    ::std::vector<anispaper::dmabuf::Buffer> buffers;
+                if (useTransport && ::getenv ("ALTPAPER_SCENE_NO_DMABUF") == nullptr) {
+                    ::std::vector<altpaper::dmabuf::Buffer> buffers;
                     const ::std::string path
-                        = anispaper::dmabuf::socketPath ("producer-" + ::std::to_string (::getpid ()));
+                        = altpaper::dmabuf::socketPath ("producer-" + ::std::to_string (::getpid ()));
                     if (g_ring.initialize (width, height, buffers) && g_frames.listen (path)) {
                         g_frames.setBuffers (::std::move (buffers));
                         useDmabuf = true;
                         // The daemon derives the socket path from our pid.
                         emitJson ("{\"event\":\"dmabuf\"}");
                     } else {
-                        anispaper::dmabuf::closeFds (buffers);
+                        altpaper::dmabuf::closeFds (buffers);
                         ::fprintf (stderr, "scene-engine: dmabuf export unavailable, using shared memory\n");
                         ::fflush (stderr);
                     }

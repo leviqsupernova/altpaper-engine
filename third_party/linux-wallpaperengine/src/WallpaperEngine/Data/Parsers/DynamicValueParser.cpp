@@ -28,7 +28,7 @@ DynamicValueUniquePtr DynamicValueParser::parse (const json& data, const Propert
 	    value->update (Builders::ColorBuilder::parse (valueIt), DynamicValue::UpdateSource::Initialization);
 	} else {
 	    std::string str = valueIt;
-	    // AnisPaper: only numbers are a vector; "0, 0, 0" or "My Layer" is text
+	    // Altpaper Engine: only numbers are a vector; "0, 0, 0" or "My Layer" is text
 	    int size = str.find_first_not_of ("0123456789+-.eE \t\r\n") == std::string::npos
 		? Builders::VectorBuilder::preparseSize (str)
 		: 1;

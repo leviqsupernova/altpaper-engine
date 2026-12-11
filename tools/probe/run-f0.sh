@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-binary="$root_dir/build/f0/anispaper-layer-shell-probe"
+binary="$root_dir/build/f0/altpaper-layer-shell-probe"
 timeout_ms=8000
 output_name=""
 capture_tool=""

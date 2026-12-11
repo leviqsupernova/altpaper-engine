@@ -52,7 +52,7 @@ void ScriptableObject::registerProperty (const std::string& name, DynamicValue& 
 	it->second.copies.push_back (&value);
     }
 
-    // AnisPaper: text scripts write thisLayer.text and are run by CText instead.
+    // Altpaper Engine: text scripts write thisLayer.text and are run by CText instead.
     // A second registration of a name is the layer's own copy of the value; the
     // script engine drives both.
     if (name != "text") {

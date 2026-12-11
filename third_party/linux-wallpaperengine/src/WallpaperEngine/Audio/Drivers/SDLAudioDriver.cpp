@@ -41,7 +41,7 @@ void audio_callback (void* userdata, uint8_t* streamData, int length) {
 		int audio_size = buffer->stream->decodeFrame (buffer->audio_buf, sizeof (buffer->audio_buf));
 
 		if (audio_size == 0) {
-		    // AnisPaper: nothing queued; the rest stays silent
+		    // Altpaper Engine: nothing queued; the rest stays silent
 		    break;
 		}
 
@@ -134,7 +134,7 @@ int SDLAudioDriver::addStream (AudioStream* stream) {
 
     return newStreamId;
 }
-// AnisPaper: once this returns the callback no longer touches the stream, so the
+// Altpaper Engine: once this returns the callback no longer touches the stream, so the
 // caller may free it while the device still runs
 void SDLAudioDriver::removeStream (int streamId) {
     SDL_LockMutex (this->m_streamListMutex);

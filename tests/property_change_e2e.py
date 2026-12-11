@@ -14,7 +14,7 @@ import json, os, re, shutil, socket, subprocess, sys, tempfile, time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if "E2E_BUS" not in os.environ:
-    with tempfile.TemporaryDirectory(prefix="anis-bus-") as d:
+    with tempfile.TemporaryDirectory(prefix="altp-bus-") as d:
         with open(d + "/bus.conf", "w") as f:
             f.write('<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth>'
                     '<policy context="default"><allow send_destination="*"/><allow eavesdrop="true"/>'
@@ -26,15 +26,15 @@ if "E2E_BUS" not in os.environ:
 OUT = os.path.abspath(sys.argv[1]); os.makedirs(OUT, exist_ok=True)
 SCENE = sys.argv[2:5]
 SHM = os.environ.get("E2E_SHM") == "1"
-rt = tempfile.mkdtemp(prefix="anis-prop-", dir="/tmp"); os.chmod(rt, 0o700)
-cfg = rt + "/config"; os.makedirs(cfg + "/anispaper")
+rt = tempfile.mkdtemp(prefix="altp-prop-", dir="/tmp"); os.chmod(rt, 0o700)
+cfg = rt + "/config"; os.makedirs(cfg + "/altpaper")
 base = dict(os.environ, XDG_RUNTIME_DIR=rt, XDG_CONFIG_HOME=cfg)
 base.pop("WAYLAND_DISPLAY", None)
-denv = dict(base, ANISPAPER_TEST_OUTPUTS="PROP-A:1280x720+0+0", QT_QPA_PLATFORM="offscreen",
-            ANISPAPER_SESSION_TYPE="x11")
-if SHM: denv.update(ANISPAPER_SCENE_NO_DMABUF="1", ANISPAPER_NO_DMABUF="1")
-venv = dict(base, WAYLAND_DISPLAY="wayland-e2e", QT_QPA_PLATFORM="wayland", ANISPAPER_VIEWER_SIZE="640x360",
-            ANISPAPER_VIEWER_ALLOW_SHM="1", ANISPAPER_VIEWER_WATCH="1")
+denv = dict(base, ALTPAPER_TEST_OUTPUTS="PROP-A:1280x720+0+0", QT_QPA_PLATFORM="offscreen",
+            ALTPAPER_SESSION_TYPE="x11")
+if SHM: denv.update(ALTPAPER_SCENE_NO_DMABUF="1", ALTPAPER_NO_DMABUF="1")
+venv = dict(base, WAYLAND_DISPLAY="wayland-e2e", QT_QPA_PLATFORM="wayland", ALTPAPER_VIEWER_SIZE="640x360",
+            ALTPAPER_VIEWER_ALLOW_SHM="1", ALTPAPER_VIEWER_WATCH="1")
 
 # The default of "tone" is "red"; the pages paint the one they are told.
 PAINT = "function paint(p){if(p&&p.tone)document.body.style.background=p.tone.value}"
@@ -43,7 +43,7 @@ PAGES = {
     # No listener: only the test can see what it was started with.  Slow to load,
     # so that a restart has a gap to cover.
     "silent": "<body><script>%s;var t=Date.now();while(Date.now()-t<1500);"
-              "setTimeout(function(){paint(window.__anispaperUserProperties)},0)</script>" % PAINT,
+              "setTimeout(function(){paint(window.__altpaperUserProperties)},0)</script>" % PAINT,
 }
 TONES = {"red": (255, 0, 0), "lime": (0, 255, 0), "blue": (0, 0, 255)}
 PROPERTIES = {"general": {"properties": {"tone": {"type": "textinput", "text": "tone", "value": "red"}}}}
@@ -63,7 +63,7 @@ subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=cyan:size=6
                 "-pix_fmt", "yuv420p", rt + "/walls/video/clip.mp4"], check=True)
 # A video keeps only the properties the player reads.
 wallpaper("video", "video", "clip.mp4", {"general": {"properties": {"speed": {"type": "slider", "value": 1}}}})
-with open(cfg + "/anispaper/settings.json", "w") as f:
+with open(cfg + "/altpaper/settings.json", "w") as f:
     json.dump({"customFolders": [rt + "/walls"], "favorites": [], "fpsCap": 60, "defaultVolume": 0,
                "retryQuota": 3, "gamingMode": "off"}, f)
 
@@ -76,7 +76,7 @@ def check(ok, message):
     if not ok: failed.append(message)
 class Rpc:
     def __init__(self):
-        self.s = socket.socket(socket.AF_UNIX); self.s.connect(rt + "/anispaper.sock"); self.s.settimeout(30)
+        self.s = socket.socket(socket.AF_UNIX); self.s.connect(rt + "/altpaper.sock"); self.s.settimeout(30)
         self.b = b""; self.n = 0
     def call(self, method, params=None):
         self.n += 1
@@ -105,7 +105,7 @@ def watch(r, tag, wall, changes):
     """Runs the changes under the viewer's eye; returns the pids seen."""
     r.call("wallpaper.apply", {"id": wall, "output": "PROP-A"})
     running(r, wall); time.sleep(3)
-    viewer = start([REPO + "/build/anispaper-dmabuf-proof-viewer", "PROP-A", str(7 + 5 * len(changes))], venv, tag + ".log")
+    viewer = start([REPO + "/build/altpaper-dmabuf-proof-viewer", "PROP-A", str(7 + 5 * len(changes))], venv, tag + ".log")
     time.sleep(7)
     pids = [row(r)["pid"]]
     for change in changes:
@@ -118,9 +118,9 @@ def watch(r, tag, wall, changes):
 try:
     start(["kwin_wayland", "--virtual", "--width", "1280", "--height", "720", "--socket", "wayland-e2e",
            "--no-lockscreen"], dict(base, QT_QPA_PLATFORM=""), "kwin.log")
-    start([REPO + "/build/anis-paperd"], denv, "daemon.log")
+    start([REPO + "/build/altpaperd"], denv, "daemon.log")
     for _ in range(300):
-        if os.path.exists(rt + "/anispaper.sock") and os.path.exists(rt + "/wayland-e2e"): break
+        if os.path.exists(rt + "/altpaper.sock") and os.path.exists(rt + "/wayland-e2e"): break
         time.sleep(0.05)
     r = Rpc()
     ids = {}

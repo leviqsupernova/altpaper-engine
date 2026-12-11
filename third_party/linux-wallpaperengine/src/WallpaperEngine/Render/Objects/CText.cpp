@@ -71,7 +71,7 @@ GLuint compileShader (GLenum type, const char* source) {
     }
     return shader;
 }
-// AnisPaper: the text is UTF-8; FreeType wants code points. A byte that does not
+// Altpaper Engine: the text is UTF-8; FreeType wants code points. A byte that does not
 // fit becomes U+FFFD.
 std::u32string decodeUtf8 (const std::string& text) {
     std::u32string result;

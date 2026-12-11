@@ -17,7 +17,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if "E2E_BUS" not in os.environ:
     # A private bus without service files: nothing (portals!) gets auto-started
     # next to the real session.
-    with tempfile.TemporaryDirectory(prefix="anis-bus-") as d:
+    with tempfile.TemporaryDirectory(prefix="altp-bus-") as d:
         with open(d + "/bus.conf", "w") as f:
             f.write('<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth>'
                     '<policy context="default"><allow send_destination="*"/><allow eavesdrop="true"/>'
@@ -41,18 +41,18 @@ g.fillStyle='#fff';g.fillRect(w/2-200,h/2-20,400,40)}
 PAGES = {"web-fixed": "draw(%d,%d)" % FIXED,
          "web-window": "c.style.display='block';document.body.style.margin=0;"
                        "function f(){draw(innerWidth,innerHeight)}onresize=f;f()"}
-rt = tempfile.mkdtemp(prefix="anis-e2e-", dir="/tmp"); os.chmod(rt, 0o700)
+rt = tempfile.mkdtemp(prefix="altp-e2e-", dir="/tmp"); os.chmod(rt, 0o700)
 cfg = rt + "/config"; os.makedirs(cfg)
 os.makedirs(OUT, exist_ok=True)
 base = dict(os.environ, XDG_RUNTIME_DIR=rt, XDG_CONFIG_HOME=cfg)
 # bridgeShmName(): a private runtime dir gets its own names in machine-wide /dev/shm.
-BRIDGE = "/dev/shm/anispaper-" + hashlib.md5(rt.encode()).hexdigest()[:8] + "-"
+BRIDGE = "/dev/shm/altpaper-" + hashlib.md5(rt.encode()).hexdigest()[:8] + "-"
 base.pop("WAYLAND_DISPLAY", None)
 if WEB:
-    os.makedirs(rt + "/walls/page"); os.makedirs(cfg + "/anispaper")
+    os.makedirs(rt + "/walls/page"); os.makedirs(cfg + "/altpaper")
     with open(rt + "/walls/page/index.html", "w") as f: f.write(PAGE % (str(BACK), json.dumps(MARKS), PAGES[WEB]))
     with open(rt + "/walls/page/project.json", "w") as f: json.dump({"type": "web", "file": "index.html", "title": WEB}, f)
-    with open(cfg + "/anispaper/settings.json", "w") as f: json.dump({"customFolders": [rt + "/walls"], "favorites": [], "fpsCap": 60, "defaultVolume": 0, "retryQuota": 3, "gamingMode": "off"}, f)
+    with open(cfg + "/altpaper/settings.json", "w") as f: json.dump({"customFolders": [rt + "/walls"], "favorites": [], "fpsCap": 60, "defaultVolume": 0, "retryQuota": 3, "gamingMode": "off"}, f)
 SCREENS = {"PROOF-A": (2560, 1440, 0, 0), "PROOF-B": (2560, 1440, 2560, 0)}
 if os.environ.get("E2E_PORTRAIT"):
     SCREENS["PROOF-B"] = (1080, 1920, 2560, 0)
@@ -63,13 +63,13 @@ started = []
 def start(args, env, log):
     p = subprocess.Popen(args, env=env, stdout=open(f"{OUT}/{log}", "w"), stderr=subprocess.STDOUT)
     started.append(p); return p
-denv = dict(base, ANISPAPER_TEST_OUTPUTS=SPEC, QT_QPA_PLATFORM="offscreen", ANISPAPER_SESSION_TYPE="x11")
-if SHM: denv.update(ANISPAPER_SCENE_NO_DMABUF="1", ANISPAPER_NO_DMABUF="1")
+denv = dict(base, ALTPAPER_TEST_OUTPUTS=SPEC, QT_QPA_PLATFORM="offscreen", ALTPAPER_SESSION_TYPE="x11")
+if SHM: denv.update(ALTPAPER_SCENE_NO_DMABUF="1", ALTPAPER_NO_DMABUF="1")
 venv = dict(base, WAYLAND_DISPLAY="wayland-e2e", QT_QPA_PLATFORM="wayland",
-            ANISPAPER_VIEWER_SIZE="1280x720", ANISPAPER_VIEWER_ALLOW_SHM="1")
+            ALTPAPER_VIEWER_SIZE="1280x720", ALTPAPER_VIEWER_ALLOW_SHM="1")
 class Rpc:
     def __init__(self):
-        self.s = socket.socket(socket.AF_UNIX); self.s.connect(rt + "/anispaper.sock"); self.s.settimeout(30); self.b = b""; self.n = 0
+        self.s = socket.socket(socket.AF_UNIX); self.s.connect(rt + "/altpaper.sock"); self.s.settimeout(30); self.b = b""; self.n = 0
     def call(self, method, params=None, ok=True):
         self.n += 1
         self.s.sendall(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params or {}}).encode() + b"\n")
@@ -86,7 +86,7 @@ def renderers(r):
     return {x["output"]: x for x in r.call("status.get")["renderers"]}
 def views(tag):
     """Both viewers at once; returns their window pictures."""
-    ps = {n: start([REPO + "/build/anispaper-dmabuf-proof-viewer", n, "4", f"{OUT}/{tag}-{n}.png"], dict(venv, ANISPAPER_VIEWER_SIZE="%dx%d" % half(n)), f"{tag}-{n}.log") for n in SCREENS}
+    ps = {n: start([REPO + "/build/altpaper-dmabuf-proof-viewer", n, "4", f"{OUT}/{tag}-{n}.png"], dict(venv, ALTPAPER_VIEWER_SIZE="%dx%d" % half(n)), f"{tag}-{n}.log") for n in SCREENS}
     for p in ps.values(): p.wait(30)
     if not SHM:
         for n in SCREENS:
@@ -139,9 +139,9 @@ def check(label, value, limit):
     if not ok: failed.append(label)
 try:
     start(["kwin_wayland", "--virtual", "--width", "2560", "--height", "1440", "--socket", "wayland-e2e", "--no-lockscreen"], dict(base, QT_QPA_PLATFORM=""), "kwin.log")
-    daemon = start([REPO + "/build/anis-paperd"], denv, "daemon.log")
+    daemon = start([REPO + "/build/altpaperd"], denv, "daemon.log")
     for _ in range(300):
-        if os.path.exists(rt + "/anispaper.sock") and os.path.exists(rt + "/wayland-e2e"): break
+        if os.path.exists(rt + "/altpaper.sock") and os.path.exists(rt + "/wayland-e2e"): break
         time.sleep(0.05)
     r = Rpc()
     for _ in range(100):
@@ -213,7 +213,7 @@ try:
     print(f"     200 layout.set in {time.time() - t:.2f}s")
     assert renderers(r)["*"]["pid"] == pid
     time.sleep(1)
-    state = json.load(open(cfg + "/anispaper/wallpapers.json"))
+    state = json.load(open(cfg + "/altpaper/wallpapers.json"))
     assert state["version"] == 3 and state["mode"] == "clone" and "*" in state["outputs"] and "PROOF-A" in state["outputs"], state
     r.call("layout.set", {"mode": "separate"})
     assert sorted(renderers(r)) == ["PROOF-A", "PROOF-B"], renderers(r)
@@ -227,5 +227,5 @@ finally:
             p.terminate()
             try: p.wait(10)
             except subprocess.TimeoutExpired: p.kill()
-    shutil.copy(rt + "/anispaper-layout.json", OUT) if os.path.exists(rt + "/anispaper-layout.json") else None
+    shutil.copy(rt + "/altpaper-layout.json", OUT) if os.path.exists(rt + "/altpaper-layout.json") else None
     shutil.rmtree(rt, ignore_errors=True)

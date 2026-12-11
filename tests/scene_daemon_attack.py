@@ -4,7 +4,7 @@ are refused in every layout, an engine that hangs on start, on stop or on a
 property change is killed rather than waited on, and many starts and stops leave
 nothing behind.
 
-  tests/scene_daemon_attack.py anis-paperd anis-paper-scene-engine [--cycles N]
+  tests/scene_daemon_attack.py altpaperd altpaper-scene-engine [--cycles N]
 
 Needs a graphical session and dbus-daemon (exit 77 without them). Runs on a
 private session bus that cannot start services: activated ones would outlive
@@ -106,30 +106,30 @@ def main():
         skip("no graphical session")
     daemon_bin, engine_bin = sys.argv[1], sys.argv[2]
     cycles = int(sys.argv[sys.argv.index("--cycles") + 1]) if "--cycles" in sys.argv else 20
-    with tempfile.TemporaryDirectory(prefix="anis-scene-attack-", dir="/tmp") as temporary:
+    with tempfile.TemporaryDirectory(prefix="altp-scene-attack-", dir="/tmp") as temporary:
         root = pathlib.Path(temporary)
-        for name in ("rt", "cfg/anispaper", "assets", "walls"):
+        for name in ("rt", "cfg/altpaper", "assets", "walls"):
             (root / name).mkdir(parents=True)
         (root / "rt").chmod(0o700)
         catalog(root / "walls", {"flat": project, "3d": three_d,
                                  "3d-sloppy": lambda r: three_d(r, True), "props": scripted})
         fake = root / "fake-engine"
-        (root / "cfg/anispaper/settings.json").write_text(json.dumps(
+        (root / "cfg/altpaper/settings.json").write_text(json.dumps(
             {"customFolders": [str(root / "walls")], "favorites": [], "fpsCap": 30,
              "defaultVolume": 0, "retryQuota": 3, "gamingMode": "off"}))
         wayland = os.environ["WAYLAND_DISPLAY"]
         if not wayland.startswith("/"):
             wayland = os.environ["XDG_RUNTIME_DIR"] + "/" + wayland
         env = dict(os.environ, XDG_RUNTIME_DIR=str(root / "rt"), XDG_CONFIG_HOME=str(root / "cfg"),
-                   WAYLAND_DISPLAY=wayland, ANISPAPER_WE_ASSETS=str(root / "assets"),
-                   ANISPAPER_SCENE_ENGINE_BIN=engine_bin, ANISPAPER_SCENE_NO_DMABUF="1",
-                   ANISPAPER_TEST_OUTPUTS=f"{A}:640x360+0+0,{B}:640x360+640+0")
+                   WAYLAND_DISPLAY=wayland, ALTPAPER_WE_ASSETS=str(root / "assets"),
+                   ALTPAPER_SCENE_ENGINE_BIN=engine_bin, ALTPAPER_SCENE_NO_DMABUF="1",
+                   ALTPAPER_TEST_OUTPUTS=f"{A}:640x360+0+0,{B}:640x360+640+0")
         try:
             real(Daemon(daemon_bin, root, env), cycles)
             for mode in ("start", "stop"):
                 fake.write_text(FAKE)
                 fake.chmod(0o755)
-                hanging(Daemon(daemon_bin, root, dict(env, ANISPAPER_SCENE_ENGINE_BIN=str(fake))),
+                hanging(Daemon(daemon_bin, root, dict(env, ALTPAPER_SCENE_ENGINE_BIN=str(fake))),
                         fake, mode)
         finally:
             left = [pid for pid in started if alive(pid)]
@@ -225,7 +225,7 @@ def real(daemon, cycles):
         check(f"daemon memory flat over {cycles} cycles", grown_rss < 4096 + 64 * cycles, grown_rss)
         # other programs share /dev/shm: only this daemon's screens and engines count
         leaked = {name for name in set(os.listdir("/dev/shm")) - shm_before
-                  if "SCN-" in name or name.removeprefix("anispaper-scene-") in map(str, started)}
+                  if "SCN-" in name or name.removeprefix("altpaper-scene-") in map(str, started)}
         check("no shared memory left after the cycles", not leaked, leaked)
     finally:
         daemon.close()
@@ -273,7 +273,7 @@ def hanging(daemon, fake, mode):
 def on_private_bus(main=main):
     if not shutil.which("dbus-daemon"):
         skip("needs dbus-daemon")
-    with tempfile.TemporaryDirectory(prefix="anis-bus-", dir="/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="altp-bus-", dir="/tmp") as directory:
         config = pathlib.Path(directory) / "bus.conf"
         config.write_text(
             "<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><policy context='default'>"

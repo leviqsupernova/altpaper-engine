@@ -18,7 +18,7 @@ def require(condition: bool, message: str) -> None:
         raise AssertionError(message)
 
 
-require('ANISPAPER_SCENE_NO_FULLSCREEN_PAUSE' in ISOLATED,
+require('ALTPAPER_SCENE_NO_FULLSCREEN_PAUSE' in ISOLATED,
         "scene child still relies on generic fullscreen pause")
 require('!steamAppId.isEmpty() && validSteamAppId(steamAppId) && knownGameRuntime' in MANAGER,
         "SteamAppId detection is missing an executable/runtime evidence gate")

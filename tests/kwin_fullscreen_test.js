@@ -1,4 +1,4 @@
-// The KWin script packaging/kwin/anispaper-fullscreen on a fake workspace:
+// The KWin script packaging/kwin/altpaper-fullscreen on a fake workspace:
 // what it reports, and that a restarted daemon learns the state again.
 "use strict";
 const fs = require("fs");
@@ -36,7 +36,7 @@ const covered = () => calls.filter((c) => c[3] === "setCoveredOutputs").map((c) 
 const video = makeWindow("DP-1", { fullScreen: true });
 windows.push(video, makeWindow("DP-2"));
 const source = fs.readFileSync(
-  path.join(__dirname, "../packaging/kwin/anispaper-fullscreen/contents/code/main.js"), "utf8");
+  path.join(__dirname, "../packaging/kwin/altpaper-fullscreen/contents/code/main.js"), "utf8");
 vm.runInNewContext(source, {
   workspace, console: { info() {} }, Map,
   callDBus: (...args) => calls.push(args),

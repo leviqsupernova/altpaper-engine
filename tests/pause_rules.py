@@ -54,7 +54,7 @@ class Daemon:
     def __init__(self, binary, root, env):
         self.process = subprocess.Popen([binary], env=env, stdout=subprocess.DEVNULL,
                                         stderr=open(root / "daemon.log", "wb"))
-        path = env["XDG_RUNTIME_DIR"] + "/anispaper.sock"
+        path = env["XDG_RUNTIME_DIR"] + "/altpaper.sock"
         end = time.monotonic() + 15
         while not os.path.exists(path):
             require(time.monotonic() < end and self.process.poll() is None, "daemon did not start")
@@ -106,8 +106,8 @@ class Daemon:
 
 
 def bus_call(method, *outputs):
-    subprocess.run(["dbus-send", "--session", "--print-reply", "--dest=org.anispaper.Daemon",
-                    "/Gaming", f"org.anispaper.Gaming.{method}",
+    subprocess.run(["dbus-send", "--session", "--print-reply", "--dest=org.altpaper.Daemon",
+                    "/Gaming", f"org.altpaper.Gaming.{method}",
                     "array:string:" + ",".join(outputs)], check=True, stdout=subprocess.DEVNULL)
 
 
@@ -124,7 +124,7 @@ def main():
         import dbus.service
     except ImportError:
         skip("needs python-dbus")
-    with tempfile.TemporaryDirectory(prefix="anis-bus-", dir="/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="altp-bus-", dir="/tmp") as directory:
         config = pathlib.Path(directory) / "bus.conf"
         config.write_text(
             "<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><policy context='default'>"
@@ -151,9 +151,9 @@ def check(binary, measure, dbus):
         bus.send_message(signal)
         bus.flush()
 
-    with tempfile.TemporaryDirectory(prefix="anis-pause-", dir="/tmp") as temporary:
+    with tempfile.TemporaryDirectory(prefix="altp-pause-", dir="/tmp") as temporary:
         root = pathlib.Path(temporary)
-        for name in ("rt", "cfg/anispaper", "drm/card0-" + OUTPUT, "drm/card0-" + SECOND,
+        for name in ("rt", "cfg/altpaper", "drm/card0-" + OUTPUT, "drm/card0-" + SECOND,
                      "walls/video", "walls/web"):
             (root / name).mkdir(parents=True)
         (root / "rt").chmod(0o700)
@@ -177,15 +177,15 @@ def check(binary, measure, dbus):
             "</script>")
         (root / "walls/web/project.json").write_text(
             json.dumps({"type": "web", "file": "index.html", "title": "pause web"}))
-        (root / "cfg/anispaper/settings.json").write_text(json.dumps(
+        (root / "cfg/altpaper/settings.json").write_text(json.dumps(
             {"customFolders": [str(root / "walls")], "favorites": [], "fpsCap": 60,
              "defaultVolume": 0.5, "retryQuota": 3, "gamingMode": "off"}))
         wayland = os.environ["WAYLAND_DISPLAY"]
         if not wayland.startswith("/"):
             wayland = os.environ["XDG_RUNTIME_DIR"] + "/" + wayland
         env = dict(os.environ, XDG_RUNTIME_DIR=str(root / "rt"), XDG_CONFIG_HOME=str(root / "cfg"),
-                   WAYLAND_DISPLAY=wayland, ANISPAPER_DRM_DIR=str(root / "drm"),
-                   ANISPAPER_TEST_OUTPUTS=f"{OUTPUT}:1280x720+0+0,{SECOND}:1280x720+1280+0")
+                   WAYLAND_DISPLAY=wayland, ALTPAPER_DRM_DIR=str(root / "drm"),
+                   ALTPAPER_TEST_OUTPUTS=f"{OUTPUT}:1280x720+0+0,{SECOND}:1280x720+1280+0")
         daemon = Daemon(binary, root, env)
         try:
             settings = daemon.call("settings.get")["result"]
@@ -300,7 +300,7 @@ def check(binary, measure, dbus):
             # What KWin's callDBus really puts on the bus for a JavaScript array:
             # av, each name wrapped in a variant, and an empty av for none.
             def kwin_call(method, *values):
-                bus.call_blocking("org.anispaper.Daemon", "/Gaming", "org.anispaper.Gaming",
+                bus.call_blocking("org.altpaper.Daemon", "/Gaming", "org.altpaper.Gaming",
                                   method, "av", [list(values)])
 
             for method, reason in (("setCoveredOutputs", "fullscreen"),

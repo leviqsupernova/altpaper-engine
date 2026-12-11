@@ -13,8 +13,8 @@ namespace {
 
 QSize targetSize(int width, int height) {
   // Shrunk in the same shape, as the scene picture is: a span stays a span.
-  const anispaper::PictureSize size =
-      anispaper::pictureSize(qMax(64, width), qMax(64, height), 0, 0);
+  const altpaper::PictureSize size =
+      altpaper::pictureSize(qMax(64, width), qMax(64, height), 0, 0);
   return {qMax(64, size.width), qMax(64, size.height)};
 }
 
@@ -143,7 +143,7 @@ QImage StaticImageRenderer::fallbackFrame(const QString &label, int width,
 
 QImage StaticImageRenderer::defaultFrame(int width, int height) {
   const QString installedFallback = QStandardPaths::locate(
-      QStandardPaths::GenericDataLocation, QStringLiteral("anispaper/fallback.jpg"),
+      QStandardPaths::GenericDataLocation, QStringLiteral("altpaper/fallback.jpg"),
       QStandardPaths::LocateFile);
   QImage image;
   if (!installedFallback.isEmpty()) {
@@ -151,7 +151,7 @@ QImage StaticImageRenderer::defaultFrame(int width, int height) {
     image = reader.read();
   }
   if (image.isNull()) {
-    return fallbackFrame(QStringLiteral("ANISPAPER SAFE MODE"), width, height);
+    return fallbackFrame(QStringLiteral("ALTPAPER SAFE MODE"), width, height);
   }
   return coverImage(image, width, height);
 }

@@ -12,7 +12,7 @@
 #include <QSaveFile>
 #include <QStringList>
 
-namespace anispaper {
+namespace altpaper {
 
 struct LayoutState {
   QString mode = QStringLiteral("separate");
@@ -176,4 +176,4 @@ struct LayoutState {
   }
 };
 
-}  // namespace anispaper
+}  // namespace altpaper

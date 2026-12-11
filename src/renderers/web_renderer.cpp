@@ -49,12 +49,12 @@ namespace {
 // Per-PID profile/console path so concurrent web children (isolated tests
 // plus the live daemon child) never interleave into one log.
 inline QString profileLogPath() {
-  return QStringLiteral("/tmp/anispaper-web-profile-%1.log")
+  return QStringLiteral("/tmp/altpaper-web-profile-%1.log")
       .arg(QCoreApplication::applicationPid());
 }
 
 inline QString webConsoleLogPath() {
-  return QStringLiteral("/tmp/anispaper-web-console-%1.log")
+  return QStringLiteral("/tmp/altpaper-web-console-%1.log")
       .arg(QCoreApplication::applicationPid());
 }
 
@@ -135,7 +135,7 @@ class SandboxInterceptor final : public QWebEngineUrlRequestInterceptor {
 namespace {
 
 // QWebEnginePage that mirrors page console output to a file when
-// ANISPAPER_WEB_CONSOLE=1.  Spina/boot failures otherwise die silently (the
+// ALTPAPER_WEB_CONSOLE=1.  Spina/boot failures otherwise die silently (the
 // child process swallows stderr), leaving only a black canvas behind.
 class LoggingPage final : public QWebEnginePage {
  public:
@@ -151,7 +151,7 @@ class LoggingPage final : public QWebEnginePage {
   void javaScriptConsoleMessage(JavaScriptConsoleMessageLevel level,
                                 const QString &message, int lineNumber,
                                 const QString &sourceID) override {
-    if (qEnvironmentVariableIsSet("ANISPAPER_WEB_CONSOLE")) {
+    if (qEnvironmentVariableIsSet("ALTPAPER_WEB_CONSOLE")) {
       QFile log(webConsoleLogPath());
       if (log.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
         QTextStream out(&log);
@@ -245,7 +245,7 @@ bool staleRepaints() { return qgetenv("QTWEBENGINE_FORCE_USE_GBM") == "0"; }
 // Empty where no repaint is needed.
 QString repaintScript() {
   return staleRepaints()
-             ? QStringLiteral("window.__anispaperRepaint&&window.__anispaperRepaint();")
+             ? QStringLiteral("window.__altpaperRepaint&&window.__altpaperRepaint();")
              : QString();
 }
 constexpr int kSettleChangeMs = 200;
@@ -299,7 +299,7 @@ bool sameSize(const QSize &a, const QSize &b) {
 const char kKeepBufferScript[] = R"JS(
 (function(){
   function wrap(proto){
-    if(!proto || proto.__anispaperWrapped) return;
+    if(!proto || proto.__altpaperWrapped) return;
     const orig = proto.getContext;
     if(typeof orig !== 'function') return;
     proto.getContext = function(type, attrs){
@@ -309,7 +309,7 @@ const char kKeepBufferScript[] = R"JS(
       }
       return orig.call(this, type, attrs);
     };
-    proto.__anispaperWrapped = true;
+    proto.__altpaperWrapped = true;
   }
   wrap(window.HTMLCanvasElement && HTMLCanvasElement.prototype);
   try{ wrap(window.OffscreenCanvas && OffscreenCanvas.prototype); }catch(e){}
@@ -356,21 +356,21 @@ const char kBootstrapScript[] = R"JS(
   // The system's sound is captured only once a page has one.
   let audioListener = null, host = null;
   function listen(){ if(host && audioListener) host.listenForAudio(); }
-  window.__anispaperSetHost = function(h){ host = h; listen(); };
+  window.__altpaperSetHost = function(h){ host = h; listen(); };
   window.wallpaperRegisterAudioListener = function(cb){
     if(typeof cb !== 'function') return;
     audioListener = cb;
     listen();
   };
   // False tells the host that this document does not listen.
-  window.__anispaperAudio = function(bands){
+  window.__altpaperAudio = function(bands){
     if(!audioListener) return false;
-    if(!window.__anispaperPaused) audioListener(bands);
+    if(!window.__altpaperPaused) audioListener(bands);
     return true;
   };
   // Repaints all of the window for two seconds (see staleRepaints()).
   let repaintUntil = 0, veil = null;
-  window.__anispaperRepaint = function(){
+  window.__altpaperRepaint = function(){
     repaintUntil = performance.now() + 2000;
     if(veil) return;
     veil = document.createElement('div');
@@ -388,23 +388,23 @@ const char kBootstrapScript[] = R"JS(
       || function(cb){ return window.requestAnimationFrame(cb); };
   window.wallpaperCancelAnimationFrame = window.wallpaperCancelAnimationFrame
       || function(id){ return window.cancelAnimationFrame(id); };
-  window.__anispaperCapture = function(src){
+  window.__altpaperCapture = function(src){
     try{
       if(src === 'poll'){
-        try{ window.__anispaperLastPoll = performance.now(); }catch(e){}
+        try{ window.__altpaperLastPoll = performance.now(); }catch(e){}
       }
-      if(!window.__anispaperBg){
+      if(!window.__altpaperBg){
         const candidates = [];
         const bg = document.body ? getComputedStyle(document.body).backgroundImage : '';
         const m = bg && bg.match(/url\(["']?([^"')]+)["']?\)/);
         if(m) candidates.push(m[1]);
         candidates.unshift('image/bg.png');
         candidates.push('background.png','bg.png');
-        window.__anispaperBg = new Image();
-        window.__anispaperBg.src = candidates[0];
-        window.__anispaperBg.onerror = function(){
-          const next = candidates.find(function(u){ return u !== window.__anispaperBg.src; });
-          if(next){ window.__anispaperBg.onerror=null; window.__anispaperBg.src=next; }
+        window.__altpaperBg = new Image();
+        window.__altpaperBg.src = candidates[0];
+        window.__altpaperBg.onerror = function(){
+          const next = candidates.find(function(u){ return u !== window.__altpaperBg.src; });
+          if(next){ window.__altpaperBg.onerror=null; window.__altpaperBg.src=next; }
         };
       }
       const canvases = document.querySelectorAll('canvas');
@@ -433,7 +433,7 @@ const char kBootstrapScript[] = R"JS(
       // canvas into a 2D scratch loses the frame (drawing-buffer rules),
       // while the canvas's own toDataURL stays readable — measured
       // 209 KB detailed vs 6 KB black on the same frame.
-      const bgEl = window.__anispaperBg;
+      const bgEl = window.__altpaperBg;
       const boolHasBg = !!(bgEl && bgEl.complete && bgEl.naturalWidth);
       if(best && area >= 4 && !boolHasBg && !bestVideo){
         try{ return best.toDataURL('image/jpeg', 0.88); }catch(e){}
@@ -442,10 +442,10 @@ const char kBootstrapScript[] = R"JS(
       // everything through the scratch canvas.  Proven for 2D sources.
       const tw = Math.max(2, window.innerWidth || 1920);
       const th = Math.max(2, window.innerHeight || 1080);
-      if(!window.__anispaperScratch){
-        window.__anispaperScratch = document.createElement('canvas');
+      if(!window.__altpaperScratch){
+        window.__altpaperScratch = document.createElement('canvas');
       }
-      const o = window.__anispaperScratch;
+      const o = window.__altpaperScratch;
       if(o.width !== tw) o.width = tw;
       if(o.height !== th) o.height = th;
       // willReadFrequently keeps the scratch in CPU RAM for cheap readback
@@ -454,7 +454,7 @@ const char kBootstrapScript[] = R"JS(
       const ctx = o.getContext('2d', {alpha: false, willReadFrequently: true});
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, tw, th);
-      const bgImg = window.__anispaperBg;
+      const bgImg = window.__altpaperBg;
       if(bgImg && bgImg.complete && bgImg.naturalWidth){
         const bs = Math.max(tw / bgImg.naturalWidth, th / bgImg.naturalHeight);
         const bdw = bgImg.naturalWidth * bs, bdh = bgImg.naturalHeight * bs;
@@ -483,7 +483,7 @@ const char kBootstrapScript[] = R"JS(
 const char kChannelPumpScript[] = R"JS(
 (function(){
   function pump(){
-    if(window.__anispaperPaused){
+    if(window.__altpaperPaused){
       requestAnimationFrame(pump);
       return;
     }
@@ -492,11 +492,11 @@ const char kChannelPumpScript[] = R"JS(
       return;
     }
     new QWebChannel(qt.webChannelTransport, function(ch){
-      window.__anispaperSetHost(ch.objects.anispaper);
+      window.__altpaperSetHost(ch.objects.altpaper);
       function loop(t){
-        // rAF tick counter for ANISPAPER_WEB_PROFILE page-rate measurement.
-        window.__anispaperRaf = (window.__anispaperRaf || 0) + 1;
-        if(window.__anispaperPaused){
+        // rAF tick counter for ALTPAPER_WEB_PROFILE page-rate measurement.
+        window.__altpaperRaf = (window.__altpaperRaf || 0) + 1;
+        if(window.__altpaperPaused){
           requestAnimationFrame(loop);
           return;
         }
@@ -521,7 +521,7 @@ const char kChannelPumpScript[] = R"JS(
 
 }  // namespace
 
-// ANISPAPER_WEB_PROFILE=1 logs per-stage capture costs averaged every 60
+// ALTPAPER_WEB_PROFILE=1 logs per-stage capture costs averaged every 60
 // accepted frames (file log: the child swallows stderr).  Stages:
 //   tick  = QTimer inter-arrival (16.7ms ideal @60fps request)
 //   grab  = view_->grab() compositor snapshot
@@ -532,7 +532,7 @@ const char kChannelPumpScript[] = R"JS(
 //   dec   = dataURL base64+JPEG decode (fallback path only)
 //   emit  = frameReady emit incl. SHM publish memcpy
 struct WebProfiler {
-  const bool enabled = qEnvironmentVariableIsSet("ANISPAPER_WEB_PROFILE");
+  const bool enabled = qEnvironmentVariableIsSet("ALTPAPER_WEB_PROFILE");
   double tickMs = 0.0;
   double grabMs = 0.0;
   double convMs = 0.0;
@@ -616,7 +616,7 @@ bool WebRenderer::start(QString *error) {
   auto *page = new LoggingPage(profile_.get(), view_.get());
   view_->setPage(page);
   auto *channel = new QWebChannel(page);
-  channel->registerObject(QStringLiteral("anispaper"), this);
+  channel->registerObject(QStringLiteral("altpaper"), this);
   page->setWebChannel(channel);
   view_->resize(spec_.width, spec_.height);
   view_->setAttribute(Qt::WA_DontShowOnScreen, true);
@@ -732,7 +732,7 @@ bool WebRenderer::start(QString *error) {
     connect(rafProbe, &QTimer::timeout, this, [this, lastRaf, lastT] {
       if (!running_ || !view_ || !view_->page()) return;
       QPointer<WebRenderer> self(this);
-      view_->page()->runJavaScript(QStringLiteral("window.__anispaperRaf || 0"),
+      view_->page()->runJavaScript(QStringLiteral("window.__altpaperRaf || 0"),
                                    [self, lastRaf, lastT](const QVariant &r) {
                                      if (!self) return;
                                      const qint64 now =
@@ -828,7 +828,7 @@ void WebRenderer::settleSize(const QRect &page) {
   } else if (view_) {
     view_->resize(spec_.width, spec_.height);  // the deadline may cut a test short
   }
-  if (frame_.isNull()) frame_ = placeholderFrame(QStringLiteral("ANISPAPER WEB"));
+  if (frame_.isNull()) frame_ = placeholderFrame(QStringLiteral("ALTPAPER WEB"));
   if (sized_) sized_();
   sized_ = {};
   QTimer::singleShot(0, this, [this] { emit frameReady(frame_); });
@@ -1016,9 +1016,9 @@ void WebRenderer::pause() {
   // hidden first.  The script runs before the freeze takes hold.
   QPointer<WebRenderer> self(this);
   view_->page()->runJavaScript(
-      QStringLiteral("window.__anispaperPaused=true;"
+      QStringLiteral("window.__altpaperPaused=true;"
                      "document.querySelectorAll('audio,video').forEach(e=>{"
-                     "if(!e.paused){e.__anispaperHeld=true;e.pause()}})"),
+                     "if(!e.paused){e.__altpaperHeld=true;e.pause()}})"),
       [self](const QVariant &) {
         if (!self || !self->paused_ || !self->view_) return;
         self->view_->page()->setVisible(false);
@@ -1037,9 +1037,9 @@ void WebRenderer::resume() {
     view_->page()->setLifecycleState(QWebEnginePage::LifecycleState::Active);
     view_->page()->setVisible(true);
     view_->page()->runJavaScript(QStringLiteral(
-        "window.__anispaperPaused=false;"
+        "window.__altpaperPaused=false;"
         "document.querySelectorAll('audio,video').forEach(e=>{"
-        "if(e.__anispaperHeld){e.__anispaperHeld=false;e.play().catch(()=>{})}})"));
+        "if(e.__altpaperHeld){e.__altpaperHeld=false;e.play().catch(()=>{})}})"));
   }
   // Volume may have changed meanwhile; only what pause() stopped plays again.
   applyMediaVolume(false);
@@ -1122,7 +1122,7 @@ void WebRenderer::captureFrame() {
   jsClock_.restart();
   QPointer<WebRenderer> self(this);
   view_->page()->runJavaScript(
-      QStringLiteral("window.__anispaperCapture ? window.__anispaperCapture('poll') : ''"),
+      QStringLiteral("window.__altpaperCapture ? window.__altpaperCapture('poll') : ''"),
       [self](const QVariant &result) {
         if (!self) return;
         self->jsInFlight_ = false;
@@ -1289,27 +1289,27 @@ QImage WebRenderer::placeholderFrame(const QString &reason) const {
     }
   }
   return StaticImageRenderer::fallbackFrame(
-      QStringLiteral("ANISPAPER WEB FALLBACK\n%1").arg(reason), spec_.width,
+      QStringLiteral("ALTPAPER WEB FALLBACK\n%1").arg(reason), spec_.width,
       spec_.height);
 }
 
 void WebRenderer::injectScripts() {
   if (!view_ || !view_->page()) return;
   if (!grabIsComplete()) {
-    injectScript(QStringLiteral("anispaper-keep-buffer"), QString::fromUtf8(kKeepBufferScript));
+    injectScript(QStringLiteral("altpaper-keep-buffer"), QString::fromUtf8(kKeepBufferScript));
   }
-  injectScript(QStringLiteral("anispaper-we-bootstrap"),
+  injectScript(QStringLiteral("altpaper-we-bootstrap"),
          QString::fromUtf8(kBootstrapScript));
   QFile channelFile(QStringLiteral(":/qtwebchannel/qwebchannel.js"));
   if (channelFile.open(QIODevice::ReadOnly)) {
-    injectScript(QStringLiteral("anispaper-qwebchannel"),
+    injectScript(QStringLiteral("altpaper-qwebchannel"),
            QString::fromUtf8(channelFile.readAll()));
   }
-  injectScript(QStringLiteral("anispaper-we-pump"),
+  injectScript(QStringLiteral("altpaper-we-pump"),
          QString::fromUtf8(kChannelPumpScript));
   // Built once: it lists the picked folders.
   propertiesScript_ = WallpaperProperties::applyUserPropertiesScript(spec_.properties);
-  injectScript(QStringLiteral("anispaper-we-properties"), propertiesScript_);
+  injectScript(QStringLiteral("altpaper-we-properties"), propertiesScript_);
 }
 
 // Runs `source` before the page's own scripts, replacing one of that name.
@@ -1343,7 +1343,7 @@ bool WebRenderer::setProperties(const RendererSpec &next, const QStringList &cha
   interceptor_->setGranted(WallpaperProperties::grantedPaths(spec_.properties));
   // For a reload.
   propertiesScript_ = WallpaperProperties::applyUserPropertiesScript(spec_.properties);
-  injectScript(QStringLiteral("anispaper-we-properties"), propertiesScript_);
+  injectScript(QStringLiteral("altpaper-we-properties"), propertiesScript_);
   // Not restarted while it runs, or a dragged slider would never show.
   if (staleRepaints() && !settlingChange()) changeClock_.start();
   QJsonObject delta;
@@ -1355,7 +1355,7 @@ bool WebRenderer::setProperties(const RendererSpec &next, const QStringList &cha
   view_->page()->runJavaScript(
       QStringLiteral("(function(){const l=window.wallpaperPropertyListener;"
                      "if(!l||typeof l.applyUserProperties!=='function')return false;"
-                     "const p=%1;Object.assign(window.__anispaperUserProperties||{},p);"
+                     "const p=%1;Object.assign(window.__altpaperUserProperties||{},p);"
                      "try{l.applyUserProperties(p)}catch(e){}"
                      "%2return true;})()")
           .arg(QString::fromUtf8(json), repaintScript()),
@@ -1374,7 +1374,7 @@ void WebRenderer::updateAudio() {
   const bool on = running_ && !paused_ && audioWanted_;
   if (on == static_cast<bool>(audio_)) return;
   // fputs: QtWebEngine swallows qInfo, and the daemon forwards stderr.
-  std::fputs(on ? "ANISPAPER_AUDIO capture started\n" : "ANISPAPER_AUDIO capture stopped\n",
+  std::fputs(on ? "ALTPAPER_AUDIO capture started\n" : "ALTPAPER_AUDIO capture stopped\n",
              stderr);
   if (on) {
     audio_ = std::make_unique<AudioSpectrum>();
@@ -1401,7 +1401,7 @@ void WebRenderer::sendAudio() {
     }
     offline_ = cutOffNetwork();
     if (!offline_) {
-      std::fputs("ANISPAPER_AUDIO the network cannot be cut off: the page gets no sound\n",
+      std::fputs("ALTPAPER_AUDIO the network cannot be cut off: the page gets no sound\n",
                  stderr);
       audioWanted_ = false;
       updateAudio();
@@ -1414,7 +1414,7 @@ void WebRenderer::sendAudio() {
   audioSent_.start();
   QPointer<WebRenderer> self(this);
   view_->page()->runJavaScript(
-      QStringLiteral("window.__anispaperAudio([%1])").arg(values.join(QLatin1Char(','))),
+      QStringLiteral("window.__altpaperAudio([%1])").arg(values.join(QLatin1Char(','))),
       [self](const QVariant &listening) {
         if (!self) return;
         self->audioSent_.invalidate();

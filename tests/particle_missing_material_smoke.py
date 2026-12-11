@@ -2,7 +2,7 @@
 """Exercise particle scenes whose material reference is absent or invalid.
 
 Usage (requires an active desktop session):
-  tests/particle_missing_material_smoke.py --binary /path/to/anis-paper-scene-engine --root /path/to/workshop-item
+  tests/particle_missing_material_smoke.py --binary /path/to/altpaper-scene-engine --root /path/to/workshop-item
 """
 
 from __future__ import annotations

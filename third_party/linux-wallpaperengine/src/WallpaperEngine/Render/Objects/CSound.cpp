@@ -25,7 +25,7 @@ CSound::~CSound () {
 
 void CSound::load () {
     for (const auto& cur : this->m_sound.sounds) {
-	// AnisPaper: one bad file used to throw out of the constructor, so the files
+	// Altpaper Engine: one bad file used to throw out of the constructor, so the files
 	// before it were never removed and their threads ran on during exit
 	try {
 	    auto stream
@@ -36,7 +36,7 @@ void CSound::load () {
 	    // add the stream to the context so it can be played
 	    this->m_audioStreams.insert_or_assign (this->getScene ().getAudioContext ().addStream (stream), stream);
 	} catch (const std::exception& e) {
-	    sLog.error ("AnisPaper: skipping sound ", cur, ": ", e.what ());
+	    sLog.error ("Altpaper Engine: skipping sound ", cur, ": ", e.what ());
 	}
     }
 }

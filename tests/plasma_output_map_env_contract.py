@@ -9,14 +9,14 @@ def main() -> int:
     root = Path(sys.argv[1]) if len(sys.argv) == 2 else Path(__file__).parents[1]
     activator = (root / "src/daemon/plasma_wallpaper_activator.cpp").read_text(encoding="utf-8")
     helper = (root / "src/daemon/plasma_output_map_helper.cpp").read_text(encoding="utf-8")
-    wrapper = (root / "packaging/systemd/anis-paperd-session-wrapper").read_text(encoding="utf-8")
+    wrapper = (root / "packaging/systemd/altpaperd-session-wrapper").read_text(encoding="utf-8")
     required = {
         "activator": ("QProcessEnvironment::systemEnvironment()",
                       "process.setProcessEnvironment(environment)",
                       'QStringLiteral("xcb")', 'QStringLiteral("wayland")',
                       'QStringLiteral("WAYLAND_DISPLAY")'),
         "helper": ("rawX11OutputOrder", "_KDE_SCREEN_INDEX", "rawKWinOutputOrder"),
-        "session wrapper": ("ANISPAPER_SESSION_TYPE", "XDG_SESSION_TYPE", "unset WAYLAND_DISPLAY"),
+        "session wrapper": ("ALTPAPER_SESSION_TYPE", "XDG_SESSION_TYPE", "unset WAYLAND_DISPLAY"),
     }
     sources = {"activator": activator, "helper": helper, "session wrapper": wrapper}
     missing = [f"{name}: {token}" for name, tokens in required.items()

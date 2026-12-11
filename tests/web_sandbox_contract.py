@@ -23,7 +23,7 @@ require("ResourceTypeMainFrame" in WEB,
         "web interceptor no longer pins the main document to the local project")
 require("WebGLEnabled, true" in WEB,
         "web renderer disables WebGL")
-require("__anispaperCapture" in WEB,
+require("__altpaperCapture" in WEB,
         "web renderer no longer readbacks wallpaper canvases")
 require("preserveDrawingBuffer" in WEB,
         "WebGL canvases are not preserved for readback")

@@ -230,7 +230,7 @@ QString drmEdidIdentity(const QString &requestedName) {
 } // namespace
 
 QString graphicalSessionType() {
-  QString type = qEnvironmentVariable("ANISPAPER_SESSION_TYPE").trimmed().toLower();
+  QString type = qEnvironmentVariable("ALTPAPER_SESSION_TYPE").trimmed().toLower();
   if (type.isEmpty()) type = qEnvironmentVariable("XDG_SESSION_TYPE").trimmed().toLower();
   if (type == QStringLiteral("x11") || type == QStringLiteral("wayland")) return type;
   // Do not infer Wayland from a stale socket when X11 is the active session.
@@ -240,12 +240,12 @@ QString graphicalSessionType() {
   return {};
 }
 
-// ANISPAPER_TEST_OUTPUTS="NAME:WxH+X+Y,..." replaces the real screens in a
+// ALTPAPER_TEST_OUTPUTS="NAME:WxH+X+Y,..." replaces the real screens in a
 // disposable daemon.  "@/path" reads that list from a file on every call, so a
 // test can plug and unplug screens.
 static QJsonArray testOutputs() {
   QJsonArray result;
-  QString spec = qEnvironmentVariable("ANISPAPER_TEST_OUTPUTS");
+  QString spec = qEnvironmentVariable("ALTPAPER_TEST_OUTPUTS");
   if (spec.startsWith(QLatin1Char('@'))) {
     QFile file(spec.mid(1));
     spec = file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).trimmed() : QString();
@@ -268,7 +268,7 @@ static QJsonArray testOutputs() {
 }
 
 QJsonArray listSessionOutputs() {
-  if (!qEnvironmentVariableIsEmpty("ANISPAPER_TEST_OUTPUTS")) return testOutputs();
+  if (!qEnvironmentVariableIsEmpty("ALTPAPER_TEST_OUTPUTS")) return testOutputs();
   const QString session = graphicalSessionType();
   if (session == QStringLiteral("x11")) return listX11Outputs();
   if (session == QStringLiteral("wayland")) {

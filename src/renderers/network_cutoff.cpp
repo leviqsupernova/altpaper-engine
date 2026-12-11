@@ -98,7 +98,7 @@ extern "C" __attribute__((visibility("default"))) int getaddrinfo(const char *no
   if (g_offline) {
     static std::atomic<bool> said{false};
     if (!said.exchange(true)) {
-      std::fputs("ANISPAPER_AUDIO offline: name lookup refused\n", stderr);
+      std::fputs("ALTPAPER_AUDIO offline: name lookup refused\n", stderr);
     }
     return EAI_FAIL;
   }

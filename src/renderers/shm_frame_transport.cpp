@@ -28,7 +28,7 @@ bool ShmFrameTransport::create(int width, int height) {
 
   slotBytes_ = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
   mappingSize_ = sizeof(SceneTransportHeader) + slotBytes_ * kBuffers;
-  name_ = QStringLiteral("/anispaper-scene-") + QString::number(::getpid());
+  name_ = QStringLiteral("/altpaper-scene-") + QString::number(::getpid());
 
   const QByteArray native = name_.toLocal8Bit();
   fd_ = ::shm_open(native.constData(), O_RDWR | O_CREAT | O_EXCL, 0600);
