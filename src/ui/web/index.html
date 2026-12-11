@@ -375,6 +375,17 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
           </div>
         </div>
         <p class="ds" id="posHelp"></p>
+        <h3>Size</h3>
+        <div class="rowtop"><span class="ds" style="margin:0">Zoom</span><span class="val" id="zoomVal"></span></div>
+        <input type="range" id="zoom" min="100" max="400" step="5" value="100" aria-label="Zoom">
+        <div class="row line"><div><div class="lb">Mirror</div><div class="ds">Flip the picture left to right.</div></div><button class="knob" id="flip" role="switch" aria-checked="false" aria-label="Mirror the picture"><i></i></button></div>
+        <h3>Colour</h3>
+        <div class="rowtop"><span class="ds" style="margin:0">Brightness</span><span class="val" id="brightnessVal"></span></div>
+        <input type="range" id="brightness" class="tone" min="-100" max="100" step="5" value="0" aria-label="Brightness">
+        <div class="rowtop" style="margin-top:8px"><span class="ds" style="margin:0">Contrast</span><span class="val" id="contrastVal"></span></div>
+        <input type="range" id="contrast" class="tone" min="-100" max="100" step="5" value="0" aria-label="Contrast">
+        <div class="rowtop" style="margin-top:8px"><span class="ds" style="margin:0">Saturation</span><span class="val" id="saturationVal"></span></div>
+        <input type="range" id="saturation" class="tone" min="-100" max="100" step="5" value="0" aria-label="Saturation">
         <button class="btn" id="plReset" style="margin-top:18px">Reset placement</button>
       </aside>
     </div>

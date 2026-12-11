@@ -293,6 +293,20 @@ QString RendererManager::sourceFor(const QString &output) const {
              : anispaper::kSharedOutput;
 }
 
+void RendererManager::pointerAt(const QString &output, const QPointF &where) {
+  const auto view = views_.constFind(output);
+  Entry *entry = byOutput_.value(view != views_.cend() ? view->source : output, nullptr);
+  if (!entry || !entry->renderer || !entry->pauseReason.isEmpty()) return;
+  std::optional<QPointF> at = where;  // no layout for the screen yet: the picture fills it
+  if (view != views_.cend()) {
+    at = anispaper::pointOnPicture(view->frame, QSizeF(bridges_.frameSize(view->source)),
+                                   view->placement,
+                                   QPointF(where.x() * view->screen.width(),
+                                           where.y() * view->screen.height()));
+  }
+  if (at) entry->renderer->setPointer(*at);
+}
+
 QImage RendererManager::lastFrame(const QString &output) const {
   const QString source = sourceFor(output);
   const Entry *entry = byOutput_.value(source, nullptr);
@@ -307,6 +321,7 @@ QImage RendererManager::lastFrame(const QString &output) const {
 
   const auto view = views_.constFind(output);
   if (picture.isNull() || view == views_.cend()) return picture;
+  if (view->placement.flip) picture = picture.flipped(Qt::Horizontal);
   const QRectF target =
       anispaper::placeRect(view->frame, QSizeF(picture.size()), view->placement);
   if (target == QRectF(QPointF(0, 0), QSizeF(view->screen)) && picture.size() == view->screen) {

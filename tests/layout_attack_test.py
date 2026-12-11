@@ -3,6 +3,10 @@
 disposable daemon with made-up screens.  No GPU and no wallpaper needed."""
 import json, os, shutil, socket, stat, subprocess, sys, tempfile, time
 
+# zoom, mirror and colour at rest: every placement carries them
+REST = {"zoom": 1, "flip": False, "brightness": 0, "contrast": 0, "saturation": 0}
+
+
 daemon = sys.argv[1]
 root = tempfile.mkdtemp(prefix="anispaper-layout-attack-", dir="/tmp")
 runtime, config = root + "/runtime", root + "/config"
@@ -74,8 +78,8 @@ try:
     check("layout.get has exactly mode, outputs, placement", sorted(got) == ["mode", "outputs", "placement"], got)
     check("outputs are name,x,y,width,height,scale",
           all(sorted(o) == ["height", "name", "scale", "width", "x", "y"] for o in got["outputs"]), got)
-    check("every placement is fit,ox,oy",
-          all(sorted(p) == ["fit", "ox", "oy"] for p in got["placement"].values()), got)
+    check("every placement has fit, position, zoom, mirror and colour",
+          all(sorted(p) == sorted(["fit", "ox", "oy", *REST]) for p in got["placement"].values()), got)
     check("separate keys are output names", {"ATK-A", "ATK-B"} <= set(got["placement"]), got)
     check("layout.get with params [] is refused", "error" in r.call("layout.get", []))
 
@@ -90,7 +94,9 @@ try:
         {"placement": {"ATK-A": {"ox": 1.0001}}}, {"placement": {"ATK-A": {"oy": -1.5}}},
         {"placement": {"ATK-A": {"ox": None}}}, {"placement": {"ATK-A": {"ox": "0.5"}}},
         {"placement": {"ATK-A": {"ox": True}}}, {"placement": {"ATK-A": {"ox": 1e308}}},
-        {"placement": {"ATK-A": {"ox": [0]}}}, {"placement": {"ATK-A": {"zoom": 2}}},
+        {"placement": {"ATK-A": {"ox": [0]}}}, {"placement": {"ATK-A": {"zoom": 0.5}}},
+        {"placement": {"ATK-A": {"zoom": 4.5}}}, {"placement": {"ATK-A": {"flip": 1}}},
+        {"placement": {"ATK-A": {"brightness": 1.5}}}, {"placement": {"ATK-A": {"saturation": "1"}}},
         {"placement": {"ATK-A": None}}, {"placement": {"ATK-A": []}}, {"placement": {"ATK-A": "fill"}},
         {"placement": {"": {"fit": "fit"}}}, {"placement": {"x" * 257: {"fit": "fit"}}},
         {"placement": []}, {"placement": None}, {"placement": "fill"},
@@ -114,7 +120,7 @@ try:
     check("empty object is a no-op", r.call("layout.set", {})["result"] == before)
     check("empty placement is a no-op", r.call("layout.set", {"placement": {}})["result"] == before)
     got = r.call("layout.set", {"placement": {"ATK-A": {"ox": 1, "oy": -1}}})["result"]
-    check("integer edges -1 and 1 are accepted", got["placement"]["ATK-A"] == {"fit": "fill", "ox": 1, "oy": -1}, got)
+    check("integer edges -1 and 1 are accepted", got["placement"]["ATK-A"] == {"fit": "fill", "ox": 1, "oy": -1, **REST}, got)
     got = r.call("layout.set", {"placement": {"ATK-B": {"ox": -0.0}}})["result"]
     check("-0 is accepted", got["placement"]["ATK-B"]["ox"] == 0, got)
     got = r.call("layout.set", {"mode": "span", "placement": {"span": {"fit": "centre"}}})["result"]
@@ -187,8 +193,8 @@ try:
     got = r.call("layout.get")["result"]
     check("bad mode in the file falls back to separate", got["mode"] == "separate", got)
     check("bad values in the file are clamped or defaulted",
-          got["placement"]["ATK-A"] == {"fit": "fill", "ox": 1, "oy": 0}
-          and got["placement"]["span"] == {"fit": "fit", "ox": -1, "oy": 0}
+          got["placement"]["ATK-A"] == {"fit": "fill", "ox": 1, "oy": 0, **REST}
+          and got["placement"]["span"] == {"fit": "fit", "ox": -1, "oy": 0, **REST}
           and got["placement"]["ATK-B"]["fit"] == "fill" and "" not in got["placement"], got)
     stop()
 
@@ -218,7 +224,7 @@ try:
                "outputs": {"*": "steam:9", "ATK-A": "steam:1"}})
     got = r.call("layout.get")["result"]
     check("version 3 restores mode and placement",
-          got["mode"] == "span" and got["placement"]["span"] == {"fit": "centre", "ox": 0.5, "oy": -0.25}, got)
+          got["mode"] == "span" and got["placement"]["span"] == {"fit": "centre", "ox": 0.5, "oy": -0.25, **REST}, got)
     stop()
     s = saved()
     check("an unknown wallpaper id is kept for later", s["outputs"].get("*") == "steam:9", s)

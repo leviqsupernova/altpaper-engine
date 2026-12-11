@@ -73,6 +73,8 @@ class RendererManager final : public QObject {
   // configured) window covers.  Per-output on purpose: a game on one screen
   // must not freeze the wallpaper on the other.
   void setCoveredOutputs(const QStringList &outputs);
+  // The cursor is over `output`, `where` from its top-left (0..1).
+  void pointerAt(const QString &output, const QPointF &where);
 
  signals:
   void wallpaperActive(const QJsonObject &event);

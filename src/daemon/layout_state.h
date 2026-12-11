@@ -24,7 +24,7 @@ struct LayoutState {
   QString key(const QString &output) const { return shared() ? mode : output; }
 
   Placement placementFor(const QString &output) const {
-    return placement.value(key(output), Placement{defaultFit, 0.0, 0.0});
+    return placement.value(key(output), Placement{defaultFit});
   }
 
   // wallpapers.json, version 3.
@@ -34,7 +34,7 @@ struct LayoutState {
     const QJsonObject entries = root.value("placement").toObject();
     for (auto it = entries.begin(); it != entries.end() && placement.size() < 64; ++it) {
       if (it.key().isEmpty() || it.key().size() > 256 || !it.value().isObject()) continue;
-      placement.insert(it.key(), Placement::fromJson(it.value().toObject(), {defaultFit, 0, 0}));
+      placement.insert(it.key(), Placement::fromJson(it.value().toObject(), Placement{defaultFit}));
     }
   }
 
@@ -75,19 +75,26 @@ struct LayoutState {
       for (auto field = change.begin(); valid && field != change.end(); ++field) {
         if (field.key() == QLatin1String("fit")) {
           valid = validFit(field.value().toString());
+        } else if (field.key() == QLatin1String("flip")) {
+          valid = field.value().isBool();
+        } else if (field.key() == QLatin1String("zoom")) {
+          valid = field.value().isDouble() && field.value().toDouble() >= Placement::kMinZoom &&
+                  field.value().toDouble() <= Placement::kMaxZoom;
         } else {
-          valid = (field.key() == QLatin1String("ox") || field.key() == QLatin1String("oy")) &&
-                  field.value().isDouble() && field.value().toDouble() >= -1.0 &&
-                  field.value().toDouble() <= 1.0;
+          static const QStringList kUnitRange{"ox", "oy", "brightness", "contrast", "saturation"};
+          valid = kUnitRange.contains(field.key()) && field.value().isDouble() &&
+                  field.value().toDouble() >= -1.0 && field.value().toDouble() <= 1.0;
         }
       }
       if (!valid) {
-        *error = QStringLiteral("placement needs fit (fill, fit, stretch, centre) and ox, oy in -1..1");
+        *error = QStringLiteral("placement needs fit (fill, fit, stretch, centre), ox, oy, "
+                                "brightness, contrast, saturation in -1..1, zoom in 1..4 and "
+                                "flip true or false");
         return false;
       }
       next.placement.insert(
           it.key(), Placement::fromJson(change, next.placement.value(
-                                                    it.key(), {next.defaultFit, 0, 0})));
+                                                    it.key(), Placement{next.defaultFit})));
       if (next.placement.size() > 64) {
         *error = QStringLiteral("too many placement keys");
         return false;

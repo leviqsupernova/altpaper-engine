@@ -208,6 +208,8 @@
       const scale = (p.fit === "fit" ? Math.min : Math.max)(frame.w / iw, frame.h / ih);
       w = iw * scale; h = ih * scale;
     }
+    const zoom = Number.isFinite(+p.zoom) ? Math.max(1, Math.min(4, +p.zoom)) : 1;
+    w *= zoom; h *= zoom;
     return {
       w, h,
       x: frame.x + (frame.w - w) * (0.5 + offset(p.ox) / 2),

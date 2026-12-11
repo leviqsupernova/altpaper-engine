@@ -15,6 +15,23 @@ RPC names and values are in the UI contract: `layout.get`, `layout.set`, and
   desktop views, `preview.frame` and `sddm.snapshot` all use it. It is `geom()`
   from the UI mockup.
 
+Each screen's placement also holds Wallpaper Engine's other alignment and colour
+options: `zoom` (1..4, grows the picture from its place, so a picture that fits
+exactly can still be moved), `flip` (mirror), and `brightness`, `contrast`,
+`saturation` (-1..1, 0 unchanged). The view applies the colour with
+`MultiEffect`, only while one of them is set.
+
+## The cursor
+
+The `anispaper-fullscreen` KWin script also sends the cursor, as a share of the
+screen it is on, to `org.anispaper.Gaming.pointerAt` (at most ~60 a second).
+`RendererManager::pointerAt` turns it into a point on the placed picture
+(`pointOnPicture()`, nothing over a border) and the renderer gets it: scenes as
+their mouse (parallax, cursor effects), web pages as mouse moves. Desktop clicks
+stay with the icons above the wallpaper, so a web page gets one click where the
+cursor first arrives, which is the state one desktop click leaves in Wallpaper
+Engine. Videos and still images ignore it.
+
 `separate` has one renderer per screen. `clone` and `span` have one, with output
 `"*"`; each view shows it through its own frame (its screen, or the bounding box
 of all screens shifted to its position).

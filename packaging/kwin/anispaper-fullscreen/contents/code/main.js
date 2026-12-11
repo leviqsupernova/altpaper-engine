@@ -102,6 +102,26 @@ function track(window) {
     }
 }
 
+// The cursor, for wallpapers that follow the mouse.  At most ~60 a second.
+// shortcut: the last move of a burst can be dropped, leaving the wallpaper's
+// cursor up to 16 ms of travel behind; add a trailing timer if that shows.
+let lastPointer = 0;
+function reportPointer() {
+    const now = Date.now();
+    if (now - lastPointer < 16) return;
+    lastPointer = now;
+    const at = workspace.cursorPos;
+    const output = workspace.screenAt(at);
+    if (!output || typeof output.name !== "string") return;
+    // As a share of the screen: only KWin knows a fractional scale exactly.
+    const g = output.geometry;
+    try {
+        callDBus("org.anispaper.Daemon", "/Gaming", "org.anispaper.Gaming", "pointerAt",
+                 output.name, (at.x - g.x) / g.width, (at.y - g.y) / g.height);
+    } catch (error) {
+    }
+}
+
 function main() {
     workspace.windowList().forEach(track);
     workspace.windowAdded.connect((window) => {
@@ -121,6 +141,7 @@ function main() {
             report();
         });
     }
+    if (workspace.cursorPosChanged) workspace.cursorPosChanged.connect(reportPointer);
     log("loaded");
     report();
 }

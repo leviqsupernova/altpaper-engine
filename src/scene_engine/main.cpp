@@ -10,6 +10,7 @@
 // frames; all engine complexity (shaders, particles, GL) stays inside this
 // isolated process.
 
+#include "WallpaperEngine/Input/MouseInput.h"
 #include "WallpaperEngine/Application/ApplicationContext.h"
 #include "WallpaperEngine/Application/WallpaperApplication.h"
 #include "WallpaperEngine/Logging/Log.h"
@@ -715,6 +716,21 @@ void stdinCommandLoop (ApplicationContext* context) {
             g_paused = false;
             if (heldVolume >= 0) context->state.audio.volume = heldVolume;
             heldVolume = -1;
+        } else if (pending.find ("\"pointer\"") != ::std::string::npos) {
+            // {"command":"pointer","x":0.25,"y":0.5}, from the top-left
+            const auto number = [&pending] (const char* key) {
+                const auto pos = pending.find (key);
+                const auto colon = pos == ::std::string::npos ? pos : pending.find (':', pos);
+                if (colon == ::std::string::npos) return -1.0;
+                try { return ::std::clamp (::std::stod (pending.substr (colon + 1)), 0.0, 1.0); }
+                catch (...) { return -1.0; }
+            };
+            const double y = number ("\"y\"");
+            const double x = number ("\"x\"");
+            if (x >= 0.0 && y >= 0.0) {
+                WallpaperEngine::Input::g_forwardedY = y;
+                WallpaperEngine::Input::g_forwardedX = x;
+            }
         } else if (pending.find ("\"stop\"") != ::std::string::npos) {
             stopEngine (context);
         } else if (pending.find ("\"configure\"") != ::std::string::npos) {
@@ -866,6 +882,20 @@ int main (int argc, char* argv []) {
         engineArgs.insert (engineArgs.begin () + projectIndex + 1, shot);
         engineArgs.insert (engineArgs.begin () + projectIndex + 2, "--screenshot-delay");
         engineArgs.insert (engineArgs.begin () + projectIndex + 3, "5");
+    }
+
+    // Debug-only: ANISPAPER_SCENE_RENDER_DEBUG=object=184,skip-effect=5 hands
+    // the engine's --render-debug modes through, one per comma.
+    if (const char* modes = ::getenv ("ANISPAPER_SCENE_RENDER_DEBUG"); modes && *modes) {
+        ::std::string all = modes;
+        for (size_t start = 0; start <= all.size ();) {
+            const size_t end = ::std::min (all.find (',', start), all.size ());
+            if (end > start) {
+                engineArgs.insert (engineArgs.end () - 1, "--render-debug");
+                engineArgs.insert (engineArgs.end () - 1, all.substr (start, end - start));
+            }
+            start = end + 1;
+        }
     }
 
     ::std::vector<char*> engineArgv;

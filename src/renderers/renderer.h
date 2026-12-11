@@ -5,6 +5,7 @@
 #include <QImage>
 #include <QJsonObject>
 #include <QObject>
+#include <QPointF>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -90,6 +91,9 @@ class Renderer : public QObject {
     Q_UNUSED(changed);
     return false;
   }
+
+  // The cursor over the picture: 0..1 from its left and top edges.
+  virtual void setPointer(const QPointF &where) { Q_UNUSED(where); }
 
   const RendererSpec &spec() const { return spec_; }
 
