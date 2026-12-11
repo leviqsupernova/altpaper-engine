@@ -10,6 +10,7 @@
 // frames; all engine complexity (shaders, particles, GL) stays inside this
 // isolated process.
 
+#include "WallpaperEngine/Input/MouseInput.h"
 #include "WallpaperEngine/Application/ApplicationContext.h"
 #include "WallpaperEngine/Application/WallpaperApplication.h"
 #include "WallpaperEngine/Logging/Log.h"
@@ -715,6 +716,21 @@ void stdinCommandLoop (ApplicationContext* context) {
             g_paused = false;
             if (heldVolume >= 0) context->state.audio.volume = heldVolume;
             heldVolume = -1;
+        } else if (pending.find ("\"pointer\"") != ::std::string::npos) {
+            // {"command":"pointer","x":0.25,"y":0.5}, from the top-left
+            const auto number = [&pending] (const char* key) {
+                const auto pos = pending.find (key);
+                const auto colon = pos == ::std::string::npos ? pos : pending.find (':', pos);
+                if (colon == ::std::string::npos) return -1.0;
+                try { return ::std::clamp (::std::stod (pending.substr (colon + 1)), 0.0, 1.0); }
+                catch (...) { return -1.0; }
+            };
+            const double y = number ("\"y\"");
+            const double x = number ("\"x\"");
+            if (x >= 0.0 && y >= 0.0) {
+                WallpaperEngine::Input::g_forwardedY = y;
+                WallpaperEngine::Input::g_forwardedX = x;
+            }
         } else if (pending.find ("\"stop\"") != ::std::string::npos) {
             stopEngine (context);
         } else if (pending.find ("\"configure\"") != ::std::string::npos) {

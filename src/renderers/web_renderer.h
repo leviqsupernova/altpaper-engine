@@ -39,6 +39,7 @@ class WebRenderer final : public Renderer {
   void startZeroCopy(std::function<void()> announce) override;
   void whenSized(std::function<void()> then) override;
   bool setProperties(const RendererSpec &next, const QStringList &changed) override;
+  void setPointer(const QPointF &where) override;
 
  public slots:
   void ingestCapturedFrame(const QString &dataUrl);
@@ -98,6 +99,7 @@ class WebRenderer final : public Renderer {
   QImage frame_;
   bool running_ = false;
   bool paused_ = false;
+  bool clicked_ = false;  // the one click setPointer() gives a page
   // A pause asked for before the first picture waits for it.
   bool pausePending_ = false;
   bool loaded_ = false;

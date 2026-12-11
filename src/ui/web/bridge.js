@@ -23,7 +23,8 @@
   // preset's parent, and then "unknown" is something else.
   const typeName = (t) => (!t || t === "unknown"
     ? (S.items.some((i) => i.dependency) ? "Other" : "Preset") : L.capital(String(t)));
-  const DEFAULT_PLACE = { fit: "fill", ox: 0, oy: 0, zoom: 1, flip: false };
+  const DEFAULT_PLACE = { fit: "fill", ox: 0, oy: 0, zoom: 1, flip: false, brightness: 0, contrast: 0, saturation: 0 };
+  const TONES = ["brightness", "contrast", "saturation"];
 
   let client = null;
   const S = {
@@ -868,6 +869,8 @@
       if (sel && item) slack = g;
       d.classList.toggle("fixed", !can);
       im.style.transform = p.flip ? "scaleX(-1)" : "";
+      // Close to what the desktop's MultiEffect does with the same values.
+      im.style.filter = `brightness(${1 + (+p.brightness || 0)}) contrast(${1 + (+p.contrast || 0)}) saturate(${1 + (+p.saturation || 0)})`;
       d.onpointerdown = (e) => {
         if (m === "separate" && chosen !== o.name) {
           S.target = o.name;
@@ -910,6 +913,12 @@
     $("#zoomVal").textContent = Math.round(zoom * 100) + "%";
     $("#flip").setAttribute("aria-checked", !!p.flip);
     $("#flip").disabled = !usable;
+    for (const tone of TONES) {
+      const value = Math.round((+p[tone] || 0) * 100);
+      $("#" + tone).value = value;
+      $("#" + tone).disabled = !usable;
+      $("#" + tone + "Val").textContent = (value > 0 ? "+" : "") + value;
+    }
     $("#fitHelp").textContent = fixed
       ? "This web wallpaper draws at the screen's size. Zoom in to move it." : {
       fill: "Covers the whole area. Edges that do not fit are cut off.",
@@ -1412,6 +1421,7 @@
     });
     $$("#fitSeg button").forEach((b) => { b.onclick = () => setPlacement({ fit: b.dataset.fit }, true); });
     $("#zoom").oninput = (e) => setPlacement({ zoom: e.target.value / 100 });
+    for (const tone of TONES) $("#" + tone).oninput = (e) => setPlacement({ [tone]: e.target.value / 100 });
     $("#flip").onclick = (e) => setPlacement({ flip: e.currentTarget.getAttribute("aria-checked") !== "true" }, true);
     $("#ox").oninput = (e) => setPlacement({ ox: e.target.value / 100 });
     $("#oy").oninput = (e) => setPlacement({ oy: e.target.value / 100 });

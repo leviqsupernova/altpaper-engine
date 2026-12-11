@@ -81,14 +81,15 @@ struct LayoutState {
           valid = field.value().isDouble() && field.value().toDouble() >= Placement::kMinZoom &&
                   field.value().toDouble() <= Placement::kMaxZoom;
         } else {
-          valid = (field.key() == QLatin1String("ox") || field.key() == QLatin1String("oy")) &&
-                  field.value().isDouble() && field.value().toDouble() >= -1.0 &&
-                  field.value().toDouble() <= 1.0;
+          static const QStringList kUnitRange{"ox", "oy", "brightness", "contrast", "saturation"};
+          valid = kUnitRange.contains(field.key()) && field.value().isDouble() &&
+                  field.value().toDouble() >= -1.0 && field.value().toDouble() <= 1.0;
         }
       }
       if (!valid) {
-        *error = QStringLiteral("placement needs fit (fill, fit, stretch, centre), ox, oy in -1..1, "
-                                "zoom in 1..4 and flip true or false");
+        *error = QStringLiteral("placement needs fit (fill, fit, stretch, centre), ox, oy, "
+                                "brightness, contrast, saturation in -1..1, zoom in 1..4 and "
+                                "flip true or false");
         return false;
       }
       next.placement.insert(

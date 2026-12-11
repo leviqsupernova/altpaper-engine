@@ -38,6 +38,12 @@ void placement() {
   CHECK(placeRect(frame, wide, {"fit"}) == QRectF(100, 300, 1000, 500));
   CHECK(placeRect(frame, wide, {"stretch", 1, -1}) == frame);
   CHECK(placeRect(frame, QSizeF(200, 100), {"centre"}) == QRectF(500, 500, 200, 100));
+  // The cursor on the picture: fit leaves borders, flip mirrors x.
+  CHECK(pointOnPicture(frame, wide, {"fit"}, QPointF(350, 425)) == QPointF(0.25, 0.25));
+  CHECK(!pointOnPicture(frame, wide, {"fit"}, QPointF(350, 200)));
+  Placement mirrored{"fit"};
+  mirrored.flip = true;
+  CHECK(pointOnPicture(frame, wide, mirrored, QPointF(350, 425)) == QPointF(0.75, 0.25));
   // The nine anchors of a 200x100 picture in a 1000x1000 frame.
   for (int ox = -1; ox <= 1; ++ox) {
     for (int oy = -1; oy <= 1; ++oy) {
@@ -57,6 +63,10 @@ void placement() {
   const Placement read = Placement::fromJson({{"zoom", 9.0}, {"flip", true}}, {});
   CHECK(read.zoom == Placement::kMaxZoom && read.flip);
   CHECK(Placement::fromJson({{"zoom", "big"}}, {"fill", 0, 0, 1.5}).zoom == 1.5);
+  // Colour options survive JSON and stay in -1..1.
+  const Placement toned = Placement::fromJson({{"brightness", 0.3}, {"contrast", -2.0}}, {});
+  CHECK(toned.brightness == 0.3 && toned.contrast == -1.0 && toned.saturation == 0.0);
+  CHECK(Placement::fromJson(toned.toJson(), {}) == toned);
   CHECK(Placement::fromJson(Placement{"fit", 0.5, 0, 2.5, true}.toJson(), {}) ==
         (Placement{"fit", 0.5, 0, 2.5, true}));
 }
@@ -102,11 +112,14 @@ void state() {
                       &error, outputs));
   CHECK(!layout.patch({{"placement", QJsonObject{{"A", QJsonObject{{"fit", "cover"}}}}}}, &error, outputs));
   CHECK(!layout.patch({{"placement", QJsonObject{{"A", QJsonObject{{"zoom", 0.5}}}}}}, &error, outputs));
+  CHECK(!layout.patch({{"placement", QJsonObject{{"A", QJsonObject{{"saturation", 1.5}}}}}}, &error, outputs));
   CHECK(!layout.patch({{"placement", QJsonObject{{"A", QJsonObject{{"flip", 1}}}}}}, &error, outputs));
   CHECK(layout.mode == before.mode && layout.placement == before.placement);
   // Keys are clone, span or a screen: made-up ones would fill the 64 slots.
   CHECK(!layout.patch({{"placement", QJsonObject{{"GONE", QJsonObject{{"fit", "fit"}}}}}}, &error, outputs));
   CHECK(!layout.placement.contains("GONE"));
+  // A colour option at the end of its range is accepted.
+  CHECK(layout.patch({{"placement", QJsonObject{{"A", QJsonObject{{"saturation", -1.0}}}}}}, &error, outputs));
   // Zoom and flip are set like the rest, and the fit already chosen stays.
   CHECK(layout.patch({{"placement", QJsonObject{{"clone", QJsonObject{{"zoom", 2.0}, {"flip", true}}}}}},
                      &error, outputs));  // clone mode here: "clone" is the key

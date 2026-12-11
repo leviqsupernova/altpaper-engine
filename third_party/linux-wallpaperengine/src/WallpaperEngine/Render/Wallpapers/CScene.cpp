@@ -439,6 +439,10 @@ void CScene::updateMouse (const glm::ivec4& viewport) {
     // Normalize Y coordinate (OpenGL convention: 0=bottom, 1=top)
     // Particle code expects this convention: 0=bottom results in negative Y (down), 1=top results in positive Y (up)
     double normalizedMouseY = glm::clamp ((position.y - viewport.y) / viewport.w, 0.0, 1.0);
+    if (const double forwardedX = Input::g_forwardedX.load (); forwardedX >= 0.0) {
+	mouseX = forwardedX;
+	normalizedMouseY = 1.0 - Input::g_forwardedY.load ();
+    }
 
     // Account for UV cropping when using fill/fit scaling modes
     // The scene may be rendered larger than viewport and cropped via UVs
