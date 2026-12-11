@@ -33,11 +33,13 @@ Rectangle {
         height: placed.height
         output: layout.source
         z: 1
+        transform: Scale { origin.x: width / 2; xScale: layout.flip ? -1 : 1 }
     }
 
     Image {
         readonly property rect placed: view.place(watcher.frameWidth, watcher.frameHeight)
         visible: !zeroCopy.active
+        transform: Scale { origin.x: width / 2; xScale: layout.flip ? -1 : 1 }
         x: placed.x
         y: placed.y
         width: placed.width

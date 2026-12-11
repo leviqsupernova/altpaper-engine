@@ -307,6 +307,7 @@ QImage RendererManager::lastFrame(const QString &output) const {
 
   const auto view = views_.constFind(output);
   if (picture.isNull() || view == views_.cend()) return picture;
+  if (view->placement.flip) picture = picture.flipped(Qt::Horizontal);
   const QRectF target =
       anispaper::placeRect(view->frame, QSizeF(picture.size()), view->placement);
   if (target == QRectF(QPointF(0, 0), QSizeF(view->screen)) && picture.size() == view->screen) {

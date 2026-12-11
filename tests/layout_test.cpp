@@ -48,6 +48,17 @@ void placement() {
   // Same formula when the picture is larger: -1 shows the left edge.
   CHECK(placeRect(frame, wide, {"fill", -1, 0}).x() == 100);
   CHECK(placeRect(frame, wide, {"fill", 1, 0}).right() == 1100);
+  // Zoom grows the picture around its position, so a picture that fitted
+  // exactly can now be moved: centred it overhangs evenly, -1 shows its left.
+  const QSizeF square(500, 500);
+  CHECK(placeRect(frame, square, {"fill", 0, 0, 2.0}) == QRectF(-400, -450, 2000, 2000));
+  CHECK(placeRect(frame, square, {"fill", -1, -1, 2.0}).topLeft() == frame.topLeft());
+  // Zoom and flip survive JSON; out-of-range zoom is clamped, junk keeps the fallback.
+  const Placement read = Placement::fromJson({{"zoom", 9.0}, {"flip", true}}, {});
+  CHECK(read.zoom == Placement::kMaxZoom && read.flip);
+  CHECK(Placement::fromJson({{"zoom", "big"}}, {"fill", 0, 0, 1.5}).zoom == 1.5);
+  CHECK(Placement::fromJson(Placement{"fit", 0.5, 0, 2.5, true}.toJson(), {}) ==
+        (Placement{"fit", 0.5, 0, 2.5, true}));
 }
 
 void pictures() {
@@ -90,10 +101,17 @@ void state() {
   CHECK(!layout.patch({{"mode", "span"}, {"placement", QJsonObject{{"span", QJsonObject{{"ox", 2}}}}}},
                       &error, outputs));
   CHECK(!layout.patch({{"placement", QJsonObject{{"A", QJsonObject{{"fit", "cover"}}}}}}, &error, outputs));
+  CHECK(!layout.patch({{"placement", QJsonObject{{"A", QJsonObject{{"zoom", 0.5}}}}}}, &error, outputs));
+  CHECK(!layout.patch({{"placement", QJsonObject{{"A", QJsonObject{{"flip", 1}}}}}}, &error, outputs));
   CHECK(layout.mode == before.mode && layout.placement == before.placement);
   // Keys are clone, span or a screen: made-up ones would fill the 64 slots.
   CHECK(!layout.patch({{"placement", QJsonObject{{"GONE", QJsonObject{{"fit", "fit"}}}}}}, &error, outputs));
   CHECK(!layout.placement.contains("GONE"));
+  // Zoom and flip are set like the rest, and the fit already chosen stays.
+  CHECK(layout.patch({{"placement", QJsonObject{{"clone", QJsonObject{{"zoom", 2.0}, {"flip", true}}}}}},
+                     &error, outputs));  // clone mode here: "clone" is the key
+  CHECK(layout.placementFor("A").zoom == 2.0 && layout.placementFor("A").flip);
+  CHECK(layout.placementFor("A").fit == before.placementFor("A").fit);
 
   // Round trip through the state file and the view file.
   LayoutState loaded;

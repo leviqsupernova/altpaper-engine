@@ -17,6 +17,8 @@ class LayoutWatcher : public QObject {
   Q_PROPERTY(QString source READ source NOTIFY changed)
   // Read it in bindings that call pictureRect(), so they run again.
   Q_PROPERTY(int revision READ revision NOTIFY changed)
+  // Mirror the picture left to right.
+  Q_PROPERTY(bool flip READ flip NOTIFY changed)
 
  public:
   explicit LayoutWatcher(QObject *parent = nullptr) : QObject(parent) {
@@ -38,6 +40,7 @@ class LayoutWatcher : public QObject {
   }
   QString source() const { return view_.source.isEmpty() ? output_ : view_.source; }
   int revision() const { return revision_; }
+  bool flip() const { return view_.placement.flip; }
 
   // Where the whole picture goes, in item coordinates; may exceed the item.
   Q_INVOKABLE QRectF pictureRect(qreal width, qreal height, int pictureWidth,

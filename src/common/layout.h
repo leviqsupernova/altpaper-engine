@@ -32,10 +32,17 @@ struct Placement {
   QString fit = QStringLiteral("fill");
   double ox = 0.0;  // -1 left edge, 0 centred, 1 right edge
   double oy = 0.0;
+  double zoom = 1.0;  // Wallpaper Engine's alignmentz: the picture grows from its place
+  bool flip = false;  // mirrored left to right (alignmentfliph)
+
+  static constexpr double kMinZoom = 1.0;
+  static constexpr double kMaxZoom = 4.0;
 
   bool operator==(const Placement &) const = default;
 
-  QJsonObject toJson() const { return {{"fit", fit}, {"ox", ox}, {"oy", oy}}; }
+  QJsonObject toJson() const {
+    return {{"fit", fit}, {"ox", ox}, {"oy", oy}, {"zoom", zoom}, {"flip", flip}};
+  }
 
   // Keeps `fallback` for anything missing or invalid.
   static Placement fromJson(const QJsonObject &json, Placement fallback) {
@@ -43,6 +50,8 @@ struct Placement {
     if (validFit(fit)) fallback.fit = fit;
     fallback.ox = std::clamp(json.value("ox").toDouble(fallback.ox), -1.0, 1.0);
     fallback.oy = std::clamp(json.value("oy").toDouble(fallback.oy), -1.0, 1.0);
+    fallback.zoom = std::clamp(json.value("zoom").toDouble(fallback.zoom), kMinZoom, kMaxZoom);
+    fallback.flip = json.value("flip").toBool(fallback.flip);
     return fallback;
   }
 };
@@ -60,6 +69,7 @@ inline QRectF placeRect(const QRectF &frame, const QSizeF &picture, const Placem
                                             ? Qt::KeepAspectRatio
                                             : Qt::KeepAspectRatioByExpanding);
   }
+  size *= p.zoom;
   return QRectF(QPointF(frame.x() + (frame.width() - size.width()) * (0.5 + p.ox / 2),
                         frame.y() + (frame.height() - size.height()) * (0.5 + p.oy / 2)),
                 size);

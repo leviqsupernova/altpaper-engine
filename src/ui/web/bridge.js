@@ -23,7 +23,7 @@
   // preset's parent, and then "unknown" is something else.
   const typeName = (t) => (!t || t === "unknown"
     ? (S.items.some((i) => i.dependency) ? "Other" : "Preset") : L.capital(String(t)));
-  const DEFAULT_PLACE = { fit: "fill", ox: 0, oy: 0 };
+  const DEFAULT_PLACE = { fit: "fill", ox: 0, oy: 0, zoom: 1, flip: false };
 
   let client = null;
   const S = {
@@ -865,8 +865,9 @@
       if (im.dataset.src !== src) { if (src) im.src = src; else im.removeAttribute("src"); im.dataset.src = src; }
       Object.assign(im.style, { left: g.x - r.x + "px", top: g.y - r.y + "px", width: g.w + "px",
                                 height: g.h + "px", objectFit: (!web || pageOf(o)) && p.fit === "stretch" ? "fill" : "cover" });
-      if (sel && item && !web?.fixed) slack = g;
-      d.classList.toggle("fixed", !can || !!web?.fixed);
+      if (sel && item) slack = g;
+      d.classList.toggle("fixed", !can);
+      im.style.transform = p.flip ? "scaleX(-1)" : "";
       d.onpointerdown = (e) => {
         if (m === "separate" && chosen !== o.name) {
           S.target = o.name;
@@ -874,7 +875,7 @@
           renderDetail();
           return;
         }
-        if (!can || !item || web?.fixed) return;
+        if (!can || !item) return;
         const sx = e.clientX, sy = e.clientY, from = { x: p.ox, y: p.oy };
         const clamp = (v) => Math.max(-1, Math.min(1, v));
         d.setPointerCapture(e.pointerId);
@@ -899,10 +900,18 @@
       ? "Made for " + native[0] + " × " + native[1] + ", " + where : L.capital(where);
     const target = outs.find((o) => o.name === chosen);
     const fixed = item?.type === "web" && !!target && webOf(target).fixed;
-    const usable = can && !!chosen && !fixed;  // placement belongs to the screen, playing or not
-    $$("#fitSeg button").forEach((b) => { b.setAttribute("aria-pressed", b.dataset.fit === (fixed ? "fill" : p.fit)); b.disabled = !usable; });
+    // placement belongs to the screen, playing or not; a page drawn at the
+    // screen's size has no fit of its own, but zoom, position and mirror apply.
+    const usable = can && !!chosen, fits = usable && !fixed;
+    $$("#fitSeg button").forEach((b) => { b.setAttribute("aria-pressed", b.dataset.fit === (fixed ? "fill" : p.fit)); b.disabled = !fits; });
+    const zoom = Math.max(1, Math.min(4, +p.zoom || 1));
+    $("#zoom").value = Math.round(zoom * 100);
+    $("#zoom").disabled = !usable;
+    $("#zoomVal").textContent = Math.round(zoom * 100) + "%";
+    $("#flip").setAttribute("aria-checked", !!p.flip);
+    $("#flip").disabled = !usable;
     $("#fitHelp").textContent = fixed
-      ? "This web wallpaper draws at the screen's size, so fit and position do not apply." : {
+      ? "This web wallpaper draws at the screen's size. Zoom in to move it." : {
       fill: "Covers the whole area. Edges that do not fit are cut off.",
       fit: "Shows the whole picture. Empty space stays black.",
       stretch: "Covers the whole area by distorting the picture.",
@@ -916,9 +925,9 @@
     const word = (v, a, b) => (v === 0 ? "centred" : Math.abs(v) + "% " + (v < 0 ? a : b));
     $("#oxVal").textContent = word(Math.round(p.ox * 100), "left", "right");
     $("#oyVal").textContent = word(Math.round(p.oy * 100), "up", "down");
-    $("#posHelp").textContent = fixed ? "" : !can ? "Placement needs a newer version of the daemon."
+    $("#posHelp").textContent = !can ? "Placement needs a newer version of the daemon."
       : slack.sx || slack.sy ? "Or drag the picture inside the screen on the left."
-      : "The picture fits this area exactly, so there is nothing to move.";
+      : "The picture fits this area exactly. Zoom in to move it.";
     $$("#anchor button").forEach((b) => {
       b.setAttribute("aria-pressed", +b.dataset.x === p.ox && +b.dataset.y === p.oy);
       b.disabled = !usable;
@@ -1402,6 +1411,8 @@
       };
     });
     $$("#fitSeg button").forEach((b) => { b.onclick = () => setPlacement({ fit: b.dataset.fit }, true); });
+    $("#zoom").oninput = (e) => setPlacement({ zoom: e.target.value / 100 });
+    $("#flip").onclick = (e) => setPlacement({ flip: e.currentTarget.getAttribute("aria-checked") !== "true" }, true);
     $("#ox").oninput = (e) => setPlacement({ ox: e.target.value / 100 });
     $("#oy").oninput = (e) => setPlacement({ oy: e.target.value / 100 });
     $("#plReset").onclick = () => setPlacement(DEFAULT_PLACE, true);
