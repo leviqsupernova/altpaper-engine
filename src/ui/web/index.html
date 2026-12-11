@@ -18,7 +18,7 @@
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;background:#05080a;color:var(--text);overflow:clip}
 body{font-family:var(--font);font-size:13px;line-height:1.4;-webkit-font-smoothing:antialiased}
-button,input,select{font:inherit;color:inherit;background:none;border:none;outline:none}
+button,input{font:inherit;color:inherit;background:none;border:none;outline:none}
 button{cursor:pointer}
 img{display:block;max-width:100%}
 ::selection{background:rgba(228,90,154,.45);color:#fff}
@@ -68,7 +68,18 @@ input[type=range]::-moz-range-track{height:4px;border-radius:99px;background:rgb
 input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:var(--pink);border:0}
 .txt{width:100%;margin-top:8px;height:34px;padding:0 11px;border-radius:8px;border:1px solid var(--line-2);background:rgba(247,244,240,.05)}
 .txt:focus{border-color:var(--cyan)}
-.txt option,.sel option{background:#151c22}
+.dd{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;height:34px;margin-top:8px;padding:0 10px 0 11px;border-radius:8px;border:1px solid var(--line-2);background:rgba(247,244,240,.05);text-align:left;transition:border-color var(--t) var(--eo),background var(--t) var(--eo)}
+.dd:hover{background:rgba(247,244,240,.08)}
+.dd[aria-expanded=true]{border-color:var(--cyan)}
+.dd span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dd svg{width:14px;height:14px;flex:none;color:var(--dim);transition:transform var(--t) var(--eo)}
+.dd[aria-expanded=true] svg{transform:rotate(180deg)}
+.ddmenu{position:fixed;z-index:200;padding:4px;border-radius:10px;background:var(--raise);border:1px solid var(--line-2);box-shadow:0 12px 32px rgba(0,0,0,.45);overflow-y:auto;color:var(--text);font-size:13px;animation:ddIn var(--t) var(--eo)}
+.ddopt{display:flex;align-items:center;min-height:30px;padding:0 10px;border-radius:7px;color:var(--soft);cursor:pointer;white-space:nowrap}
+.ddopt:hover,.ddopt:focus{color:var(--text);background:rgba(247,244,240,.07);outline:none}
+.ddopt[aria-selected=true]{color:var(--text);background:var(--pink-dim);font-weight:600}
+@keyframes ddIn{from{opacity:0;transform:translateY(-3px)}}
+@media (prefers-reduced-motion:reduce){.ddmenu,.dd svg{animation:none;transition:none}}
 .soft{color:var(--soft)}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--cyan);flex:none;animation:pulse 1.8s ease-in-out infinite}
 @keyframes pulse{0%,100%{opacity:.4}50%{opacity:1}}
@@ -85,7 +96,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .tag{white-space:nowrap;height:26px;padding:0 10px;border-radius:999px;border:1px solid var(--line-2);font-size:12px;color:var(--soft);transition:color var(--t) var(--eo),background var(--t) var(--eo),border-color var(--t) var(--eo)}
 .tag:hover{color:var(--text);border-color:rgba(247,244,240,.34)}
 .tag.on{color:var(--text);background:var(--pink-dim);border-color:var(--pink-line)}
-.sel{width:100%;height:30px;padding:0 8px;border-radius:8px;border:1px solid var(--line-2);background:#151c22;margin-top:4px}
+.dd.sel{height:30px;padding:0 8px;background:#151c22;margin-top:4px}
 
 /* ===== home: filters | grid | selected wallpaper ===== */
 .home{position:absolute;inset:0 0 calc(var(--dock) + 12px) 0;display:flex}
@@ -268,7 +279,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 /* cards glide to their new place when a filter or the sort order changes */
 :root{view-transition-name:none}
 /* controls waiting for the daemon stay visible and say why on hover */
-.knob:disabled,input:disabled,select:disabled,.anchor button:disabled{opacity:.35;cursor:default}
+.knob:disabled,input:disabled,.dd:disabled,.anchor button:disabled{opacity:.35;cursor:default}
 [data-why]:disabled{pointer-events:auto;cursor:default}
 .mon.fixed{cursor:default}
 .detail[hidden]{display:none}
@@ -489,6 +500,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 
 <div class="offline" id="offline"><div class="empty" role="status"><img class="logo" src="qrc:/altpaper.png" alt=""><b id="offTitle">Connecting</b><p id="offText">Looking for the Altpaper Engine service.</p><div class="acts"><button class="btn gold" id="offRetry" hidden>Retry</button></div></div></div>
 
+<template id="icoDown"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></template>
 <template id="icoX"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 6l12 12M18 6L6 18"/></svg></template>
 <template id="icoSpk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9.5h3l5-4v13l-5-4H4z"/><path d="M16 9a4 4 0 010 6M18.5 6.5a8 8 0 010 11"/></svg></template>
 <template id="icoSpkX"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9.5h3l5-4v13l-5-4H4z"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5"/></svg></template>

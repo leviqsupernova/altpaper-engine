@@ -16,6 +16,89 @@
   const icon = (id) => document.getElementById(id).content.cloneNode(true);
   const calm = matchMedia("(prefers-reduced-motion:reduce)");
   const replay = (e, cls) => { e.classList.remove(cls); void e.offsetWidth; e.classList.add(cls); };
+  // In-page dropdown: QtWebEngine shows a <select> list as a native popup that ignores the page's styles.
+  function dropdown(label, names, index, pick, cls = "dd") {
+    const b = el("button", cls);
+    b.type = "button";
+    b.setAttribute("aria-label", label);
+    b.setAttribute("aria-haspopup", "listbox");
+    b.setAttribute("aria-expanded", "false");
+    const text = el("span", null, names[index] ?? names[0] ?? "");
+    b.append(text, icon("icoDown"));
+    let menu = null;
+    const outside = (e) => { if (!menu.contains(e.target) && !b.contains(e.target)) close(false); };
+    const scrolled = (e) => { if (!menu.contains(e.target)) close(false); };
+    const resized = () => close(false);
+    function close(refocus = true) {
+      if (!menu) return;
+      document.removeEventListener("pointerdown", outside, true);
+      removeEventListener("scroll", scrolled, true);
+      removeEventListener("resize", resized);
+      if (refocus) b.focus(); // before remove(): focus lost with the list is not given back
+      menu.remove();
+      menu = null;
+      b.setAttribute("aria-expanded", "false");
+    }
+    function choose(i) {
+      close();
+      if (i === index) return;
+      index = i;
+      text.textContent = names[i];
+      pick(i);
+    }
+    function show() {
+      menu = el("div", "ddmenu");
+      menu.setAttribute("role", "listbox");
+      menu.setAttribute("aria-label", label);
+      names.forEach((name, i) => {
+        const o = el("div", "ddopt", name);
+        o.setAttribute("role", "option");
+        o.setAttribute("aria-selected", String(i === index));
+        o.tabIndex = -1;
+        o.onclick = () => choose(i);
+        menu.append(o);
+      });
+      menu.onkeydown = (e) => {
+        const opts = [...menu.children];
+        const at = opts.indexOf(document.activeElement);
+        const go = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: opts.length - 1 }[e.key];
+        if (go != null) opts[Math.max(0, Math.min(opts.length - 1, go))].focus();
+        else if (e.key === "Enter" || e.key === " ") choose(Math.max(0, at));
+        else if (e.key === "Escape" || e.key === "Tab") close();
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+      };
+      document.body.append(menu);
+      // Open below the button, or above it when there is more room there.
+      const r = b.getBoundingClientRect();
+      const below = innerHeight - r.bottom - 12, above = r.top - 12;
+      const up = menu.offsetHeight > below && above > below;
+      Object.assign(menu.style, {
+        minWidth: r.width + "px",
+        maxHeight: (up ? above : below) + "px",
+        left: Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)) + "px",
+        [up ? "bottom" : "top"]: (up ? innerHeight - r.top + 4 : r.bottom + 4) + "px",
+      });
+      document.addEventListener("pointerdown", outside, true);
+      addEventListener("scroll", scrolled, true);
+      addEventListener("resize", resized);
+      b.setAttribute("aria-expanded", "true");
+      // A redraw of the panel removes the button: take its list away with it.
+      const watch = () => { if (menu) b.isConnected ? requestAnimationFrame(watch) : close(false); };
+      requestAnimationFrame(watch);
+      const cur = menu.children[index] || menu.children[0];
+      cur?.focus();
+      cur?.scrollIntoView({ block: "nearest" });
+    }
+    b.onclick = () => (menu ? close() : show());
+    b.onkeydown = (e) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      if (!menu) show();
+    };
+    return b;
+  }
   // Steam's resolution tags, in the mockup's shorter words.
   const res = (r) => r.replace(/ x /, " × ").replace("Standard Definition", "SD")
     .replace("Dynamic resolution", "Any size").replace("Other resolution", "Other size");
@@ -570,16 +653,11 @@
       });
       const periods = S.sortOptions.find((o) => o.id === sort)?.periods;
       if (periods) {
-        const select = el("select", "sel");
-        select.setAttribute("aria-label", "Trending period");
+        const select = dropdown("Trending period",
+                                periods.map((days) => PERIOD_NAMES[days] || days + " days"),
+                                periods.indexOf(f.period),
+                                (i) => changeSearch(() => { f.period = periods[i]; }), "dd sel");
         select.dataset.k = "period";
-        periods.forEach((days) => {
-          const option = el("option", null, PERIOD_NAMES[days] || days + " days");
-          option.value = days;
-          option.selected = f.period === days;
-          select.append(option);
-        });
-        select.onchange = () => changeSearch(() => { f.period = Number(select.value); });
         $("#wsRail").append(select);
       }
       group("Type");
@@ -1079,15 +1157,9 @@
       wrap.append(input, code);
       box.append(lb, wrap, note);
     } else if (row.type === "combo") {
-      const select = el("select", "txt");
-      select.setAttribute("aria-label", row.name);
-      row.options.forEach((o, i) => {
-        const option = el("option", null, o.label);
-        option.value = i;
-        option.selected = L.same(o.value ?? "", row.value ?? "");
-        select.append(option);
-      });
-      select.onchange = () => set(row.options[select.value].value);
+      const select = dropdown(row.name, row.options.map((o) => o.label),
+                              row.options.findIndex((o) => L.same(o.value ?? "", row.value ?? "")),
+                              (i) => set(row.options[i].value));
       box.append(lb, select, note);
     } else if (row.type === "textinput") {
       const input = el("input", "txt");

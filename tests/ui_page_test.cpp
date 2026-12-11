@@ -649,8 +649,15 @@ int main(int argc, char **argv) {
   PAGE("document.querySelector('#optSub').textContent === 'Weird'");
   PAGE("document.querySelectorAll('#optRows .row').length === 6");
   // A combo of booleans sends the boolean picked, not its text or index.
-  js(QStringLiteral("{ const s = document.querySelector('#optRows select[aria-label=H]');"
-                    " s.value = '1'; s.dispatchEvent(new Event('change')); }"));
+  // Combos are in-page lists: the native <select> popup ignores the page's styles.
+  PAGE("document.querySelector('#optRows .dd[aria-label=H] span').textContent === 'Yes'");
+  click("#optRows .dd[aria-label=H]");
+  PAGE("document.querySelectorAll('.ddmenu [role=option]').length === 2");
+  PAGE("document.activeElement.textContent === 'Yes'");
+  js(QStringLiteral("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true}));"
+                    "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}))"));
+  PAGE("!document.querySelector('.ddmenu')");
+  PAGE("document.querySelector('#optRows .dd[aria-label=H] span').textContent === 'No'");
   REQUIRE(waitFor([&] {
     const auto sent = daemon.paramsOf("wallpaper.setProperties");
     return !sent.isEmpty() &&
