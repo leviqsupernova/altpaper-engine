@@ -32,6 +32,11 @@ if [[ ${2:-} != --inside ]]; then
   [[ -z $(lockrc Daemon LockOnStart) ]] || fail "LockOnStart not removed"
   [[ ! -e $work/cfg/anispaper/login-setup.backup ]] || fail "backup left behind"
   grep -q -- '--root disable' "$work/sudo.log" || fail "root part not asked to disable"
+  # disable without a backup keeps settings it did not make
+  XDG_CONFIG_HOME=$work/cfg kwriteconfig6 --file kscreenlockerrc --group Daemon --key LockOnStart true
+  user disable
+  [[ $(lockrc Greeter WallpaperPlugin) == a2n.blur ]] || fail "disable dropped a foreign plugin"
+  [[ $(lockrc Daemon LockOnStart) == true ]] || fail "disable dropped the user's LockOnStart"
   echo "login_setup_test: user part OK"
 
   [[ -d /etc/sddm.conf.d && -d /usr/share/sddm/themes ]] || { echo "SKIP: no SDDM"; exit 77; }
@@ -67,6 +72,7 @@ root disable
 [[ ! -e /var/lib/anispaper ]] || fail "shared login dir left behind"
 rm "$theme/theme.conf.user"
 root enable no
+root enable yes  # must not back up its own file
 root disable
 [[ ! -e $theme/theme.conf.user ]] || fail "a theme.conf.user that did not exist was left"
 echo "login_setup_test: root part OK"

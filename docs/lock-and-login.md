@@ -24,10 +24,12 @@ anispaper-login-setup status
 - **Lock screen** (after sleep, or right after an autologin): kscreenlocker draws
   the `org.anispaper.frame` plugin, which shows the same live frames as the
   desktop. While the lock screen shows it, the daemon does not pause for the
-  lock or for windows and games under it. A dark screen still pauses it.
+  lock or for windows under it. A dark screen or a running game still pauses it.
 - **Wallpaper still**: five seconds after a wallpaper starts, the daemon saves
-  `~/.local/share/anispaper/wallpaper-still.png`, and a copy in
-  `/var/lib/anispaper/` when that dir exists.
+  the first screen's picture to `~/.local/share/anispaper/wallpaper-still.png`,
+  and a copy in `/var/lib/anispaper/` when that dir exists. A wallpaper that
+  is still loading, shows a placeholder or is in safe mode is retried for up
+  to 30 s and never saved.
 - **Fallback**: with no live frames (daemon not up yet at login, crashed,
   wallpaper failed), the plugin shows that still, then the shipped
   `fallback.jpg`. The password box is never affected.

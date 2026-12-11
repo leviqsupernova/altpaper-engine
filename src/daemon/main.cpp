@@ -840,7 +840,7 @@ class Daemon : public QObject {
                       << "could not save wallpaper restore state:" << stateError;
                 }
               }
-              if (!output.isEmpty()) saveWallpaperStill(output);
+              saveWallpaperStill();
               broadcast("wallpaper.active", event);
             });
     connect(renderers_, &RendererManager::wallpaperStopped, this,
@@ -974,11 +974,22 @@ class Daemon : public QObject {
   // frame plugin shows it when live frames are missing (lock screen at login,
   // daemon down), and the login screen reads the copy in the shared login dir
   // (/var/lib/anispaper, made by anispaper-login-setup; skipped if absent).
-  void saveWallpaperStill(const QString &output) {
-    const int generation = ++stillGeneration_[output];
-    QTimer::singleShot(5000, this, [this, output, generation] {
-      if (stillGeneration_.value(output) != generation) return;  // a newer wallpaper took over
-      const QImage frame = renderers_->lastFrame(output);
+  // SDDM reads one file, so the still is always the first screen's picture
+  // (its part of a spanned wallpaper).  Retried while the wallpaper still
+  // loads, shows a placeholder or is in safe mode, for up to 30 s.
+  void saveWallpaperStill() { trySaveWallpaperStill(++stillGeneration_, 6); }
+
+  void trySaveWallpaperStill(int generation, int attempts) {
+    QTimer::singleShot(5000, this, [this, generation, attempts] {
+      if (stillGeneration_ != generation) return;  // a newer wallpaper took over
+      const QString screen =
+          outputs_.isEmpty() ? QString() : outputs_.first().toObject().value("name").toString();
+      if (screen.isEmpty()) return;
+      if (!renderers_->showsWallpaper(screen)) {
+        if (attempts > 1) trySaveWallpaperStill(generation, attempts - 1);
+        return;
+      }
+      const QImage frame = renderers_->lastFrame(screen);
       if (frame.isNull()) return;
       pool_.start([frame] {  // a screen-size PNG encode takes too long for the event loop
         QByteArray png;
@@ -2439,7 +2450,7 @@ class Daemon : public QObject {
   Settings settings_;
   QHash<QString, QString> savedWallpapers_;
   QHash<QString, QString> savedWallpaperIdentities_;
-  QHash<QString, int> stillGeneration_;  // saveWallpaperStill: newest request per output
+  int stillGeneration_ = 0;  // saveWallpaperStill: only the newest request saves
   QJsonArray outputs_;  // screens the layout was last computed for
   QTimer stateTimer_;
   QTimer layoutTimer_;

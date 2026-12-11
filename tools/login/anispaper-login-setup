@@ -33,7 +33,7 @@ die() { printf 'anispaper-login-setup: %s\n' "$*" >&2; exit 1; }
 sddm_theme_dir() {
   local theme
   theme=$(sed -n 's/^[[:space:]]*Current[[:space:]]*=[[:space:]]*\(..*\)/\1/p' \
-            /usr/lib/sddm/sddm.conf.d/*.conf /etc/sddm.conf /etc/sddm.conf.d/*.conf \
+            /usr/lib/sddm/sddm.conf.d/*.conf /etc/sddm.conf.d/*.conf /etc/sddm.conf \
             2>/dev/null | tail -n 1)
   theme=${theme:-breeze}
   [[ $theme != */* ]] || die "unexpected SDDM theme name: $theme"
@@ -48,7 +48,8 @@ root_enable() {
   local user=$1 autologin=$2 conf
   install -d -o "$user" -g "$(id -gn -- "$user")" -m 0755 -- "$LOGIN_DIR"
   conf="$(sddm_theme_dir)/theme.conf.user"
-  if [[ -f $conf && ! -e $conf$THEME_BACKUP_SUFFIX ]]; then
+  # Never back up our own file (enable run twice when the theme had none).
+  if [[ -f $conf && ! -e $conf$THEME_BACKUP_SUFFIX ]] && ! grep -q -F "$STILL" "$conf"; then
     cp -p -- "$conf" "$conf$THEME_BACKUP_SUFFIX"
   fi
   kwriteconfig6 --file "$conf" --group General --key type image
@@ -110,7 +111,6 @@ case ${1:-} in
     [[ ${2:-} == --autologin ]] && autologin=yes
     [[ -d $data/plasma/wallpapers/$PLUGIN ]] ||
       die "the $PLUGIN wallpaper plugin is not installed"
-    sudo -- "$self" --root enable "$autologin"
     if [[ ! -f $BACKUP ]]; then
       mkdir -p -- "${BACKUP%/*}"
       printf 'WallpaperPlugin=%s\nLockOnStart=%s\n' \
@@ -122,6 +122,10 @@ case ${1:-} in
     else
       set_lockrc Daemon LockOnStart "$(backed_up LockOnStart)"
     fi
+    # Autologin only after the lock on login is in place: never a bare desktop.
+    [[ $autologin == no || $(lockrc Daemon LockOnStart) == true ]] ||
+      die 'could not turn on the lock on login; autologin left off'
+    sudo -- "$self" --root enable "$autologin"
     # Breeze shows white, not its colour, when the image is missing: keep a
     # picture there until the daemon writes the next still.
     if [[ -f $data/anispaper/wallpaper-still.png ]]; then
@@ -138,9 +142,8 @@ case ${1:-} in
       set_lockrc Greeter WallpaperPlugin "$(backed_up WallpaperPlugin)"
       set_lockrc Daemon LockOnStart "$(backed_up LockOnStart)"
       rm -f -- "$BACKUP"
-    else
-      set_lockrc Greeter WallpaperPlugin ''
-      set_lockrc Daemon LockOnStart ''
+    elif [[ $(lockrc Greeter WallpaperPlugin) == "$PLUGIN" ]]; then
+      set_lockrc Greeter WallpaperPlugin ''  # no backup: drop only what enable set
     fi
     echo "disabled: lock screen, login screen and autologin are back to how they were"
     ;;
@@ -149,6 +152,9 @@ case ${1:-} in
     echo "lock on login:         $(lockrc Daemon LockOnStart)"
     echo "autologin:             $([[ -f $AUTOLOGIN_CONF ]] && sed -n 's/^User=//p' "$AUTOLOGIN_CONF" || echo off)"
     echo "login screen still:    $([[ -f $STILL ]] && echo "$STILL" || echo missing)"
+    if [[ -f $AUTOLOGIN_CONF && $(lockrc Daemon LockOnStart) != true ]]; then
+      echo "WARNING: autologin is on but the lock on login is off: boot opens an unlocked desktop"
+    fi
     ;;
   *)
     sed -n '2,18s/^# \{0,1\}//p' "$self"

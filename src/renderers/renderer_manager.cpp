@@ -398,6 +398,12 @@ bool RendererManager::safeMode(const QString &output) const {
   return entry && entry->safeMode;
 }
 
+bool RendererManager::showsWallpaper(const QString &output) const {
+  const Entry *entry = byOutput_.value(sourceFor(output), nullptr);
+  return entry && entry->renderer && entry->rendererReady && !entry->safeMode &&
+         !entry->renderer->isFallback();
+}
+
 QJsonObject RendererManager::status() const {
   QJsonArray outputs;
   int totalCrashes = 0;
@@ -624,12 +630,11 @@ QString RendererManager::pauseReasonFor(const QString &output, bool game) const 
   if (hidden == QStringLiteral("screen-off")) return hidden;
   if (locked_ && !lockShowsWallpaper_) return QStringLiteral("locked");
   if (userPaused_) return QStringLiteral("user");
-  // The lock screen is on top of every window and game.
-  if (locked_) return {};
   // A running game pauses every output: Steam process detection cannot say
   // which screen the game is on.
   if (game) return QStringLiteral("game");
-  return hidden;
+  // The lock screen is on top of every window.
+  return locked_ ? QString() : hidden;
 }
 
 void RendererManager::setPauseRules(bool userPaused, bool onFullscreen,
