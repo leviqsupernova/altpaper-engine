@@ -26,6 +26,7 @@ rename() {
       -e 's/anis-star/altpaper/g' \
       -e 's/AnisStarlight/AltpaperStarlight/g' \
       -e 's/Anis Starlight/Altpaper Starlight/g' \
+      -e 's/"ANIS"/"ALTP"/g' \
       -e 's/ANISPAPER/ALTPAPER/g' \
       -e 's/anispaper/altpaper/g' \
       -e 's/AnisPaper Frame/Altpaper Engine Frame/g' \
@@ -35,7 +36,7 @@ rename() {
       -e 's#@UPSTREAM@#NixaXI/AnisPaper#g' \
       -e 's#@COPYRIGHT@#FileCopyrightText: AnisPaper#g' "$@"
 }
-PATTERN='anis-?paper|anis-star|AnisStar|Anis Starlight'
+PATTERN='anis-?paper|anis-star|AnisStar|Anis Starlight|"ANIS"'
 
 if [[ "${1:-}" == --check ]]; then
   ! git grep -n -I -i -E "$PATTERN" -- . "${SKIP[@]}" | grep -v -E 'NixaXI/AnisPaper|FileCopyrightText: AnisPaper'

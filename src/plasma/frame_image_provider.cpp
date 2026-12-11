@@ -203,7 +203,7 @@ QImage FrameImageProvider::readFrame(const QString &output, quint64 expectedFram
     if (!cached.mapping && !mapBridge()) return {};
     const MappedRegion &region = *cached.mapping;
     const auto *header = static_cast<const FrameHeader *>(region.data);
-    if (std::memcmp(header->magic, "ANIS", 4) != 0 ||
+    if (std::memcmp(header->magic, "ALTP", 4) != 0 ||
         header->width == 0 || header->height == 0 ||
         header->width > kMaxWidth || header->height > kMaxHeight ||
         header->stride < header->width * 4U) {
@@ -238,7 +238,7 @@ QImage FrameImageProvider::readFrame(const QString &output, quint64 expectedFram
                 QImage::Format_RGBA8888_Premultiplied);
     const QImage copy = view.copy();
     const quint64 after = loadFrameNo(header);
-    if (before == after && std::memcmp(header->magic, "ANIS", 4) == 0) {
+    if (before == after && std::memcmp(header->magic, "ALTP", 4) == 0) {
       if (actualFrame) *actualFrame = after;
       return copy;
     }
