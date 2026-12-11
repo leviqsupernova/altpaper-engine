@@ -48,6 +48,7 @@ fi
 mount -t tmpfs none /etc/sddm.conf.d
 mount -t tmpfs none /usr/share/sddm/themes
 mount -t tmpfs none /var/lib
+mount -t tmpfs none /etc/pam.d
 theme=/usr/share/sddm/themes/breeze
 mkdir "$theme"
 printf '[Theme]\nCurrent=breeze\n' > /etc/sddm.conf.d/kde_settings.conf
@@ -61,11 +62,15 @@ grep -qx 'background=/var/lib/anispaper/wallpaper-still.png' "$theme/theme.conf.
   fail "theme background not pointed at the still: $(cat "$theme/theme.conf.user")"
 grep -qx 'showClock=true' "$theme/theme.conf.user" || fail "other theme keys lost"
 grep -qx 'User=root' /etc/sddm.conf.d/zz-anispaper-autologin.conf || fail "no autologin"
+grep -qx -- '-auth      optional    pam_gnome_keyring.so' /etc/pam.d/kde ||
+  fail "lock screen PAM does not unlock the keyring"
+grep -q 'include *system-local-login' /etc/pam.d/kde || fail "lock screen PAM lost its auth stack"
 root enable yes  # twice is the same as once
 [[ $(grep -c '^background=' "$theme/theme.conf.user") == 1 ]] || fail "duplicate background keys"
 [[ $(grep -c '^\[General\]' "$theme/theme.conf.user") == 1 ]] || fail "duplicate [General]"
 root enable no
 [[ ! -e /etc/sddm.conf.d/zz-anispaper-autologin.conf ]] || fail "autologin left on"
+[[ ! -e /etc/pam.d/kde ]] || fail "keyring PAM file left without autologin"
 root disable
 [[ $(cat "$theme/theme.conf.user"; echo .) == "$original." ]] || fail "theme.conf.user not restored"
 [[ ! -e $theme/theme.conf.user.anispaper-backup ]] || fail "backup left behind"
@@ -82,4 +87,8 @@ root enable no
 root enable yes  # must not back up its own file
 root disable
 [[ ! -e $theme/theme.conf.user ]] || fail "a theme.conf.user that did not exist was left"
+echo 'auth required pam_deny.so  # mine' > /etc/pam.d/kde
+root enable yes
+root disable
+grep -q '# mine' /etc/pam.d/kde || fail "a hand-made /etc/pam.d/kde was changed"
 echo "login_setup_test: root part OK"

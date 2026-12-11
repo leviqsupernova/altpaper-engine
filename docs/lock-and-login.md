@@ -18,6 +18,7 @@ anispaper-login-setup status
 | `/var/lib/anispaper/` | owned by you; the daemon copies its still here | removed |
 | `<SDDM theme>/theme.conf.user` | `background=/var/lib/anispaper/wallpaper-still.png` | old file restored |
 | `/etc/sddm.conf.d/zz-anispaper-autologin.conf` | `[Autologin] User=<you>` (only with `--autologin`) | removed |
+| `/etc/pam.d/kde` | the lock screen's PAM stack plus `pam_gnome_keyring` (only with `--autologin`; a hand-made file is left alone) | removed |
 
 ## How it behaves
 
@@ -35,8 +36,9 @@ anispaper-login-setup status
   `fallback.jpg`. The password box is never affected.
 - **SDDM** (logout, switch user, boot without autologin) shows the still. SDDM
   runs before your session, so it cannot be live.
-- **Autologin**: KDE Wallet is not unlocked by the login password any more,
-  because no password is typed at login.
+- **Autologin**: no password is typed at login, so the GNOME login keyring is
+  unlocked by the password typed on the lock screen instead (`/etc/pam.d/kde`).
+  It must be the same as your login password. KDE Wallet gets no such unlock.
 
 ## Stuck on a broken lock screen
 

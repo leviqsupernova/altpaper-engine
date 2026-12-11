@@ -24,6 +24,11 @@ readonly LOGIN_DIR='/var/lib/anispaper'
 readonly STILL="$LOGIN_DIR/wallpaper-still.png"
 readonly AUTOLOGIN_CONF='/etc/sddm.conf.d/zz-anispaper-autologin.conf'
 readonly THEME_BACKUP_SUFFIX='.anispaper-backup'
+# With autologin no password is typed at login, so the lock screen's PAM
+# service also hands the password to GNOME Keyring (its auth step unlocks the
+# running daemon's login keyring).  Optional, and skipped if the module is gone.
+readonly PAM_KDE='/etc/pam.d/kde'
+readonly PAM_MARK='# anispaper-login-setup: unlock the login keyring on screen unlock'
 config_home=${XDG_CONFIG_HOME:-$HOME/.config}
 readonly BACKUP="$config_home/anispaper/login-setup.backup"
 
@@ -56,18 +61,29 @@ root_enable() {
   kwriteconfig6 --file "$conf" --group General --key background "$STILL"
   chmod 0644 -- "$conf"  # SDDM runs as its own user
   if [[ $autologin == yes ]]; then
+    if [[ ! -e $PAM_KDE ]] || grep -q -F -- "$PAM_MARK" "$PAM_KDE"; then
+      { cat /usr/lib/pam.d/kde; echo "$PAM_MARK"
+        echo '-auth      optional    pam_gnome_keyring.so'; } |
+        install -m 0644 /dev/stdin "$PAM_KDE"
+    fi
     # No Session=: SDDM then starts the session last used (plasma.desktop
     # names both the Wayland and the X11 session).
     printf '[Autologin]\nUser=%s\n' "$user" |
       install -D -m 0644 /dev/stdin "$AUTOLOGIN_CONF"
   else
     rm -f -- "$AUTOLOGIN_CONF"
+    remove_pam_kde
   fi
+}
+
+remove_pam_kde() {  # only our own file; a hand-made one stays
+  if grep -q -F -- "$PAM_MARK" "$PAM_KDE" 2>/dev/null; then rm -f -- "$PAM_KDE"; fi
 }
 
 root_disable() {
   local conf
   rm -f -- "$AUTOLOGIN_CONF"
+  remove_pam_kde
   # Every theme enable touched, not just the current one: it may have changed.
   for conf in /usr/local/share/sddm/themes/*/theme.conf.user \
               /usr/share/sddm/themes/*/theme.conf.user; do
