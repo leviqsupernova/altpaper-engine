@@ -8,7 +8,7 @@
 #   migrate-from-anispaper.sh cleanup <old manifest>  delete the old files, after a good migrate
 #
 # The old manifest is install_manifest.txt of the build AnisPaper was installed from.
-set -euo pipefail
+set -Eeuo pipefail
 
 OLD=anispaper NEW=altpaper
 die() { printf 'migrate: %s\n' "$*" >&2; exit 1; }
@@ -36,6 +36,8 @@ switch_kwin_script() {
 migrate() {
   [[ -f "$HOME/.local/share/systemd/user/$NEW.service" ]] ||
     die "install the Altpaper Engine build first"
+  # Past this point a failure leaves a half switch; rollback handles any step.
+  trap 'printf "migrate: failed part way; undo with: %q rollback\n" "$0" >&2' ERR
   systemctl --user disable --now "$OLD.service"
   # Copies, so rollback finds the old settings untouched. backups/ belongs to the old install.
   if [[ -d "$HOME/.config/$OLD" && ! -e "$HOME/.config/$NEW" ]]; then
@@ -68,11 +70,12 @@ cleanup() {
   [[ -f "$manifest" ]] || die "no such manifest: $manifest"
   [[ "$(systemctl --user is-active "$NEW.service")" == active ]] ||
     die "$NEW.service is not running; not deleting the old install"
+  # Check every line before deleting any: only the old install's own files.
   while IFS= read -r path || [[ -n "$path" ]]; do
-    # Only the old install's own files under ~/.local, never the new ones.
-    [[ "$path" == "$HOME/.local/"* && "$path" == *anis* ]] || die "unexpected path in manifest: $path"
-    rm -f -- "$path"
+    [[ "$path" == "$(realpath -m -s -- "$path")" && "$path" == "$HOME/.local/"*/* &&
+       "${path#"$HOME"/.local/}" == *[Aa]nis* ]] || die "unexpected path in manifest: $path"
   done <"$manifest"
+  while IFS= read -r path || [[ -n "$path" ]]; do rm -f -- "$path"; done <"$manifest"
   find "$HOME/.local/share/plasma/wallpapers/org.$OLD.frame" "$HOME/.local/share/kwin/scripts/$OLD-fullscreen" \
     "$HOME/.local/libexec/$OLD" -depth -type d -empty -delete 2>/dev/null || true
   systemctl --user daemon-reload
