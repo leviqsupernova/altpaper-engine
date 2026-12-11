@@ -25,6 +25,7 @@
     b.setAttribute("aria-expanded", "false");
     const text = el("span", null, names[index] ?? names[0] ?? "");
     b.append(text, icon("icoDown"));
+    b.disabled = !names.length;
     let menu = null;
     const outside = (e) => { if (!menu.contains(e.target) && !b.contains(e.target)) close(false); };
     const scrolled = (e) => { if (!menu.contains(e.target)) close(false); };
@@ -69,7 +70,7 @@
         e.preventDefault();
         e.stopPropagation();
       };
-      document.body.append(menu);
+      $(".app").append(menu); // under the veil, login, toasts and the offline screen
       // Open below the button, or above it when there is more room there.
       const r = b.getBoundingClientRect();
       const below = innerHeight - r.bottom - 12, above = r.top - 12;
@@ -84,8 +85,9 @@
       addEventListener("scroll", scrolled, true);
       addEventListener("resize", resized);
       b.setAttribute("aria-expanded", "true");
-      // A redraw of the panel removes the button: take its list away with it.
-      const watch = () => { if (menu) b.isConnected ? requestAnimationFrame(watch) : close(false); };
+      // A redraw removes the button, a closed sheet hides it: take the list away too.
+      const shown = () => b.isConnected && b.checkVisibility({ visibilityProperty: true });
+      const watch = () => { if (menu) shown() ? requestAnimationFrame(watch) : close(false); };
       requestAnimationFrame(watch);
       const cur = menu.children[index] || menu.children[0];
       cur?.focus();

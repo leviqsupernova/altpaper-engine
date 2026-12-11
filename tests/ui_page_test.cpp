@@ -658,6 +658,8 @@ int main(int argc, char **argv) {
                     "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}))"));
   PAGE("!document.querySelector('.ddmenu')");
   PAGE("document.querySelector('#optRows .dd[aria-label=H] span').textContent === 'No'");
+  // A combo without options cannot open an empty list.
+  PAGE("document.querySelector('#optRows .dd[aria-label=B]').disabled");
   REQUIRE(waitFor([&] {
     const auto sent = daemon.paramsOf("wallpaper.setProperties");
     return !sent.isEmpty() &&
