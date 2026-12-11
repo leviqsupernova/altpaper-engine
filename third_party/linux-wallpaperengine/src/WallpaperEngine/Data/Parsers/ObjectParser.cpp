@@ -119,8 +119,8 @@ ObjectUniquePtr ObjectParser::parse (const JSON& it, const Project& project) {
 	return parseParticle (it, project, std::move (basedata));
     } else if (textIt != it.end ()) {
 	return parseText (it, project, std::move (basedata));
-    } else if (lightIt != it.end ()) {
-	sLog.error ("Light objects are not supported yet");
+    } else if (lightIt != it.end () && lightIt->is_string ()) {
+	return parseLight (it, project, std::move (basedata));
     } else if (shapeIt != it.end ()) {
 	sLog.error ("VolumeLight objects are not supported yet");
     } else {
@@ -149,6 +149,18 @@ std::vector<int> ObjectParser::parseDependencies (const JSON& it) {
     }
 
     return result;
+}
+
+LightUniquePtr ObjectParser::parseLight (const JSON& it, const Project& project, ObjectData base) {
+    return std::make_unique<Light> (
+	std::move (base),
+	LightData {
+	    .type = it.require<std::string> ("light", "Light must have a type"),
+	    .color = it.color ("color", project.properties, Builders::ColorBuilder::White),
+	    .intensity = it.user ("intensity", project.properties, 1.0f),
+	    .radius = it.user ("radius", project.properties, 1000.0f),
+	}
+    );
 }
 
 SoundUniquePtr ObjectParser::parseSound (const JSON& it, ObjectData base) {

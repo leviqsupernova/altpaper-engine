@@ -868,6 +868,20 @@ int main (int argc, char* argv []) {
         engineArgs.insert (engineArgs.begin () + projectIndex + 3, "5");
     }
 
+    // Debug-only: ANISPAPER_SCENE_RENDER_DEBUG=object=184,skip-effect=5 hands
+    // the engine's --render-debug modes through, one per comma.
+    if (const char* modes = ::getenv ("ANISPAPER_SCENE_RENDER_DEBUG"); modes && *modes) {
+        ::std::string all = modes;
+        for (size_t start = 0; start <= all.size ();) {
+            const size_t end = ::std::min (all.find (',', start), all.size ());
+            if (end > start) {
+                engineArgs.insert (engineArgs.end () - 1, "--render-debug");
+                engineArgs.insert (engineArgs.end () - 1, all.substr (start, end - start));
+            }
+            start = end + 1;
+        }
+    }
+
     ::std::vector<char*> engineArgv;
     for (auto& arg : engineArgs) {
         engineArgv.push_back (arg.data ());

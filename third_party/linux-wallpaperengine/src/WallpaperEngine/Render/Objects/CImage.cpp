@@ -1076,6 +1076,17 @@ void CImage::updateColor4 (bool withOpacity) {
 
 const glm::vec3& CImage::getCompositeColor () const { return this->m_image.color->value->getVec3 (); }
 
+// AnisPaper: the layer's own pass draws its pixels from 0 to its size; place
+// them where Wallpaper Engine has the layer, so lights at scene positions fall
+// on it from the right side and distance.
+std::optional<glm::mat4> CImage::getWorldMatrix () const {
+    const ResolvedTransform transform = this->resolveTransform (this->m_image);
+    glm::mat4 world = glm::translate (glm::mat4 (1.0f), transform.origin);
+    world = glm::rotate (world, transform.angle, glm::vec3 (0.0f, 0.0f, 1.0f));
+    world = glm::scale (world, transform.scale);
+    return glm::translate (world, glm::vec3 (-this->m_size / 2.0f, 0.0f));
+}
+
 glm::vec2 CImage::resolveGeometrySize (float sceneWidth, float sceneHeight, glm::vec3& origin) const {
     glm::vec2 size = this->getSize ();
 
@@ -1096,6 +1107,11 @@ glm::vec2 CImage::resolveGeometrySize (float sceneWidth, float sceneHeight, glm:
     // look right today; compare them with Wallpaper Engine before widening this.
     const Image& image = this->getImage ();
     if (image.model->passthrough && !image.visible->value->getBool () && image.size.x > 0.0f && image.size.y > 0.0f) {
+	size = image.size;
+    }
+    // AnisPaper: a solid layer is the size it says, whatever texture fills it
+    // (an album cover still loading is a 32x32 placeholder).
+    if (image.model->solidlayer && !image.emptySize && image.size.x > 0.0f && image.size.y > 0.0f) {
 	size = image.size;
     }
 

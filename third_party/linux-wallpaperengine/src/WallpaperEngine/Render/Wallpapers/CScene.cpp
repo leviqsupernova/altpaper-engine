@@ -1,4 +1,5 @@
 #include "WallpaperEngine/Render/Objects/CImage.h"
+#include "WallpaperEngine/Render/Objects/CLight.h"
 #include "WallpaperEngine/Render/Objects/CParticle.h"
 #include "WallpaperEngine/Render/Objects/CSound.h"
 #include "WallpaperEngine/Render/Objects/CText.h"
@@ -261,6 +262,16 @@ Render::CObject* CScene::dispatchObjectType (const Object& object) {
 	    }
 
 	    renderObject = new Objects::CParticle (*this, particleData);
+	} else if (object.is<Light> ()) {
+	    // AnisPaper: draws nothing; its scripts (an intensity that follows the
+	    // music) run, and the scene hands it to lit layers.
+	    const Light& light = *object.as<Light> ();
+	    if (light.type == "point" && this->m_lightObjects.size () < 4) {
+		this->m_lightObjects.push_back (&light);
+	    } else if (light.type != "point") {
+		sLog.error ("Light type ", light.type, " is not supported yet, object ", object.id);
+	    }
+	    renderObject = new Objects::CLight (*this, light);
 	} else {
 	    sLog.error ("Unknown object type, creating placeholder, empty object: ", object.id);
 	    // AnisPaper: a group draws nothing, but scripts bound to it still run
@@ -342,6 +353,7 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 
     // run a tick in the javascript logic
     this->getScriptEngine ().tick ();
+    this->updateLights ();
 
     // update main textures for images
     for (const auto& cur : this->m_objectsByRenderOrder) {
@@ -386,6 +398,32 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	if (!cur->isHiddenByParent ()) {
 	    cur->render ();
 	}
+    }
+}
+
+// AnisPaper: each light takes the next of four slots in scene order, a hidden
+// one gives no light.  Lit shaders divide by the squared distance, so the
+// colour is premultiplied by the squared radius: at that distance the light
+// has its own colour times its intensity.
+void CScene::updateLights () {
+    for (int i = 0; i < 4; ++i) {
+	this->m_lights.position[i] = { 0.0f, 100.0f, 0.0f };
+	this->m_lights.colorRadius[i] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    }
+    for (size_t i = 0; i < this->m_lightObjects.size () && i < 4; ++i) {
+	const Light& light = *this->m_lightObjects[i];
+	this->m_lights.position[i] = light.origin->value->getVec3 ();
+	if (light.groupVisible->value->getBool ()) {
+	    this->m_lights.colorRadius[i] = glm::vec4 (
+		light.color->value->getVec3 () * light.intensity->value->getFloat (), light.radius->value->getFloat ()
+	    );
+	}
+    }
+    const glm::vec4* light = this->m_lights.colorRadius;
+    for (int i = 0; i < 3; ++i) {
+	this->m_lights.premultiplied[i] = glm::vec4 (
+	    glm::vec3 (light[i]) * light[i].w * light[i].w, light[3][i] * light[3].w * light[3].w
+	);
     }
 }
 
