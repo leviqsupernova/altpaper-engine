@@ -148,6 +148,21 @@ public:
     ~Sound () override = default;
 };
 
+/** Altpaper Engine: a light ("light": "point" and the like) that lit image layers read. */
+struct LightData {
+    std::string type;
+    UserSettingUniquePtr color;
+    UserSettingUniquePtr intensity;
+    UserSettingUniquePtr radius;
+};
+
+class Light : public Object, public LightData {
+public:
+    explicit Light (ObjectData data, LightData lightData) noexcept :
+	Object (std::move (data)), LightData (std::move (lightData)) { };
+    ~Light () override = default;
+};
+
 /**
  * Particle control points for forces and positions
  */

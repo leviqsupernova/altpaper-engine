@@ -1,8 +1,15 @@
 #pragma once
 
+#include <atomic>
+
 #include <glm/vec2.hpp>
 
 namespace WallpaperEngine::Input {
+// Altpaper Engine: the cursor over the picture as the daemon forwards it, 0..1 from
+// the top-left; negative until the first one.  Replaces the hidden window's.
+inline std::atomic<double> g_forwardedX { -1.0 };
+inline std::atomic<double> g_forwardedY { -1.0 };
+
 enum MouseClickStatus : int { Released = 0, Clicked = 1 };
 
 /**

@@ -2,6 +2,9 @@
 #include "EngineObject.h"
 #include "ScriptEngine.h"
 #include "WallpaperEngine/Logging/Log.h"
+#include "WallpaperEngine/Render/Wallpapers/CScene.h"
+#include "WallpaperEngine/Audio/AudioContext.h"
+#include "WallpaperEngine/Audio/Drivers/Recorders/PlaybackRecorder.h"
 
 #include <ranges>
 
@@ -30,6 +33,48 @@ JSValue engine_get_runtime (JSContext* ctx, JSValueConst this_val, int argc, JSV
 
 JSValue engine_get_daytime (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     return JS_NewFloat64 (ctx, g_Daytime);
+}
+
+// Altpaper Engine: engine.registerAudioBuffers.  The returned object is a live view:
+// each read of left, right or average copies the spectrum of this frame.  The
+// recorder mixes both channels, so all three carry the same values.
+static JSValue engine_audio_buffer_get (
+    JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic, JSValueConst* func_data
+) {
+    const auto it = engineInstances.find (magic);
+    int resolution = 16;
+    JS_ToInt32 (ctx, &resolution, func_data[0]);
+    JSValue array = JS_NewArray (ctx);
+    if (it == engineInstances.end ()) {
+	return array;
+    }
+    const auto& recorder = it->second.getScene ().getAudioContext ().getRecorder ();
+    const float* values = resolution >= 64 ? recorder.audio64 : resolution >= 32 ? recorder.audio32 : recorder.audio16;
+    const int count = resolution >= 64 ? 64 : resolution >= 32 ? 32 : 16;
+    for (int i = 0; i < count; ++i) {
+	JS_SetPropertyUint32 (ctx, array, i, JS_NewFloat64 (ctx, values[i]));
+    }
+    return array;
+}
+
+static JSValue engine_register_audio_buffers (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic) {
+    int resolution = 16;
+    if (argc >= 1) {
+	JS_ToInt32 (ctx, &resolution, argv[0]);
+    }
+    resolution = resolution >= 64 ? 64 : resolution >= 32 ? 32 : 16;
+    JSValue buffers = JS_NewObject (ctx);
+    JSValue data[] = { JS_NewInt32 (ctx, resolution) };
+    for (const char* name : { "left", "right", "average" }) {
+	const JSAtom atom = JS_NewAtom (ctx, name);
+	JS_DefinePropertyGetSet (
+	    ctx, buffers, atom, JS_NewCFunctionData (ctx, engine_audio_buffer_get, 0, magic, 1, data), JS_UNDEFINED,
+	    JS_PROP_ENUMERABLE
+	);
+	JS_FreeAtom (ctx, atom);
+    }
+    JS_DefinePropertyValueStr (ctx, buffers, "resolution", JS_NewInt32 (ctx, resolution), JS_PROP_ENUMERABLE);
+    return buffers;
 }
 
 JSValue engine_stop_interval (
@@ -187,6 +232,14 @@ EngineObject::EngineObject (ScriptEngine& engine, Render::Wallpapers::CScene& sc
 	this->m_engine.getContext (), this->m_instance, "setTimeout",
 	JS_NewCFunctionMagic (
 	    this->m_engine.getContext (), engine_set_timeout, "setTimeout", 2, JS_CFUNC_generic_magic, this->m_instanceId
+	),
+	JS_PROP_ENUMERABLE
+    );
+    JS_DefinePropertyValueStr (
+	this->m_engine.getContext (), this->m_instance, "registerAudioBuffers",
+	JS_NewCFunctionMagic (
+	    this->m_engine.getContext (), engine_register_audio_buffers, "registerAudioBuffers", 1,
+	    JS_CFUNC_generic_magic, this->m_instanceId
 	),
 	JS_PROP_ENUMERABLE
     );

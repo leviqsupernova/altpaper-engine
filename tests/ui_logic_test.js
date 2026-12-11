@@ -90,6 +90,11 @@ const centre = L.place(frame, [200, 100], { fit: "centre", ox: 0, oy: 0 }, 0.25)
 assert.deepEqual([centre.w, centre.h], [50, 25]);
 const stretch = L.place(frame, [200, 100], { fit: "stretch", ox: 0, oy: 0 }, 1);
 assert.deepEqual([stretch.w, stretch.h, stretch.sx], [100, 100, false]);
+// Zoom makes a picture that fits exactly movable; junk zoom is 1, over 4 is 4.
+const zoomed = L.place(frame, [100, 100], { fit: "fill", ox: -1, oy: 0, zoom: 2 }, 1);
+assert.deepEqual([zoomed.w, zoomed.x, zoomed.y, zoomed.sx, zoomed.sy], [200, 0, -50, true, true]);
+assert.equal(L.place(frame, [100, 100], { fit: "fill", zoom: "x" }, 1).w, 100);
+assert.equal(L.place(frame, [100, 100], { fit: "fill", zoom: 9 }, 1).w, 400);
 
 // A web page has no size of its own: it is drawn at the largest frame it feeds,
 // shrunk into 3840x2160, so placement moves it only where a frame differs.

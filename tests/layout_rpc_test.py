@@ -2,6 +2,10 @@
 """layout.get/set and the state file, against a disposable daemon. No GPU needed."""
 import json, os, shutil, socket, subprocess, sys, tempfile, time
 
+# zoom, mirror and colour at rest: every placement carries them
+REST = {"zoom": 1, "flip": False, "brightness": 0, "contrast": 0, "saturation": 0}
+
+
 daemon = sys.argv[1]
 root = tempfile.mkdtemp(prefix="altpaper-layout-", dir="/tmp")
 runtime, config = root + "/runtime", root + "/config"
@@ -46,10 +50,10 @@ try:
     layout = call("layout.get")["result"]
     assert layout["mode"] == "separate", layout
     assert layout["outputs"][1] == {"name": "LAYOUT-B", "x": 2560, "y": 0, "width": 1920, "height": 1080, "scale": 1}, layout
-    assert layout["placement"]["LAYOUT-A"] == {"fit": "fill", "ox": 0, "oy": 0}, layout
+    assert layout["placement"]["LAYOUT-A"] == {"fit": "fill", "ox": 0, "oy": 0, **REST}, layout
 
     layout = call("layout.set", {"mode": "span", "placement": {"span": {"fit": "fit", "ox": -1}}})["result"]
-    assert layout["mode"] == "span" and layout["placement"]["span"] == {"fit": "fit", "ox": -1, "oy": 0}, layout
+    assert layout["mode"] == "span" and layout["placement"]["span"] == {"fit": "fit", "ox": -1, "oy": 0, **REST}, layout
     assert views()["LAYOUT-B"]["source"] == "*" and views()["LAYOUT-B"]["frame"] == [-2560, 0, 4480, 1440], views()
     for bad in ({"mode": "tile"}, {"placement": {"span": {"fit": "cover"}}}, {"placement": {"span": {"oy": 2}}}, {"speed": 1}):
         assert call("layout.set", bad)["error"]["code"] == -32602, bad
@@ -68,7 +72,7 @@ try:
 
     call = start()
     layout = call("layout.get")["result"]
-    assert layout["mode"] == "span" and layout["placement"]["span"] == {"fit": "stretch", "ox": -1, "oy": 0}, layout
+    assert layout["mode"] == "span" and layout["placement"]["span"] == {"fit": "stretch", "ox": -1, "oy": 0, **REST}, layout
     stop()
     print("layout_rpc: ok")
 finally:

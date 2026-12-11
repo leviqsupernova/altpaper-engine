@@ -48,6 +48,7 @@ public:
     [[nodiscard]] const glm::vec3& getColor () const override;
     [[nodiscard]] const glm::vec4& getColor4 () const override;
     [[nodiscard]] const glm::vec3& getCompositeColor () const override;
+    [[nodiscard]] std::optional<glm::mat4> getWorldMatrix () const override;
 
     /**
      * Performs a ping-pong on the available framebuffers to be able to continue rendering things to them

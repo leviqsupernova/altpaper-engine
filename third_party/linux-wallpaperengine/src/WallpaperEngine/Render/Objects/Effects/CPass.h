@@ -199,6 +199,11 @@ private:
 
     std::shared_ptr<const CFBO> m_drawTo = nullptr;
     bool m_reportedSkip = false;
+    bool m_lit = false;          // Altpaper Engine: the shader reads scene lights
+    glm::mat4 m_litWorld = glm::mat4 (1.0f);
+    glm::mat4 m_litViewProjection = glm::mat4 (1.0f);
+    const glm::mat4* m_baseModelMatrix = nullptr;          // as the layer set them
+    const glm::mat4* m_baseViewProjectionMatrix = nullptr;
     std::shared_ptr<const TextureProvider> m_input = nullptr;
     std::shared_ptr<const TextureProvider> m_previousInput = nullptr;
     glm::vec4 m_texture0Resolution = {};

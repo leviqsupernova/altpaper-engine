@@ -303,11 +303,10 @@ void TextureParser::parseAnimations (Texture& header, const BinaryReader& file) 
 }
 
 uint32_t TextureParser::parseTextureFlags (uint32_t value) {
-    if (value < TextureFlags_All) {
-	return value;
-    }
-
-    sLog.exception ("unknown texture flags: ", value);
+    // Altpaper Engine: newer Wallpaper Engine versions set bits this engine does not
+    // know (0x700000 on Melodica's masks); they are hints, so drop them rather
+    // than lose the texture.
+    return value & TextureFlags_All;
 }
 
 FIF TextureParser::parseFIF (uint32_t value) {

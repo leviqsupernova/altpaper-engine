@@ -1,4 +1,6 @@
 #pragma once
+
+#include <optional>
 #include "WallpaperEngine/Render/CObject.h"
 #include "WallpaperEngine/Render/FBOProvider.h"
 #include "WallpaperEngine/Render/Objects/Effects/CPass.h"
@@ -28,6 +30,8 @@ public:
     [[nodiscard]] virtual const glm::vec3& getColor () const = 0;
     [[nodiscard]] virtual const glm::vec4& getColor4 () const = 0;
     [[nodiscard]] virtual const glm::vec3& getCompositeColor () const = 0;
+    /** Altpaper Engine: from the layer's own pixels to scene space, for lit shaders; none if unknown. */
+    [[nodiscard]] virtual std::optional<glm::mat4> getWorldMatrix () const { return std::nullopt; }
 
 protected:
     void detectTexture ();

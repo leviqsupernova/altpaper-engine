@@ -603,6 +603,13 @@ void IsolatedRenderer::sendCommand(const QString &command) {
   sendJson({{QStringLiteral("command"), command}});
 }
 
+void IsolatedRenderer::setPointer(const QPointF &where) {
+  if (!running_ || spec_.type == QStringLiteral("video")) return;
+  sendJson({{QStringLiteral("command"), QStringLiteral("pointer")},
+            {QStringLiteral("x"), where.x()},
+            {QStringLiteral("y"), where.y()}});
+}
+
 void IsolatedRenderer::sendJson(const QJsonObject &message) {
   if (process_.state() == QProcess::NotRunning) {
     return;

@@ -11,6 +11,7 @@
 #include <QGuiApplication>
 #include <QImageReader>
 #include <QJsonDocument>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPointer>
 #include <QPixmap>
@@ -837,6 +838,27 @@ void WebRenderer::settleSize(const QRect &page) {
 
 void WebRenderer::startZeroCopy(std::function<void()> announce) {
   announce_ = std::move(announce);
+}
+
+void WebRenderer::setPointer(const QPointF &where) {
+  QWidget *target = view_ ? view_->focusProxy() : nullptr;
+  if (!target || !running_ || paused_) return;
+  const QPointF at(where.x() * target->width(), where.y() * target->height());
+  const auto send = [target, at](QEvent::Type type, Qt::MouseButton button) {
+    QMouseEvent event(type, at, at, at, button, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(target, &event);
+  };
+  // Desktop clicks stay with the icons above the wallpaper.  A page gets one
+  // click where the cursor first arrives: what one click on the desktop does
+  // in Wallpaper Engine (Snow's Fluid Simulation splashes only after one).
+  if (!clicked_) {
+    clicked_ = true;
+    send(QEvent::MouseMove, Qt::NoButton);
+    send(QEvent::MouseButtonPress, Qt::LeftButton);
+    send(QEvent::MouseButtonRelease, Qt::LeftButton);
+    return;
+  }
+  send(QEvent::MouseMove, Qt::NoButton);
 }
 
 // Chromium composites into the view's own framebuffer.  Watching that tells

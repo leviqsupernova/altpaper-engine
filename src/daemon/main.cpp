@@ -739,8 +739,9 @@ class Watcher : public QObject {
 // zwlr_foreign_toplevel_management nor org_kde_plasma_window_management reach
 // non-plasmashell clients, and /KWin's queryWindowInfo is interactive), so the
 // only supported path is a script running inside the compositor that calls us
-// back.  The surface is deliberately minimal: output names only -- no window
-// titles, no geometry, nothing that could identify what the user is running.
+// back.  The surface is deliberately minimal: output names and the cursor
+// position -- no window titles, no geometry, nothing that could identify what
+// the user is running.
 class GamingDbusAdaptor : public QObject {
   Q_OBJECT
   Q_CLASSINFO("D-Bus Interface", "org.altpaper.Gaming")
@@ -779,6 +780,12 @@ class GamingDbusAdaptor : public QObject {
   }
   void setMaximizedOutputs(const QVariantList &outputs) {
     setMaximizedOutputs(stringsIn(outputs));
+  }
+
+  // The cursor is over `output`, at x and y from its top-left (0..1), so
+  // wallpapers that follow the mouse see it.
+  void pointerAt(const QString &output, double x, double y) {
+    if (renderers_) renderers_->pointerAt(output, QPointF(x, y));
   }
 
  private:

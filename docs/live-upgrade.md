@@ -58,7 +58,7 @@ restarted. `altpaper.service` needs no `enable`: the unit stays at
 ### 2. The KWin script
 
 `altpaper-fullscreen` reports fullscreen and maximized windows so wallpapers can
-pause. `cmake --install` copies it to `~/.local/share/kwin/scripts/` but does not
+pause, and the cursor so wallpapers can follow the mouse. `cmake --install` copies it to `~/.local/share/kwin/scripts/` but does not
 enable it, and neither does the daemon. Check, after the daemon is up:
 
 ```sh

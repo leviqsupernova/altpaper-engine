@@ -11,6 +11,8 @@
 #include <QString>
 
 #include <algorithm>
+#include <optional>
+#include <utility>
 
 namespace altpaper {
 
@@ -32,10 +34,24 @@ struct Placement {
   QString fit = QStringLiteral("fill");
   double ox = 0.0;  // -1 left edge, 0 centred, 1 right edge
   double oy = 0.0;
+  double zoom = 1.0;  // Wallpaper Engine's alignmentz: the picture grows from its place
+  bool flip = false;  // mirrored left to right (alignmentfliph)
+  // Wallpaper Engine's colour options (wec_brs, wec_con, wec_sat): -1..1, 0 unchanged.
+  double brightness = 0.0;
+  double contrast = 0.0;
+  double saturation = 0.0;
+
+  static constexpr double kMinZoom = 1.0;
+  static constexpr double kMaxZoom = 4.0;
 
   bool operator==(const Placement &) const = default;
 
-  QJsonObject toJson() const { return {{"fit", fit}, {"ox", ox}, {"oy", oy}}; }
+  QJsonObject toJson() const {
+    return {{"fit", fit},           {"ox", ox},
+            {"oy", oy},             {"zoom", zoom},
+            {"flip", flip},         {"brightness", brightness},
+            {"contrast", contrast}, {"saturation", saturation}};
+  }
 
   // Keeps `fallback` for anything missing or invalid.
   static Placement fromJson(const QJsonObject &json, Placement fallback) {
@@ -43,6 +59,12 @@ struct Placement {
     if (validFit(fit)) fallback.fit = fit;
     fallback.ox = std::clamp(json.value("ox").toDouble(fallback.ox), -1.0, 1.0);
     fallback.oy = std::clamp(json.value("oy").toDouble(fallback.oy), -1.0, 1.0);
+    fallback.zoom = std::clamp(json.value("zoom").toDouble(fallback.zoom), kMinZoom, kMaxZoom);
+    fallback.flip = json.value("flip").toBool(fallback.flip);
+    for (auto [key, value] : {std::pair{"brightness", &fallback.brightness},
+                              std::pair{"contrast", &fallback.contrast},
+                              std::pair{"saturation", &fallback.saturation}})
+      *value = std::clamp(json.value(key).toDouble(*value), -1.0, 1.0);
     return fallback;
   }
 };
@@ -60,9 +82,22 @@ inline QRectF placeRect(const QRectF &frame, const QSizeF &picture, const Placem
                                             ? Qt::KeepAspectRatio
                                             : Qt::KeepAspectRatioByExpanding);
   }
+  size *= p.zoom;
   return QRectF(QPointF(frame.x() + (frame.width() - size.width()) * (0.5 + p.ox / 2),
                         frame.y() + (frame.height() - size.height()) * (0.5 + p.oy / 2)),
                 size);
+}
+
+// Where `point` (a screen pixel) lands on the placed picture, 0..1 from its
+// top-left as the renderer draws it; nullopt on the border around it.
+inline std::optional<QPointF> pointOnPicture(const QRectF &frame, const QSizeF &picture,
+                                             const Placement &p, const QPointF &point) {
+  const QRectF rect = placeRect(frame, picture, p);
+  if (rect.isEmpty()) return std::nullopt;
+  QPointF at((point.x() - rect.x()) / rect.width(), (point.y() - rect.y()) / rect.height());
+  if (p.flip) at.setX(1.0 - at.x());
+  if (at.x() < 0.0 || at.x() > 1.0 || at.y() < 0.0 || at.y() > 1.0) return std::nullopt;
+  return at;
 }
 
 // What one screen shows.  Physical pixels.

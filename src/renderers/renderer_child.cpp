@@ -192,6 +192,10 @@ class ChildProtocol final : public QObject {
         if (!renderer_->setProperties(next, changed)) {
           publish({{QStringLiteral("event"), QStringLiteral("restart-needed")}});
         }
+      } else if (command == QStringLiteral("pointer")) {
+        const auto object = document.object();
+        renderer_->setPointer(QPointF(qBound(0.0, object.value(QStringLiteral("x")).toDouble(), 1.0),
+                                      qBound(0.0, object.value(QStringLiteral("y")).toDouble(), 1.0)));
       } else if (command == QStringLiteral("stop")) {
         renderer_->stop();
         QCoreApplication::quit();

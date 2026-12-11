@@ -274,9 +274,8 @@ CPass::resolveTextureAnimationState (const std::shared_ptr<const TextureProvider
 	return state;
     }
 
-    double currentRenderTime = fmod (
-	static_cast<double> (this->getContext ().getDriver ().getRenderTime ()), this->m_renderable.getAnimationTime ()
-    );
+    // Altpaper Engine: the scene clock, so the speed setting reaches sprite sheets too.
+    double currentRenderTime = fmod (static_cast<double> (g_Time), this->m_renderable.getAnimationTime ());
 
     for (const auto& frameCur : texture->getFrames ()) {
 	currentRenderTime -= frameCur->frametime;
@@ -399,13 +398,13 @@ void CPass::setupRenderUniforms () {
 		break;
 	    // TODO: THESE MIGHT NEED SPECIAL TREATMENT? IDK ONLY SUPPORT 1 FOR NOW
 	    case Vector4:
-		glUniform4fv (value->id, 1, glm::value_ptr (*static_cast<const glm::vec4*> (value->value)));
+		glUniform4fv (value->id, value->count, glm::value_ptr (*static_cast<const glm::vec4*> (value->value)));
 		break;
 	    case Vector3:
-		glUniform3fv (value->id, 1, glm::value_ptr (*static_cast<const glm::vec3*> (value->value)));
+		glUniform3fv (value->id, value->count, glm::value_ptr (*static_cast<const glm::vec3*> (value->value)));
 		break;
 	    case Vector2:
-		glUniform2fv (value->id, 1, glm::value_ptr (*static_cast<const glm::vec2*> (value->value)));
+		glUniform2fv (value->id, value->count, glm::value_ptr (*static_cast<const glm::vec2*> (value->value)));
 		break;
 	    case Matrix4:
 		glUniformMatrix4fv (
@@ -525,6 +524,18 @@ void CPass::render () {
 
     this->setupRenderFramebuffer ();
     this->setupRenderTexture ();
+    // Altpaper Engine: lit shaders compare scene positions with g_ModelMatrix's
+    // output, then place it with g_ViewProjectionMatrix: give them the scene
+    // position, and a view-projection that still lands where the layer drew.
+    if (this->m_lit && this->m_baseModelMatrix && this->m_baseViewProjectionMatrix) {
+	if (const auto world = this->m_renderable.getWorldMatrix ()) {
+	    this->m_litWorld = *world;
+	    this->m_litViewProjection
+		= *this->m_baseViewProjectionMatrix * *this->m_baseModelMatrix * glm::inverse (*world);
+	    this->m_modelMatrix = &this->m_litWorld;
+	    this->m_viewProjectionMatrix = &this->m_litViewProjection;
+	}
+    }
     this->setupRenderUniforms ();
     this->setupRenderReferenceUniforms ();
     this->setupRenderAttributes ();
@@ -552,9 +563,11 @@ void CPass::setModelViewProjectionMatrixInverse (const glm::mat4* projection) {
     this->m_modelViewProjectionMatrixInverse = projection;
 }
 
-void CPass::setModelMatrix (const glm::mat4* model) { this->m_modelMatrix = model; }
+void CPass::setModelMatrix (const glm::mat4* model) { this->m_modelMatrix = this->m_baseModelMatrix = model; }
 
-void CPass::setViewProjectionMatrix (const glm::mat4* viewProjection) { this->m_viewProjectionMatrix = viewProjection; }
+void CPass::setViewProjectionMatrix (const glm::mat4* viewProjection) {
+    this->m_viewProjectionMatrix = this->m_baseViewProjectionMatrix = viewProjection;
+}
 
 void CPass::setBlendingMode (BlendingMode blendingmode) { this->m_blendingmode = blendingmode; }
 
@@ -919,6 +932,11 @@ void CPass::setupUniforms () {
     // lighting variables
     this->addUniform ("g_LightAmbientColor", sceneData.colors.ambient->value->getVec3 ());
     this->addUniform ("g_LightSkylightColor", sceneData.colors.skylight->value->getVec3 ());
+    const auto& lights = scene.getLights ();
+    this->addUniform ("g_LightsPosition", UniformType::Vector3, lights.position, 4);
+    this->addUniform ("g_LightsColorRadius", UniformType::Vector4, lights.colorRadius, 4);
+    this->addUniform ("g_LightsColorPremultiplied", UniformType::Vector4, lights.premultiplied, 3);
+    this->m_lit = glGetUniformLocation (this->m_programID, "g_LightsPosition") != -1;
     // register variables like brightness and alpha with some default value
     this->addUniform ("g_Brightness", renderable.getBrightness ());
     this->addUniform ("g_UserAlpha", renderable.getUserAlpha ());

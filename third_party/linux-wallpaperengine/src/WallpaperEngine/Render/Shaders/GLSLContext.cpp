@@ -148,7 +148,12 @@ std::string narrowVec4Varyings (std::string source) {
     }
 
     for (const auto& name : names) {
-	source = std::regex_replace (source, std::regex ("\\b" + name + R"(\b(?!\s*[.;\w]))"), name + ".xy");
+	// a use may end a statement (`x * v_Size;`): narrow it, then put the
+	// declaration back as it was
+	source = std::regex_replace (source, std::regex ("\\b" + name + R"(\b(?!\s*[.\w]))"), name + ".xy");
+	source = std::regex_replace (
+	    source, std::regex (R"(\bvarying\s+vec4\s+)" + name + R"(\.xy\s*;)"), "varying vec4 " + name + ";"
+	);
     }
 
     return source;

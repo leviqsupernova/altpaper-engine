@@ -1,4 +1,5 @@
 #include "WallpaperEngine/Render/Objects/CImage.h"
+#include "WallpaperEngine/Render/Objects/CLight.h"
 #include "WallpaperEngine/Render/Objects/CParticle.h"
 #include "WallpaperEngine/Render/Objects/CSound.h"
 #include "WallpaperEngine/Render/Objects/CText.h"
@@ -54,15 +55,20 @@ CScene::CScene (
 	    }
 
 	    const glm::vec3 origin = image->origin->value->getVec3 ();
-	    const glm::vec2 halfSize = image->size / 2.0f;
+	    glm::vec2 halfSize = image->size / 2.0f;
+	    if (image->scale && image->scale->value) {
+		halfSize *= glm::abs (glm::vec2 (image->scale->value->getVec3 ()));
+	    }
 
-	    maxExtent.x = glm::max (maxExtent.x, glm::abs (origin.x) + halfSize.x);
-	    maxExtent.y = glm::max (maxExtent.y, glm::abs (origin.y) + halfSize.y);
+	    // Altpaper Engine: scene space runs from 0 to the projection size (an image
+	    // at 960,540 of 1920x1080 fills it), so the far edge is the size.
+	    maxExtent.x = glm::max (maxExtent.x, origin.x + halfSize.x);
+	    maxExtent.y = glm::max (maxExtent.y, origin.y + halfSize.y);
 	}
 
 	if (maxExtent.x > 0.0f && maxExtent.y > 0.0f) {
-	    width = maxExtent.x * 2.0f;
-	    height = maxExtent.y * 2.0f;
+	    width = maxExtent.x;
+	    height = maxExtent.y;
 	} else {
 	    width = this->getContext ().getOutput ().getFullWidth ();
 	    height = this->getContext ().getOutput ().getFullHeight ();
@@ -256,6 +262,16 @@ Render::CObject* CScene::dispatchObjectType (const Object& object) {
 	    }
 
 	    renderObject = new Objects::CParticle (*this, particleData);
+	} else if (object.is<Light> ()) {
+	    // Altpaper Engine: draws nothing; its scripts (an intensity that follows the
+	    // music) run, and the scene hands it to lit layers.
+	    const Light& light = *object.as<Light> ();
+	    if (light.type == "point" && this->m_lightObjects.size () < 4) {
+		this->m_lightObjects.push_back (&light);
+	    } else if (light.type != "point") {
+		sLog.error ("Light type ", light.type, " is not supported yet, object ", object.id);
+	    }
+	    renderObject = new Objects::CLight (*this, light);
 	} else {
 	    sLog.error ("Unknown object type, creating placeholder, empty object: ", object.id);
 	    // Altpaper Engine: a group draws nothing, but scripts bound to it still run
@@ -337,6 +353,7 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 
     // run a tick in the javascript logic
     this->getScriptEngine ().tick ();
+    this->updateLights ();
 
     // update main textures for images
     for (const auto& cur : this->m_objectsByRenderOrder) {
@@ -384,6 +401,32 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
     }
 }
 
+// Altpaper Engine: each light takes the next of four slots in scene order, a hidden
+// one gives no light.  Lit shaders divide by the squared distance, so the
+// colour is premultiplied by the squared radius: at that distance the light
+// has its own colour times its intensity.
+void CScene::updateLights () {
+    for (int i = 0; i < 4; ++i) {
+	this->m_lights.position[i] = { 0.0f, 100.0f, 0.0f };
+	this->m_lights.colorRadius[i] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    }
+    for (size_t i = 0; i < this->m_lightObjects.size () && i < 4; ++i) {
+	const Light& light = *this->m_lightObjects[i];
+	this->m_lights.position[i] = light.origin->value->getVec3 ();
+	if (light.groupVisible->value->getBool ()) {
+	    this->m_lights.colorRadius[i] = glm::vec4 (
+		light.color->value->getVec3 () * light.intensity->value->getFloat (), light.radius->value->getFloat ()
+	    );
+	}
+    }
+    const glm::vec4* light = this->m_lights.colorRadius;
+    for (int i = 0; i < 3; ++i) {
+	this->m_lights.premultiplied[i] = glm::vec4 (
+	    glm::vec3 (light[i]) * light[i].w * light[i].w, light[3][i] * light[3].w * light[3].w
+	);
+    }
+}
+
 void CScene::updateMouse (const glm::ivec4& viewport) {
     // update virtual mouse position first
     const glm::dvec2 position = this->getContext ().getInputContext ().getMouseInput ().position ();
@@ -396,6 +439,10 @@ void CScene::updateMouse (const glm::ivec4& viewport) {
     // Normalize Y coordinate (OpenGL convention: 0=bottom, 1=top)
     // Particle code expects this convention: 0=bottom results in negative Y (down), 1=top results in positive Y (up)
     double normalizedMouseY = glm::clamp ((position.y - viewport.y) / viewport.w, 0.0, 1.0);
+    if (const double forwardedX = Input::g_forwardedX.load (); forwardedX >= 0.0) {
+	mouseX = forwardedX;
+	normalizedMouseY = 1.0 - Input::g_forwardedY.load ();
+    }
 
     // Account for UV cropping when using fill/fit scaling modes
     // The scene may be rendered larger than viewport and cropped via UVs

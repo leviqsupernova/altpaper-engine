@@ -42,6 +42,14 @@ public:
     const glm::vec2* getMousePositionNormalized () const;
     const glm::vec2* getParallaxDisplacement () const;
 
+    /** Altpaper Engine: what lit layers read, in Wallpaper Engine's layout (four lights). */
+    struct Lights {
+	glm::vec3 position[4];
+	glm::vec4 colorRadius[4];   // colour times intensity, radius
+	glm::vec4 premultiplied[3]; // colour times radius squared; the fourth light in .w
+    };
+    [[nodiscard]] const Lights& getLights () const { return this->m_lights; }
+
     [[nodiscard]] const std::vector<CObject*>& getObjectsByRenderOrder () const;
     [[nodiscard]] const CObject* getObject (int id) const;
 
@@ -55,6 +63,7 @@ private:
     Render::CObject* createObject (const Object& object);
     Render::CObject* dispatchObjectType (const Object& object);
     void addObjectToRenderOrder (const Object& object);
+    void updateLights ();
 
     std::unique_ptr<Scripting::ScriptEngine> m_scriptEngine;
     std::unique_ptr<Camera> m_camera;
@@ -67,6 +76,8 @@ private:
     glm::vec2 m_mousePositionLast = {};
     glm::vec2 m_mousePositionNormalized = {};
     glm::vec2 m_parallaxDisplacement = {};
+    std::vector<const Light*> m_lightObjects = {};
+    Lights m_lights = {};
     std::shared_ptr<const CFBO> _rt_4FrameBuffer = nullptr;
     std::shared_ptr<const CFBO> _rt_8FrameBuffer = nullptr;
     std::shared_ptr<const CFBO> _rt_Bloom = nullptr;
