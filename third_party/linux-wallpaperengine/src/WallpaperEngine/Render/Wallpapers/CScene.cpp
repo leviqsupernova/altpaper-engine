@@ -54,15 +54,20 @@ CScene::CScene (
 	    }
 
 	    const glm::vec3 origin = image->origin->value->getVec3 ();
-	    const glm::vec2 halfSize = image->size / 2.0f;
+	    glm::vec2 halfSize = image->size / 2.0f;
+	    if (image->scale && image->scale->value) {
+		halfSize *= glm::abs (glm::vec2 (image->scale->value->getVec3 ()));
+	    }
 
-	    maxExtent.x = glm::max (maxExtent.x, glm::abs (origin.x) + halfSize.x);
-	    maxExtent.y = glm::max (maxExtent.y, glm::abs (origin.y) + halfSize.y);
+	    // AnisPaper: scene space runs from 0 to the projection size (an image
+	    // at 960,540 of 1920x1080 fills it), so the far edge is the size.
+	    maxExtent.x = glm::max (maxExtent.x, origin.x + halfSize.x);
+	    maxExtent.y = glm::max (maxExtent.y, origin.y + halfSize.y);
 	}
 
 	if (maxExtent.x > 0.0f && maxExtent.y > 0.0f) {
-	    width = maxExtent.x * 2.0f;
-	    height = maxExtent.y * 2.0f;
+	    width = maxExtent.x;
+	    height = maxExtent.y;
 	} else {
 	    width = this->getContext ().getOutput ().getFullWidth ();
 	    height = this->getContext ().getOutput ().getFullHeight ();
