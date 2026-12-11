@@ -38,16 +38,29 @@ migrate() {
     die "install the Altpaper Engine build first"
   # Past this point a failure leaves a half switch; rollback handles any step.
   trap 'printf "migrate: failed part way; undo with: %q rollback\n" "$0" >&2' ERR
-  systemctl --user disable --now "$OLD.service"
-  # Copies, so rollback finds the old settings untouched. backups/ belongs to the old install.
-  if [[ -d "$HOME/.config/$OLD" && ! -e "$HOME/.config/$NEW" ]]; then
-    cp -a -- "$HOME/.config/$OLD" "$HOME/.config/$NEW"
-  fi
+  # Copies, so rollback finds the old files untouched. backups/ belongs to the old install.
+  # Data first, while the old daemon still plays: it is the big part.
   local item
   for item in "$HOME/.local/share/$OLD"/*; do
     [[ -e "$item" && "${item##*/}" != backups ]] || continue
     cp -a -n -- "$item" "$HOME/.local/share/$NEW/"
   done
+  # Settings after the stop: the daemon writes pending state on exit.
+  systemctl --user disable --now "$OLD.service"
+  if [[ -e "$HOME/.config/$NEW" ]]; then
+    printf 'migrate: %s exists, old settings not copied\n' "$HOME/.config/$NEW" >&2
+  elif [[ -d "$HOME/.config/$OLD" ]]; then
+    cp -a -- "$HOME/.config/$OLD" "$HOME/.config/$NEW"
+    # Saved file and folder picks carry this key.
+    [[ ! -f "$HOME/.config/$NEW/wallpaper-properties.json" ]] ||
+      sed -i 's/"anispaperGrant"/"altpaperGrant"/g' "$HOME/.config/$NEW/wallpaper-properties.json"
+  fi
+  # systemctl --user edit overrides, such as a Steam library path.
+  local drop="$HOME/.config/systemd/user/$OLD.service.d"
+  if [[ -d "$drop" && ! -e "$HOME/.config/systemd/user/$NEW.service.d" ]]; then
+    cp -a -- "$drop" "$HOME/.config/systemd/user/$NEW.service.d"
+    sed -i 's/ANISPAPER_/ALTPAPER_/g' "$HOME/.config/systemd/user/$NEW.service.d"/*.conf
+  fi
   switch_kwin_script "$OLD" "$NEW"
   systemctl --user daemon-reload
   systemctl --user enable --now "$NEW.service"
@@ -57,6 +70,8 @@ migrate() {
 }
 
 rollback() {
+  [[ -f "$HOME/.local/share/systemd/user/$OLD.service" ]] ||
+    die "the old install was cleaned up; nothing to roll back to"
   systemctl --user disable --now "$NEW.service" || true
   switch_kwin_script "$NEW" "$OLD"
   systemctl --user enable --now "$OLD.service"
@@ -73,7 +88,8 @@ cleanup() {
   # Check every line before deleting any: only the old install's own files.
   while IFS= read -r path || [[ -n "$path" ]]; do
     [[ "$path" == "$(realpath -m -s -- "$path")" && "$path" == "$HOME/.local/"*/* &&
-       "${path#"$HOME"/.local/}" == *[Aa]nis* ]] || die "unexpected path in manifest: $path"
+       "${path#"$HOME"/.local/}" == *[Aa]nis* &&
+       "${path#"$HOME"/.local/}" != *altpaper* ]] || die "unexpected path in manifest: $path"
   done <"$manifest"
   while IFS= read -r path || [[ -n "$path" ]]; do rm -f -- "$path"; done <"$manifest"
   find "$HOME/.local/share/plasma/wallpapers/org.$OLD.frame" "$HOME/.local/share/kwin/scripts/$OLD-fullscreen" \
