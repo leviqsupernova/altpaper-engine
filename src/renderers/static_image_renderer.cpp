@@ -9,6 +9,8 @@
 #include <QPainter>
 #include <QStandardPaths>
 
+#include <utility>
+
 namespace {
 
 QSize targetSize(int width, int height) {
@@ -154,4 +156,33 @@ QImage StaticImageRenderer::defaultFrame(int width, int height) {
     return fallbackFrame(QStringLiteral("ALTPAPER SAFE MODE"), width, height);
   }
   return coverImage(image, width, height);
+}
+
+QImage StaticImageRenderer::startFrame(QList<altpaper::ScreenView> views, int width,
+                                       int height) {
+  const QString path = QStandardPaths::locate(
+      QStandardPaths::GenericDataLocation, QStringLiteral("altpaper/wallpaper-still.png"),
+      QStandardPaths::LocateFile);
+  const QImage still = path.isEmpty() ? QImage() : QImageReader(path).read();
+  if (still.isNull()) return {};
+  // The frame plugin shows this still, a screen's picture, while there is no
+  // bridge (lock screen at login).  The views place whatever the bridge holds,
+  // so the still goes where each screen looks at the picture, mirrored back:
+  // placed again it lands unchanged, and stays until the first frame.
+  // No layout yet: the picture fills the screen, whose shape is the still's.
+  if (views.isEmpty()) {
+    views.append({QString(), still.size(), QRectF(QPointF(), QSizeF(still.size())), {}});
+  }
+  const QSizeF bridge(qMax(64, width), qMax(64, height));
+  QImage frame(targetSize(width, height), QImage::Format_RGBA8888);
+  frame.fill(Qt::black);
+  QPainter painter(&frame);
+  painter.setRenderHint(QPainter::SmoothPixmapTransform);
+  // Placed for the bridge's size ("centre" depends on it); the frame may be smaller.
+  painter.scale(frame.width() / bridge.width(), frame.height() / bridge.height());
+  for (const altpaper::ScreenView &view : std::as_const(views)) {
+    painter.drawImage(altpaper::screenOnPicture(view, bridge),
+                      view.placement.flip ? still.flipped(Qt::Horizontal) : still);
+  }
+  return frame;
 }

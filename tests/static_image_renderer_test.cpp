@@ -3,6 +3,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QImage>
+#include <QPainter>
 #include <QTemporaryDir>
 
 #include <cstdio>
@@ -89,6 +90,56 @@ int main() {
 
   failures += check(!StaticImageRenderer::defaultFrame(64, 64).isNull(),
                     "default frame available");
+
+  // A new bridge starts with the saved still, put back where each screen looks
+  // at the picture; without a still there is no start frame.
+  qputenv("XDG_DATA_HOME", dir.filePath(QStringLiteral("data")).toUtf8());
+  failures += check(StaticImageRenderer::startFrame({}, 320, 180).isNull(),
+                    "no still: no start frame");
+  QImage still(64, 36, QImage::Format_RGB32);  // red left half, blue right half
+  still.fill(Qt::red);
+  for (int y = 0; y < still.height(); ++y) {
+    for (int x = still.width() / 2; x < still.width(); ++x) still.setPixelColor(x, y, Qt::blue);
+  }
+  failures += check(QDir().mkpath(dir.filePath(QStringLiteral("data/altpaper"))) &&
+                        still.save(dir.filePath(QStringLiteral("data/altpaper/wallpaper-still.png"))),
+                    "still fixture written");
+  // What a screen shows of the bridge picture, as RendererManager::lastFrame()
+  // and the frame plugin compose it.
+  const auto shown = [](const QImage &bridge, const altpaper::ScreenView &view) {
+    QImage screen(view.screen, QImage::Format_RGBA8888);
+    screen.fill(Qt::black);
+    const QImage picture = view.placement.flip ? bridge.flipped(Qt::Horizontal) : bridge;
+    QPainter(&screen).drawImage(
+        altpaper::placeRect(view.frame, QSizeF(picture.size()), view.placement), picture);
+    return screen;
+  };
+  const auto isStill = [](const QImage &screen) {
+    return screen.pixelColor(screen.width() / 4, screen.height() / 2) == QColor(Qt::red) &&
+           screen.pixelColor(screen.width() * 3 / 4, screen.height() / 2) == QColor(Qt::blue) &&
+           screen.pixelColor(2, 2) == QColor(Qt::red) &&
+           screen.pixelColor(screen.width() - 3, screen.height() - 3) == QColor(Qt::blue);
+  };
+  // No layout: the picture fills the screen, whatever the bridge's shape.
+  const altpaper::ScreenView plain{QString(), QSize(320, 180), QRectF(0, 0, 320, 180), {}};
+  failures += check(isStill(shown(StaticImageRenderer::startFrame({}, 320, 180), plain)),
+                    "start frame is the saved still");
+  failures += check(isStill(shown(StaticImageRenderer::startFrame({}, 400, 400), plain)),
+                    "a square bridge still shows the whole still");
+  // Mirrored, zoomed and off centre: placed again, the still lands unchanged.
+  altpaper::ScreenView placed = plain;
+  placed.placement.flip = true;
+  placed.placement.zoom = 2.0;
+  placed.placement.ox = 0.5;
+  failures += check(isStill(shown(StaticImageRenderer::startFrame({placed}, 320, 180), placed)),
+                    "a placed view shows the still unchanged");
+  // A span: every screen that looks at the bridge shows the still.
+  const altpaper::ScreenView left{QStringLiteral("*"), QSize(320, 180), QRectF(0, 0, 640, 180), {}};
+  const altpaper::ScreenView right{QStringLiteral("*"), QSize(320, 180),
+                                   QRectF(-320, 0, 640, 180), {}};
+  const QImage spanStart = StaticImageRenderer::startFrame({left, right}, 640, 180);
+  failures += check(isStill(shown(spanStart, left)) && isStill(shown(spanStart, right)),
+                    "both screens of a span show the still");
 
   // The crash and safe-mode picture of a span over three 2560x1440 screens:
   // the bridge holds 7680x1440, so the picture must keep that shape.

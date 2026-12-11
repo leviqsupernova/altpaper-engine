@@ -33,7 +33,8 @@ altpaper-login-setup status
   to 30 s and never saved.
 - **Fallback**: with no live frames (daemon not up yet at login, crashed,
   wallpaper failed), the plugin shows that still, then the shipped
-  `fallback.jpg`. The password box is never affected.
+  `fallback.jpg`. A wallpaper that is starting shows the still as well, until
+  its first frame. The password box is never affected.
 - **SDDM** (logout, switch user, boot without autologin) shows the still. SDDM
   runs before your session, so it cannot be live.
 - **Autologin**: no password is typed at login, so the GNOME login keyring is

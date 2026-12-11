@@ -198,10 +198,19 @@ if (Entry *existing = byOutput_.value(normalizedOutput, nullptr)) {
   // it would turn a 1920x1080 connector into an incorrect 3840x2160 frame.
   const QSize physicalFrameSize(requestedSpec.width, requestedSpec.height);
   QString bridgeError;
-  if (!bridges_.ensure(normalizedOutput,
-                       StaticImageRenderer::defaultFrame(physicalFrameSize.width(),
-                                                         physicalFrameSize.height()),
-                       physicalFrameSize, options.scaleMode, &bridgeError)) {
+  QList<altpaper::ScreenView> viewing;
+  for (const altpaper::ScreenView &view : std::as_const(views_)) {
+    if (view.source == normalizedOutput) viewing.append(view);
+  }
+  QImage startFrame = StaticImageRenderer::startFrame(viewing, physicalFrameSize.width(),
+                                                      physicalFrameSize.height());
+  const bool startsOnStill = !startFrame.isNull();
+  if (!startsOnStill) {
+    startFrame = StaticImageRenderer::defaultFrame(physicalFrameSize.width(),
+                                                   physicalFrameSize.height());
+  }
+  if (!bridges_.ensure(normalizedOutput, startFrame, physicalFrameSize, options.scaleMode,
+                       &bridgeError)) {
     if (error) *error = QStringLiteral("renderer unavailable");
     if (errorCode) *errorCode = -32001;
     return false;
@@ -240,6 +249,11 @@ if (Entry *existing = byOutput_.value(normalizedOutput, nullptr)) {
     }
   });
   createRenderer(entry, false);
+  // The still stays until the wallpaper's own first picture, as on a restart.
+  if (auto *isolated = qobject_cast<IsolatedRenderer *>(entry->renderer);
+      isolated && startsOnStill) {
+    isolated->dropPlaceholders();
+  }
   emit wallpaperActive(eventFor(entry));
   return true;
 }

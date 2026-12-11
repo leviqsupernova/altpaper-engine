@@ -35,8 +35,9 @@ class IsolatedRenderer final : public Renderer {
   QSize fixedPageSize() const override;
   bool setProperties(const RendererSpec &next, const QStringList &changed) override;
   void setPointer(const QPointF &where) override;
-  // For a replacement of a running renderer: its placeholders are dropped, so
-  // the picture on screen stays until it has a real one.
+  // For a replacement of a running renderer, or a start on the saved still:
+  // its placeholders are dropped, so the picture on screen stays until it has
+  // a real one.
   void dropPlaceholders();
   bool zeroCopy() const override { return relay_ && relay_->hasProducer(); }
   void applyPlayback(int fps, double volume) override;

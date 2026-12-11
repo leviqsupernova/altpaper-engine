@@ -128,4 +128,18 @@ struct ScreenView {
   }
 };
 
+// The screen on a picture of that size, in picture pixels: placeRect() undone,
+// mirror included.  It reaches outside the picture where the screen shows a
+// border around it.
+inline QRectF screenOnPicture(const ScreenView &view, const QSizeF &picture) {
+  const QRectF placed = placeRect(view.frame, picture, view.placement);
+  if (placed.isEmpty()) return {};
+  const double kx = picture.width() / placed.width();
+  const double ky = picture.height() / placed.height();
+  QRectF on(-placed.x() * kx, -placed.y() * ky, view.screen.width() * kx,
+            view.screen.height() * ky);
+  if (view.placement.flip) on.moveLeft(picture.width() - on.right());
+  return on;
+}
+
 }  // namespace altpaper

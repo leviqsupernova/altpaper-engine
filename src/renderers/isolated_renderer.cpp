@@ -688,7 +688,10 @@ void IsolatedRenderer::parseLine(const QByteArray &line) {
     return;
   }
   const bool placeholder = message.value(QStringLiteral("fallback")).toBool(false);
-  if (dropPlaceholders_ && placeholder) return;
+  if (dropPlaceholders_ && placeholder) {
+    fallback_ = true;  // not shown, but the child has no picture of its own yet
+    return;
+  }
   dropPlaceholders_ = false;
   const QString jpegPayload = message.value(QStringLiteral("jpeg")).toString();
   bool directPublished = false;

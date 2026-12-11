@@ -44,6 +44,20 @@ void placement() {
   Placement mirrored{"fit"};
   mirrored.flip = true;
   CHECK(pointOnPicture(frame, wide, mirrored, QPointF(350, 425)) == QPointF(0.75, 0.25));
+  // The screen on the picture, placeRect() undone: zoom 2 shows the middle
+  // quarter, the right anchor its right end, the mirror the other end, and a
+  // fit picture is smaller than the screen around it.
+  ScreenView view{"A", QSize(1000, 1000), QRectF(0, 0, 1000, 1000), {"fill", 0, 0, 2.0}};
+  CHECK(screenOnPicture(view, wide) == QRectF(750, 250, 500, 500));
+  view.placement.ox = 1;
+  CHECK(screenOnPicture(view, wide) == QRectF(1500, 250, 500, 500));
+  view.placement.flip = true;
+  CHECK(screenOnPicture(view, wide) == QRectF(0, 250, 500, 500));
+  const QPointF centre = screenOnPicture(view, wide).center();
+  CHECK(pointOnPicture(view.frame, wide, view.placement, QPointF(500, 500)) ==
+        QPointF(centre.x() / wide.width(), centre.y() / wide.height()));
+  CHECK(screenOnPicture({"A", QSize(1200, 1100), frame, {"fit"}}, wide) ==
+        QRectF(-200, -600, 2400, 2200));
   // The nine anchors of a 200x100 picture in a 1000x1000 frame.
   for (int ox = -1; ox <= 1; ++ox) {
     for (int oy = -1; oy <= 1; ++oy) {
