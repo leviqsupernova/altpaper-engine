@@ -243,6 +243,7 @@ install(PROGRAMS tools/sddm/altpaper-sddm-install
         DESTINATION libexec/altpaper)
 install(PROGRAMS packaging/systemd/altpaperd-session-wrapper
         DESTINATION libexec/altpaper)
+install(PROGRAMS tools/login/altpaper-login-setup DESTINATION bin)
 install(FILES assets/altpaper/fallback.jpg DESTINATION share/altpaper)
 install(FILES assets/altpaper.png DESTINATION share/icons/hicolor/256x256/apps)
 install(FILES assets/altpaper.svg DESTINATION share/icons/hicolor/scalable/apps)
@@ -282,6 +283,10 @@ if(BUILD_TESTING)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_test(NAME sddm_helper
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/sddm_helper_test.py)
+  add_test(NAME login_setup
+      COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/login_setup_test.sh
+              ${CMAKE_CURRENT_SOURCE_DIR}/tools/login/altpaper-login-setup)
+  set_tests_properties(login_setup PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME plasma_output_map_env_contract
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/plasma_output_map_env_contract.py
               ${CMAKE_CURRENT_SOURCE_DIR})

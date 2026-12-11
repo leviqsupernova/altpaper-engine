@@ -29,6 +29,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QSaveFile>
+#include <QSettings>
 #include <QSocketNotifier>
 #include <QThreadPool>
 #include <QTimer>
@@ -810,7 +811,16 @@ class SessionLockWatcher : public QObject {
       : QObject(parent), renderers_(renderers) {}
 
  public slots:
-  void setLocked(bool locked) { renderers_->setSessionLocked(locked); }
+  void setLocked(bool locked) {
+    renderers_->setSessionLocked(locked, locked && lockScreenShowsWallpaper());
+  }
+
+  // Read at each lock: the user may switch the lock screen wallpaper any time.
+  static bool lockScreenShowsWallpaper() {
+    const QSettings lock(configHome() + "/kscreenlockerrc", QSettings::IniFormat);
+    return lock.value(QStringLiteral("Greeter/WallpaperPlugin")).toString() ==
+           QLatin1String("org.altpaper.frame");
+  }
 
  private:
   RendererManager *renderers_;
@@ -837,6 +847,7 @@ class Daemon : public QObject {
                       << "could not save wallpaper restore state:" << stateError;
                 }
               }
+              saveWallpaperStill();
               broadcast("wallpaper.active", event);
             });
     connect(renderers_, &RendererManager::wallpaperStopped, this,
@@ -966,6 +977,53 @@ class Daemon : public QObject {
     renderers_->setMuted(settings_.muted);
   }
 
+  // A still of a new wallpaper, a few seconds in (past fades and intros): the
+  // frame plugin shows it when live frames are missing (lock screen at login,
+  // daemon down), and the login screen reads the copy in the shared login dir
+  // (/var/lib/altpaper, made by altpaper-login-setup; skipped if absent).
+  // SDDM reads one file, so the still is always the first screen's picture
+  // (its part of a spanned wallpaper).  Retried while the wallpaper still
+  // loads, shows a placeholder or is in safe mode, for up to 30 s.
+  void saveWallpaperStill() { trySaveWallpaperStill(++stillGeneration_, 6); }
+
+  void trySaveWallpaperStill(int generation, int attempts) {
+    QTimer::singleShot(5000, this, [this, generation, attempts] {
+      if (stillGeneration_ != generation) return;  // a newer wallpaper took over
+      const QString screen =
+          outputs_.isEmpty() ? QString() : outputs_.first().toObject().value("name").toString();
+      if (screen.isEmpty()) return;
+      if (!renderers_->showsWallpaper(screen)) {
+        if (attempts > 1) trySaveWallpaperStill(generation, attempts - 1);
+        return;
+      }
+      const QImage frame = renderers_->lastFrame(screen);
+      if (frame.isNull()) return;
+      pool_.start([frame] {  // a screen-size PNG encode takes too long for the event loop
+        QByteArray png;
+        QBuffer buffer(&png);
+        if (!buffer.open(QIODevice::WriteOnly) || !frame.save(&buffer, "PNG")) return;
+        const QString data =
+            QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/altpaper";
+        QDir().mkpath(data);
+        QString login = qEnvironmentVariable("ALTPAPER_LOGIN_DIR");
+        if (login.isEmpty()) login = QStringLiteral("/var/lib/altpaper");
+        for (const QString &dir : {data, login}) {
+          if (!QFileInfo(dir).isWritable()) continue;
+          const QString path = dir + "/wallpaper-still.png";
+          QSaveFile file(path);
+          if (!file.open(QIODevice::WriteOnly) || file.write(png) != png.size() ||
+              !file.commit()) {
+            qWarning().noquote() << "could not save the wallpaper still to" << path;
+            continue;
+          }
+          // The login screen runs as another user.
+          QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner |
+                                          QFile::ReadGroup | QFile::ReadOther);
+        }
+      });
+    });
+  }
+
   // The lock screen announces itself on the session bus.
   void watchSessionLock() {
     QDBusConnection bus = QDBusConnection::sessionBus();
@@ -981,7 +1039,7 @@ class Daemon : public QObject {
         this);
     connect(query, &QDBusPendingCallWatcher::finished, this, [this, query] {
       const QDBusPendingReply<bool> reply = *query;
-      if (reply.isValid()) renderers_->setSessionLocked(reply.value());
+      if (reply.isValid()) lockWatcher_->setLocked(reply.value());
       query->deleteLater();
     });
   }
@@ -2399,6 +2457,7 @@ class Daemon : public QObject {
   Settings settings_;
   QHash<QString, QString> savedWallpapers_;
   QHash<QString, QString> savedWallpaperIdentities_;
+  int stillGeneration_ = 0;  // saveWallpaperStill: only the newest request saves
   QJsonArray outputs_;  // screens the layout was last computed for
   QTimer stateTimer_;
   QTimer layoutTimer_;

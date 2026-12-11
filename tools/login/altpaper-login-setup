@@ -1,0 +1,188 @@
+#!/bin/bash
+# Show the Altpaper Engine wallpaper on the lock screen and the SDDM login screen,
+# and optionally log in automatically straight into a locked session.
+#
+#   altpaper-login-setup enable [--autologin]   asks for the sudo password once
+#   altpaper-login-setup disable                undoes everything enable did
+#   altpaper-login-setup status
+#
+# Lock screen: kscreenlocker uses the org.altpaper.frame wallpaper plugin.
+# Without live frames it shows the daemon's still of the wallpaper.
+# Login screen: the SDDM theme's background points at that still, copied by
+# the daemon to /var/lib/altpaper.  If the file is missing, SDDM shows the
+# theme's plain colour; the password box works either way.
+# --autologin: SDDM logs this user in and kscreenlocker locks at once
+# (LockOnStart), so the first screen after boot is the lock screen.
+#
+# Stuck on a broken lock screen?  Ctrl+Alt+F3, log in, then run:
+#   altpaper-login-setup disable && loginctl unlock-sessions
+
+set -euo pipefail
+
+readonly PLUGIN='org.altpaper.frame'
+readonly LOGIN_DIR='/var/lib/altpaper'
+readonly STILL="$LOGIN_DIR/wallpaper-still.png"
+readonly AUTOLOGIN_CONF='/etc/sddm.conf.d/zz-altpaper-autologin.conf'
+readonly THEME_BACKUP_SUFFIX='.altpaper-backup'
+# With autologin no password is typed at login, so the lock screen's PAM
+# service also hands the password to GNOME Keyring (its auth step unlocks the
+# running daemon's login keyring).  Optional, and skipped if the module is gone.
+readonly PAM_KDE='/etc/pam.d/kde'
+readonly PAM_MARK='# altpaper-login-setup: unlock the login keyring on screen unlock'
+config_home=${XDG_CONFIG_HOME:-$HOME/.config}
+readonly BACKUP="$config_home/altpaper/login-setup.backup"
+
+die() { printf 'altpaper-login-setup: %s\n' "$*" >&2; exit 1; }
+
+# The SDDM theme in use: the last Current= in the config dirs, as SDDM reads it.
+sddm_theme_dir() {
+  local theme
+  theme=$(sed -n 's/^[[:space:]]*Current[[:space:]]*=[[:space:]]*\(..*\)/\1/p' \
+            /usr/lib/sddm/sddm.conf.d/*.conf /etc/sddm.conf.d/*.conf /etc/sddm.conf \
+            2>/dev/null | tail -n 1)
+  theme=${theme:-breeze}
+  [[ $theme != */* ]] || die "unexpected SDDM theme name: $theme"
+  for dir in /usr/local/share/sddm/themes /usr/share/sddm/themes; do
+    [[ -d $dir/$theme ]] && { printf '%s\n' "$dir/$theme"; return; }
+  done
+  die "SDDM theme $theme not found"
+}
+
+# --- root part: only fixed paths, for the user sudo names ------------------
+root_enable() {
+  local user=$1 autologin=$2 conf
+  install -d -o "$user" -g "$(id -gn -- "$user")" -m 0755 -- "$LOGIN_DIR"
+  conf="$(sddm_theme_dir)/theme.conf.user"
+  # Never back up our own file (enable run twice when the theme had none).
+  if [[ -f $conf && ! -e $conf$THEME_BACKUP_SUFFIX ]] && ! grep -q -F "$STILL" "$conf"; then
+    cp -p -- "$conf" "$conf$THEME_BACKUP_SUFFIX"
+  fi
+  kwriteconfig6 --file "$conf" --group General --key type image
+  kwriteconfig6 --file "$conf" --group General --key background "$STILL"
+  chmod 0644 -- "$conf"  # SDDM runs as its own user
+  if [[ $autologin == yes ]]; then
+    if [[ ! -e $PAM_KDE ]] || grep -q -F -- "$PAM_MARK" "$PAM_KDE"; then
+      { cat /usr/lib/pam.d/kde; echo "$PAM_MARK"
+        echo '-auth      optional    pam_gnome_keyring.so'; } |
+        install -m 0644 /dev/stdin "$PAM_KDE"
+    fi
+    # No Session=: SDDM then starts the session last used (plasma.desktop
+    # names both the Wayland and the X11 session).
+    printf '[Autologin]\nUser=%s\n' "$user" |
+      install -D -m 0644 /dev/stdin "$AUTOLOGIN_CONF"
+  else
+    rm -f -- "$AUTOLOGIN_CONF"
+    remove_pam_kde
+  fi
+}
+
+remove_pam_kde() {  # only our own file; a hand-made one stays
+  if grep -q -F -- "$PAM_MARK" "$PAM_KDE" 2>/dev/null; then rm -f -- "$PAM_KDE"; fi
+}
+
+root_disable() {
+  local conf
+  rm -f -- "$AUTOLOGIN_CONF"
+  remove_pam_kde
+  # Every theme enable touched, not just the current one: it may have changed.
+  for conf in /usr/local/share/sddm/themes/*/theme.conf.user \
+              /usr/share/sddm/themes/*/theme.conf.user; do
+    if [[ -f $conf$THEME_BACKUP_SUFFIX ]]; then
+      mv -f -- "$conf$THEME_BACKUP_SUFFIX" "$conf"
+    elif grep -q -F "$STILL" "$conf" 2>/dev/null; then
+      rm -f -- "$conf"  # there was none before enable
+    fi
+  done
+  rm -rf -- "$LOGIN_DIR"
+}
+
+if [[ ${1:-} == --root ]]; then
+  [[ $EUID -eq 0 && -n ${SUDO_USER:-} ]] || die '--root is for the sudo step only'
+  PATH=/usr/sbin:/usr/bin:/sbin:/bin
+  umask 022
+  id -- "$SUDO_USER" >/dev/null 2>&1 || die "unknown user $SUDO_USER"
+  case ${2:-} in
+    enable) root_enable "$SUDO_USER" "${3:-no}" ;;
+    disable) root_disable ;;
+    *) die 'usage: --root enable|disable' ;;
+  esac
+  exit 0
+fi
+
+# --- user part ---------------------------------------------------------------
+[[ $EUID -ne 0 ]] || die 'run as your own user, not root; it calls sudo itself'
+command -v kwriteconfig6 >/dev/null || die 'kwriteconfig6 not found'
+self=$(readlink -f -- "$0")
+
+lockrc() { kreadconfig6 --file kscreenlockerrc --group "$1" --key "$2"; }
+set_lockrc() {
+  if [[ -n $3 ]]; then
+    kwriteconfig6 --file kscreenlockerrc --group "$1" --key "$2" -- "$3"
+  else
+    kwriteconfig6 --file kscreenlockerrc --group "$1" --key "$2" --delete
+  fi
+}
+backed_up() { sed -n "s/^$1=//p" "$BACKUP"; }
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+
+case ${1:-} in
+  enable)
+    autologin=no
+    [[ ${2:-} == --autologin ]] && autologin=yes
+    [[ -d $data/plasma/wallpapers/$PLUGIN ]] ||
+      die "the $PLUGIN wallpaper plugin is not installed"
+    if [[ ! -f $BACKUP ]]; then
+      mkdir -p -- "${BACKUP%/*}"
+      printf 'WallpaperPlugin=%s\nLockOnStart=%s\n' \
+        "$(lockrc Greeter WallpaperPlugin)" "$(lockrc Daemon LockOnStart)" > "$BACKUP"
+    fi
+    set_lockrc Greeter WallpaperPlugin "$PLUGIN"
+    if [[ $autologin == yes ]]; then
+      set_lockrc Daemon LockOnStart true
+    else
+      set_lockrc Daemon LockOnStart "$(backed_up LockOnStart)"
+    fi
+    # Autologin only after the lock on login is in place: never a bare desktop.
+    [[ $autologin == no || $(lockrc Daemon LockOnStart) == true ]] ||
+      die 'could not turn on the lock on login; autologin left off'
+    sudo -- "$self" --root enable "$autologin"
+    # Breeze shows white, not its colour, when the image is missing: keep a
+    # picture there until the daemon writes the next still.
+    if [[ -f $data/altpaper/wallpaper-still.png ]]; then
+      install -m 0644 -- "$data/altpaper/wallpaper-still.png" "$STILL"
+    elif [[ ! -f $STILL ]]; then
+      IFS=: read -r -a dirs <<<"$data:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+      for dir in "${dirs[@]}"; do
+        [[ -f $dir/altpaper/fallback.jpg ]] || continue
+        install -m 0644 -- "$dir/altpaper/fallback.jpg" "$STILL"  # Qt reads JPEG data in a .png
+        break
+      done
+    fi
+    echo "enabled: lock screen and login screen show the Altpaper Engine wallpaper" \
+         "$([[ $autologin == yes ]] && echo '+ autologin into a locked session')"
+    ;;
+  disable)
+    sudo -- "$self" --root disable
+    if [[ -f $BACKUP ]]; then
+      set_lockrc Greeter WallpaperPlugin "$(backed_up WallpaperPlugin)"
+      set_lockrc Daemon LockOnStart "$(backed_up LockOnStart)"
+      rm -f -- "$BACKUP"
+    elif [[ $(lockrc Greeter WallpaperPlugin) == "$PLUGIN" ]]; then
+      set_lockrc Greeter WallpaperPlugin ''  # no backup: drop only what enable set
+    fi
+    echo "disabled: lock screen, login screen and autologin are back to how they were"
+    ;;
+  status)
+    echo "lock screen wallpaper: $(lockrc Greeter WallpaperPlugin)"
+    echo "lock on login:         $(lockrc Daemon LockOnStart)"
+    echo "autologin:             $([[ -f $AUTOLOGIN_CONF ]] && sed -n 's/^User=//p' "$AUTOLOGIN_CONF" || echo off)"
+    echo "login screen still:    $([[ -f $STILL ]] && echo "$STILL" || echo missing)"
+    if [[ -f $AUTOLOGIN_CONF && $(lockrc Daemon LockOnStart) != true ]]; then
+      echo "WARNING: autologin is on but the lock on login is off: boot opens an unlocked desktop"
+    fi
+    ;;
+  *)
+    sed -n '2,18s/^# \{0,1\}//p' "$self"
+    exit 2
+    ;;
+esac

@@ -49,6 +49,8 @@ class RendererManager final : public QObject {
   // Outputs with a renderer, sorted.
   QStringList outputs() const;
   bool safeMode(const QString &output) const;
+  // The screen shows the wallpaper itself: not loading, a placeholder or safe mode.
+  bool showsWallpaper(const QString &output) const;
   QString wallpaperId(const QString &output) const;
   QJsonObject status() const;
   void setGamingMode(const QString &mode);
@@ -58,9 +60,10 @@ class RendererManager final : public QObject {
   // one-char typo can never match the whole process table.
   void setGamingBlacklist(const QStringList &patterns);
   // Pause rules (settings.paused, pauseOnFullscreen, pauseOnMaximized).  Screen
-  // off and session lock always pause.
+  // off always pauses; session lock does unless the lock screen shows the
+  // wallpaper, and then windows under the lock do not pause it.
   void setPauseRules(bool userPaused, bool onFullscreen, bool onMaximized);
-  void setSessionLocked(bool locked);
+  void setSessionLocked(bool locked, bool lockScreenShowsWallpaper);
   void setMaximizedOutputs(const QStringList &outputs);
   // Silences renderers without losing their volume.
   void setMuted(bool muted);
@@ -160,5 +163,6 @@ class RendererManager final : public QObject {
   bool pauseOnFullscreen_ = true;
   bool pauseOnMaximized_ = false;
   bool locked_ = false;
+  bool lockShowsWallpaper_ = false;
   bool muted_ = false;
 };

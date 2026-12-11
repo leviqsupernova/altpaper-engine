@@ -203,7 +203,7 @@ QImage FrameImageProvider::readFrame(const QString &output, quint64 expectedFram
     if (!cached.mapping && !mapBridge()) return {};
     const MappedRegion &region = *cached.mapping;
     const auto *header = static_cast<const FrameHeader *>(region.data);
-    if (std::memcmp(header->magic, "ALTP", 4) != 0 ||
+    if (std::memcmp(header->magic, "ANIS", 4) != 0 ||
         header->width == 0 || header->height == 0 ||
         header->width > kMaxWidth || header->height > kMaxHeight ||
         header->stride < header->width * 4U) {
@@ -238,7 +238,7 @@ QImage FrameImageProvider::readFrame(const QString &output, quint64 expectedFram
                 QImage::Format_RGBA8888_Premultiplied);
     const QImage copy = view.copy();
     const quint64 after = loadFrameNo(header);
-    if (before == after && std::memcmp(header->magic, "ALTP", 4) == 0) {
+    if (before == after && std::memcmp(header->magic, "ANIS", 4) == 0) {
       if (actualFrame) *actualFrame = after;
       return copy;
     }
@@ -247,13 +247,15 @@ QImage FrameImageProvider::readFrame(const QString &output, quint64 expectedFram
 }
 
 QImage FrameImageProvider::fallback(const QSize &requestedSize) const {
-  const QString installed = QStandardPaths::locate(
-      QStandardPaths::GenericDataLocation, QStringLiteral("altpaper/fallback.jpg"),
-      QStandardPaths::LocateFile);
   QImage image;
-  if (!installed.isEmpty() && QFileInfo::exists(installed)) {
-    QImageReader reader(installed);
-    image = reader.read();
+  // The daemon's still of the user's wallpaper first, then the shipped picture.
+  for (const QString &name : {QStringLiteral("altpaper/wallpaper-still.png"),
+                              QStringLiteral("altpaper/fallback.jpg")}) {
+    const QString path = QStandardPaths::locate(QStandardPaths::GenericDataLocation, name,
+                                                QStandardPaths::LocateFile);
+    if (path.isEmpty()) continue;
+    image = QImageReader(path).read();
+    if (!image.isNull()) break;
   }
   const QSize target = requestedSize.isValid()
                            ? requestedSize.boundedTo(QSize(1920, 1080))

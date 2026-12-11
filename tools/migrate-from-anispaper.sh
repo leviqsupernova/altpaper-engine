@@ -33,6 +33,13 @@ switch_kwin_script() {
   qdbus6 org.kde.KWin /KWin reconfigure
 }
 
+# The lock screen, if login-setup pointed it at the old plugin.
+switch_lock_screen() {
+  [[ "$(kreadconfig6 --file kscreenlockerrc --group Greeter --key WallpaperPlugin)" == "org.$1.frame" ]] ||
+    return 0
+  kwriteconfig6 --file kscreenlockerrc --group Greeter --key WallpaperPlugin "org.$2.frame"
+}
+
 migrate() {
   [[ -f "$HOME/.local/share/systemd/user/$NEW.service" ]] ||
     die "install the Altpaper Engine build first"
@@ -62,11 +69,14 @@ migrate() {
     sed -i 's/ANISPAPER_/ALTPAPER_/g' "$HOME/.config/systemd/user/$NEW.service.d"/*.conf
   fi
   switch_kwin_script "$OLD" "$NEW"
+  switch_lock_screen "$OLD" "$NEW"
   systemctl --user daemon-reload
   systemctl --user enable --now "$NEW.service"
   switch_plugin "$OLD" "$NEW"
   systemctl --user restart plasma-plasmashell.service
   echo "Done. If anything is wrong: $0 rollback"
+  [[ ! -e "/etc/sddm.conf.d/zz-$OLD-autologin.conf" && ! -d "/var/lib/$OLD" ]] ||
+    echo "Login screen: in Konsole run  $OLD-login-setup disable && $NEW-login-setup enable --autologin  (drop --autologin if you do not use it)"
 }
 
 rollback() {
@@ -74,6 +84,7 @@ rollback() {
     die "the old install was cleaned up; nothing to roll back to"
   systemctl --user disable --now "$NEW.service" || true
   switch_kwin_script "$NEW" "$OLD"
+  switch_lock_screen "$NEW" "$OLD"
   systemctl --user enable --now "$OLD.service"
   switch_plugin "$NEW" "$OLD"
   systemctl --user restart plasma-plasmashell.service
@@ -85,6 +96,9 @@ cleanup() {
   [[ -f "$manifest" ]] || die "no such manifest: $manifest"
   [[ "$(systemctl --user is-active "$NEW.service")" == active ]] ||
     die "$NEW.service is not running; not deleting the old install"
+  # Its login-setup is the only tool that undoes its autologin and SDDM theme edit.
+  [[ ! -e "/etc/sddm.conf.d/zz-$OLD-autologin.conf" && ! -d "/var/lib/$OLD" ]] ||
+    die "the old login setup is still on: run $OLD-login-setup disable first"
   # Check every line before deleting any: only the old install's own files.
   while IFS= read -r path || [[ -n "$path" ]]; do
     [[ "$path" == "$(realpath -m -s -- "$path")" && "$path" == "$HOME/.local/"*/* &&

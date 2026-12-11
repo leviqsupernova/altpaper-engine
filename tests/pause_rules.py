@@ -124,7 +124,7 @@ def main():
         import dbus.service
     except ImportError:
         skip("needs python-dbus")
-    with tempfile.TemporaryDirectory(prefix="altp-bus-", dir="/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="anis-bus-", dir="/tmp") as directory:
         config = pathlib.Path(directory) / "bus.conf"
         config.write_text(
             "<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><policy context='default'>"
@@ -151,10 +151,10 @@ def check(binary, measure, dbus):
         bus.send_message(signal)
         bus.flush()
 
-    with tempfile.TemporaryDirectory(prefix="altp-pause-", dir="/tmp") as temporary:
+    with tempfile.TemporaryDirectory(prefix="anis-pause-", dir="/tmp") as temporary:
         root = pathlib.Path(temporary)
         for name in ("rt", "cfg/altpaper", "drm/card0-" + OUTPUT, "drm/card0-" + SECOND,
-                     "walls/video", "walls/web"):
+                     "walls/video", "walls/web", "data", "login"):
             (root / name).mkdir(parents=True)
         (root / "rt").chmod(0o700)
         dpms = root / "drm" / ("card0-" + OUTPUT) / "dpms"
@@ -184,6 +184,7 @@ def check(binary, measure, dbus):
         if not wayland.startswith("/"):
             wayland = os.environ["XDG_RUNTIME_DIR"] + "/" + wayland
         env = dict(os.environ, XDG_RUNTIME_DIR=str(root / "rt"), XDG_CONFIG_HOME=str(root / "cfg"),
+                   XDG_DATA_HOME=str(root / "data"), ALTPAPER_LOGIN_DIR=str(root / "login"),
                    WAYLAND_DISPLAY=wayland, ALTPAPER_DRM_DIR=str(root / "drm"),
                    ALTPAPER_TEST_OUTPUTS=f"{OUTPUT}:1280x720+0+0,{SECOND}:1280x720+1280+0")
         daemon = Daemon(binary, root, env)
@@ -262,6 +263,19 @@ def check(binary, measure, dbus):
                 require(resumed > idle + 1, f"{kind}: nothing runs after resume ({resumed:.1f}%)")
                 print(f"pause_rules: {kind} pauses and resumes")
 
+            # Each new wallpaper leaves a still for the lock screen fallback and
+            # the login screen, in the user's data dir and the shared login dir.
+            for still in (root / "data/altpaper/wallpaper-still.png",
+                          root / "login/wallpaper-still.png"):
+                daemon.wait(f"wallpaper still at {still}", lambda _: still.exists(), 15)
+                header = still.read_bytes()[:24]
+                require(header[:8] == b"\x89PNG\r\n\x1a\n" and
+                        (int.from_bytes(header[16:20], "big"),
+                         int.from_bytes(header[20:24], "big")) == (1280, 720),
+                        f"{still} is not a 1280x720 PNG")
+                require(still.stat().st_mode & 0o044 == 0o044, f"{still} must be world-readable")
+            print("pause_rules: wallpaper still written")
+
             # Applying while paused still gives a picture and no crash.
             daemon.set(paused=True)
             daemon.call("wallpaper.apply", {"id": ids["pause video"], "output": OUTPUT})
@@ -322,6 +336,27 @@ def check(binary, measure, dbus):
             lock(False)
             daemon.paused_for(None)
             print("pause_rules: fullscreen, maximized, screen-off and locked ok")
+
+            # A lock screen that shows the Altpaper Engine wallpaper keeps it running.
+            # Windows under the lock do not cover it; a dark screen still pauses.
+            lockrc = root / "cfg/kscreenlockerrc"
+            lockrc.write_text("[Daemon]\nLockOnStart=true\n\n"
+                              "[Greeter]\nWallpaperPlugin=org.altpaper.frame\n\n"
+                              "[Greeter][Wallpaper][org.altpaper.frame][General]\nOutput=\n")
+            bus_call("setCoveredOutputs", OUTPUT)
+            daemon.paused_for("fullscreen")
+            lock(True)
+            daemon.paused_for(None)
+            dpms.write_text("Off\n")
+            daemon.paused_for("screen-off")
+            dpms.write_text("On\n")
+            daemon.paused_for(None)
+            lock(False)
+            daemon.paused_for("fullscreen")
+            bus_call("setCoveredOutputs")
+            daemon.paused_for(None)
+            lockrc.unlink()
+            print("pause_rules: a lock screen showing the wallpaper keeps it running")
 
             # One renderer for both screens pauses only when neither shows it.
             for mode in ("clone", "span"):

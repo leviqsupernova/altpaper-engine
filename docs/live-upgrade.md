@@ -28,7 +28,12 @@ tools/migrate-from-anispaper.sh migrate
 It stops and disables `anispaper.service`, copies `~/.config/anispaper` and
 `~/.local/share/anispaper` (not `backups/`) to the new names, swaps the KWin
 script, starts `altpaper.service`, points the desktop at `org.altpaper.frame`
-(keeping `Output`) and restarts plasmashell. `rollback` undoes those steps; the
+(keeping `Output`), moves the lock screen to the new plugin if it used the old
+one, and restarts plasmashell. If the old login setup was on, it prints one
+more step for Konsole (it needs sudo): `anispaper-login-setup disable &&
+altpaper-login-setup enable --autologin`. That moves the login screen still to
+`/var/lib/altpaper` and the autologin file to its new name; `cleanup` refuses
+until it is done. `rollback` undoes those steps; the
 old files were never touched. Once it plays, `cleanup <old build>/install_manifest.txt`
 deletes the old program files and keeps the old settings.
 
