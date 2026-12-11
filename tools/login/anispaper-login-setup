@@ -56,7 +56,9 @@ root_enable() {
   kwriteconfig6 --file "$conf" --group General --key background "$STILL"
   chmod 0644 -- "$conf"  # SDDM runs as its own user
   if [[ $autologin == yes ]]; then
-    printf '[Autologin]\nUser=%s\nSession=plasma.desktop\n' "$user" |
+    # No Session=: SDDM then starts the session last used (plasma.desktop
+    # names both the Wayland and the X11 session).
+    printf '[Autologin]\nUser=%s\n' "$user" |
       install -D -m 0644 /dev/stdin "$AUTOLOGIN_CONF"
   else
     rm -f -- "$AUTOLOGIN_CONF"
@@ -64,15 +66,17 @@ root_enable() {
 }
 
 root_disable() {
-  local theme conf
+  local conf
   rm -f -- "$AUTOLOGIN_CONF"
-  theme=$(sddm_theme_dir)
-  conf="$theme/theme.conf.user"
-  if [[ -f $conf$THEME_BACKUP_SUFFIX ]]; then
-    mv -f -- "$conf$THEME_BACKUP_SUFFIX" "$conf"
-  elif grep -q -F "$STILL" "$conf" 2>/dev/null; then
-    rm -f -- "$conf"  # there was none before enable
-  fi
+  # Every theme enable touched, not just the current one: it may have changed.
+  for conf in /usr/local/share/sddm/themes/*/theme.conf.user \
+              /usr/share/sddm/themes/*/theme.conf.user; do
+    if [[ -f $conf$THEME_BACKUP_SUFFIX ]]; then
+      mv -f -- "$conf$THEME_BACKUP_SUFFIX" "$conf"
+    elif grep -q -F "$STILL" "$conf" 2>/dev/null; then
+      rm -f -- "$conf"  # there was none before enable
+    fi
+  done
   rm -rf -- "$LOGIN_DIR"
 }
 
@@ -130,8 +134,13 @@ case ${1:-} in
     # picture there until the daemon writes the next still.
     if [[ -f $data/anispaper/wallpaper-still.png ]]; then
       install -m 0644 -- "$data/anispaper/wallpaper-still.png" "$STILL"
-    elif [[ ! -f $STILL && -f $data/anispaper/fallback.jpg ]]; then
-      install -m 0644 -- "$data/anispaper/fallback.jpg" "$STILL"  # Qt reads JPEG data in a .png
+    elif [[ ! -f $STILL ]]; then
+      IFS=: read -r -a dirs <<<"$data:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+      for dir in "${dirs[@]}"; do
+        [[ -f $dir/anispaper/fallback.jpg ]] || continue
+        install -m 0644 -- "$dir/anispaper/fallback.jpg" "$STILL"  # Qt reads JPEG data in a .png
+        break
+      done
     fi
     echo "enabled: lock screen and login screen show the AnisPaper wallpaper" \
          "$([[ $autologin == yes ]] && echo '+ autologin into a locked session')"

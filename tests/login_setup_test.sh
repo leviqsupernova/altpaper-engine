@@ -70,6 +70,13 @@ root disable
 [[ $(cat "$theme/theme.conf.user"; echo .) == "$original." ]] || fail "theme.conf.user not restored"
 [[ ! -e $theme/theme.conf.user.anispaper-backup ]] || fail "backup left behind"
 [[ ! -e /var/lib/anispaper ]] || fail "shared login dir left behind"
+# The SDDM theme changes between enable and disable: the old one is restored.
+root enable no
+mkdir /usr/share/sddm/themes/other
+printf '[Theme]\nCurrent=other\n' > /etc/sddm.conf.d/kde_settings.conf
+root disable
+[[ $(cat "$theme/theme.conf.user"; echo .) == "$original." ]] || fail "old theme not restored"
+printf '[Theme]\nCurrent=breeze\n' > /etc/sddm.conf.d/kde_settings.conf
 rm "$theme/theme.conf.user"
 root enable no
 root enable yes  # must not back up its own file
