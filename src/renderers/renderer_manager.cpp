@@ -622,8 +622,10 @@ QString RendererManager::hiddenReason(const QString &output) const {
 QString RendererManager::pauseReasonFor(const QString &output, bool game) const {
   const QString hidden = hiddenReason(output);
   if (hidden == QStringLiteral("screen-off")) return hidden;
-  if (locked_) return QStringLiteral("locked");
+  if (locked_ && !lockShowsWallpaper_) return QStringLiteral("locked");
   if (userPaused_) return QStringLiteral("user");
+  // The lock screen is on top of every window and game.
+  if (locked_) return {};
   // A running game pauses every output: Steam process detection cannot say
   // which screen the game is on.
   if (game) return QStringLiteral("game");
@@ -638,8 +640,9 @@ void RendererManager::setPauseRules(bool userPaused, bool onFullscreen,
   refreshGamingState();
 }
 
-void RendererManager::setSessionLocked(bool locked) {
+void RendererManager::setSessionLocked(bool locked, bool lockScreenShowsWallpaper) {
   locked_ = locked;
+  lockShowsWallpaper_ = lockScreenShowsWallpaper;
   refreshGamingState();
 }
 

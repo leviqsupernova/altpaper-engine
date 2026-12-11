@@ -278,6 +278,23 @@ Item {
                                                             &fallbackSize, {})
                                   : QImage();
   ok = require(!missing.isNull(), "missing bridge did not yield a fallback image") && ok;
+
+  // With a still of the user's wallpaper saved by the daemon, a missing bridge
+  // (lock screen at login, daemon down) shows that still.
+  QTemporaryDir data;
+  QDir().mkpath(data.path() + QStringLiteral("/anispaper"));
+  QImage still(64, 36, QImage::Format_RGB32);
+  still.fill(Qt::magenta);
+  ok = require(still.save(data.path() + QStringLiteral("/anispaper/wallpaper-still.png")),
+               "could not write the wallpaper still fixture") && ok;
+  qputenv("XDG_DATA_HOME", data.path().toUtf8());
+  const QImage stillShown = provider ? provider->requestImage(
+                                           QStringLiteral("F3-MISSING-STILL?f=1"),
+                                           &fallbackSize, {})
+                                     : QImage();
+  ok = require(stillShown.size() == still.size() &&
+                   stillShown.pixelColor(10, 10) == QColor(Qt::magenta),
+               "missing bridge did not show the saved wallpaper still") && ok;
   ok = require(corruptBridge(), "could not create corrupt bridge fixture") && ok;
   const QImage corrupt = provider ? provider->requestImage(QStringLiteral("F3-CORRUPT?f=1"),
                                                             &fallbackSize, {})

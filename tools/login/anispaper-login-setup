@@ -1,0 +1,166 @@
+#!/bin/bash
+# Show the AnisPaper wallpaper on the lock screen and the SDDM login screen,
+# and optionally log in automatically straight into a locked session.
+#
+#   anispaper-login-setup enable [--autologin]   asks for the sudo password once
+#   anispaper-login-setup disable                undoes everything enable did
+#   anispaper-login-setup status
+#
+# Lock screen: kscreenlocker uses the org.anispaper.frame wallpaper plugin.
+# Without live frames it shows the daemon's still of the wallpaper.
+# Login screen: the SDDM theme's background points at that still, copied by
+# the daemon to /var/lib/anispaper.  If the file is missing, SDDM shows the
+# theme's plain colour; the password box works either way.
+# --autologin: SDDM logs this user in and kscreenlocker locks at once
+# (LockOnStart), so the first screen after boot is the lock screen.
+#
+# Stuck on a broken lock screen?  Ctrl+Alt+F3, log in, then run:
+#   anispaper-login-setup disable && loginctl unlock-sessions
+
+set -euo pipefail
+
+readonly PLUGIN='org.anispaper.frame'
+readonly LOGIN_DIR='/var/lib/anispaper'
+readonly STILL="$LOGIN_DIR/wallpaper-still.png"
+readonly AUTOLOGIN_CONF='/etc/sddm.conf.d/zz-anispaper-autologin.conf'
+readonly THEME_BACKUP_SUFFIX='.anispaper-backup'
+config_home=${XDG_CONFIG_HOME:-$HOME/.config}
+readonly BACKUP="$config_home/anispaper/login-setup.backup"
+
+die() { printf 'anispaper-login-setup: %s\n' "$*" >&2; exit 1; }
+
+# The SDDM theme in use: the last Current= in the config dirs, as SDDM reads it.
+sddm_theme_dir() {
+  local theme
+  theme=$(cat /usr/lib/sddm/sddm.conf.d/*.conf /etc/sddm.conf /etc/sddm.conf.d/*.conf \
+            2>/dev/null | sed -n 's/^[[:space:]]*Current[[:space:]]*=[[:space:]]*//p' \
+            | sed '/^$/d' | tail -n 1)
+  theme=${theme:-breeze}
+  [[ $theme != */* ]] || die "unexpected SDDM theme name: $theme"
+  for dir in /usr/local/share/sddm/themes /usr/share/sddm/themes; do
+    [[ -d $dir/$theme ]] && { printf '%s\n' "$dir/$theme"; return; }
+  done
+  die "SDDM theme $theme not found"
+}
+
+# --- root part: only fixed paths, for the user sudo names ------------------
+root_enable() {
+  local user=$1 autologin=$2 theme conf
+  local group
+  group=$(id -gn -- "$user")
+  install -d -o "$user" -g "$group" -m 0755 -- "$LOGIN_DIR"
+  theme=$(sddm_theme_dir)
+  conf="$theme/theme.conf.user"
+  if [[ -f $conf && ! -e $conf$THEME_BACKUP_SUFFIX ]]; then
+    cp -p -- "$conf" "$conf$THEME_BACKUP_SUFFIX"
+  fi
+  {
+    if [[ -f $conf$THEME_BACKUP_SUFFIX ]]; then
+      grep -v -E '^[[:space:]]*(background|type)[[:space:]]*=' "$conf$THEME_BACKUP_SUFFIX" \
+        | grep -v -F '[General]' || true
+    fi
+  } > "$conf.tmp"
+  { printf '[General]\ntype=image\nbackground=%s\n' "$STILL"; cat "$conf.tmp"; } > "$conf.new"
+  rm -f -- "$conf.tmp"
+  chmod 0644 -- "$conf.new"
+  mv -f -- "$conf.new" "$conf"
+  if [[ $autologin == yes ]]; then
+    install -d -m 0755 /etc/sddm.conf.d
+    printf '[Autologin]\nUser=%s\nSession=plasma.desktop\n' "$user" > "$AUTOLOGIN_CONF.new"
+    chmod 0644 -- "$AUTOLOGIN_CONF.new"
+    mv -f -- "$AUTOLOGIN_CONF.new" "$AUTOLOGIN_CONF"
+  else
+    rm -f -- "$AUTOLOGIN_CONF"
+  fi
+}
+
+root_disable() {
+  local theme conf
+  rm -f -- "$AUTOLOGIN_CONF"
+  theme=$(sddm_theme_dir)
+  conf="$theme/theme.conf.user"
+  if [[ -f $conf$THEME_BACKUP_SUFFIX ]]; then
+    mv -f -- "$conf$THEME_BACKUP_SUFFIX" "$conf"
+  elif grep -q -F "$STILL" "$conf" 2>/dev/null; then
+    rm -f -- "$conf"  # there was none before enable
+  fi
+  rm -rf -- "$LOGIN_DIR"
+}
+
+if [[ ${1:-} == --root ]]; then
+  [[ $EUID -eq 0 && -n ${SUDO_USER:-} ]] || die '--root is for the sudo step only'
+  id -- "$SUDO_USER" >/dev/null 2>&1 || die "unknown user $SUDO_USER"
+  case ${2:-} in
+    enable) root_enable "$SUDO_USER" "${3:-no}" ;;
+    disable) root_disable ;;
+    *) die 'usage: --root enable|disable' ;;
+  esac
+  exit 0
+fi
+
+# --- user part ---------------------------------------------------------------
+[[ $EUID -ne 0 ]] || die 'run as your own user, not root; it calls sudo itself'
+command -v kwriteconfig6 >/dev/null || die 'kwriteconfig6 not found'
+self=$(readlink -f -- "$0")
+
+lockrc() { kreadconfig6 --file kscreenlockerrc --group "$1" --key "$2"; }
+set_lockrc() {
+  if [[ -n $3 ]]; then
+    kwriteconfig6 --file kscreenlockerrc --group "$1" --key "$2" -- "$3"
+  else
+    kwriteconfig6 --file kscreenlockerrc --group "$1" --key "$2" --delete
+  fi
+}
+
+case ${1:-} in
+  enable)
+    autologin=no
+    [[ ${2:-} == --autologin ]] && autologin=yes
+    [[ -d ${XDG_DATA_HOME:-$HOME/.local/share}/plasma/wallpapers/$PLUGIN ]] ||
+      die "the $PLUGIN wallpaper plugin is not installed"
+    sudo -- "$self" --root enable "$autologin"
+    if [[ ! -f $BACKUP ]]; then
+      mkdir -p -- "${BACKUP%/*}"
+      printf 'WallpaperPlugin=%s\nLockOnStart=%s\n' \
+        "$(lockrc Greeter WallpaperPlugin)" "$(lockrc Daemon LockOnStart)" > "$BACKUP"
+    fi
+    set_lockrc Greeter WallpaperPlugin "$PLUGIN"
+    if [[ $autologin == yes ]]; then
+      set_lockrc Daemon LockOnStart true
+    else
+      set_lockrc Daemon LockOnStart "$(sed -n 's/^LockOnStart=//p' "$BACKUP")"
+    fi
+    # Breeze shows white, not its colour, when the image is missing: keep a
+    # picture there until the daemon writes the next still.
+    data=${XDG_DATA_HOME:-$HOME/.local/share}/anispaper
+    if [[ -f $data/wallpaper-still.png ]]; then
+      install -m 0644 -- "$data/wallpaper-still.png" "$STILL"
+    elif [[ ! -f $STILL && -f $data/fallback.jpg ]]; then
+      install -m 0644 -- "$data/fallback.jpg" "$STILL"  # Qt reads JPEG data in a .png
+    fi
+    echo "enabled: lock screen and login screen show the AnisPaper wallpaper" \
+         "$([[ $autologin == yes ]] && echo '+ autologin into a locked session')"
+    ;;
+  disable)
+    sudo -- "$self" --root disable
+    if [[ -f $BACKUP ]]; then
+      set_lockrc Greeter WallpaperPlugin "$(sed -n 's/^WallpaperPlugin=//p' "$BACKUP")"
+      set_lockrc Daemon LockOnStart "$(sed -n 's/^LockOnStart=//p' "$BACKUP")"
+      rm -f -- "$BACKUP"
+    else
+      set_lockrc Greeter WallpaperPlugin ''
+      set_lockrc Daemon LockOnStart ''
+    fi
+    echo "disabled: lock screen, login screen and autologin are back to how they were"
+    ;;
+  status)
+    echo "lock screen wallpaper: $(lockrc Greeter WallpaperPlugin)"
+    echo "lock on login:         $(lockrc Daemon LockOnStart)"
+    echo "autologin:             $([[ -f $AUTOLOGIN_CONF ]] && sed -n 's/^User=//p' "$AUTOLOGIN_CONF" || echo off)"
+    echo "login screen still:    $([[ -f $STILL ]] && echo "$STILL" || echo missing)"
+    ;;
+  *)
+    sed -n '2,18s/^# \{0,1\}//p' "$self"
+    exit 2
+    ;;
+esac

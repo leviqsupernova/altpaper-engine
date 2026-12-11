@@ -29,6 +29,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QSaveFile>
+#include <QSettings>
 #include <QSocketNotifier>
 #include <QThreadPool>
 #include <QTimer>
@@ -803,7 +804,16 @@ class SessionLockWatcher : public QObject {
       : QObject(parent), renderers_(renderers) {}
 
  public slots:
-  void setLocked(bool locked) { renderers_->setSessionLocked(locked); }
+  void setLocked(bool locked) {
+    renderers_->setSessionLocked(locked, locked && lockScreenShowsWallpaper());
+  }
+
+  // Read at each lock: the user may switch the lock screen wallpaper any time.
+  static bool lockScreenShowsWallpaper() {
+    const QSettings lock(configHome() + "/kscreenlockerrc", QSettings::IniFormat);
+    return lock.value(QStringLiteral("Greeter/WallpaperPlugin")).toString() ==
+           QLatin1String("org.anispaper.frame");
+  }
 
  private:
   RendererManager *renderers_;
@@ -830,6 +840,7 @@ class Daemon : public QObject {
                       << "could not save wallpaper restore state:" << stateError;
                 }
               }
+              if (!output.isEmpty()) saveWallpaperStill(output);
               broadcast("wallpaper.active", event);
             });
     connect(renderers_, &RendererManager::wallpaperStopped, this,
@@ -959,6 +970,34 @@ class Daemon : public QObject {
     renderers_->setMuted(settings_.muted);
   }
 
+  // A still of a new wallpaper, a few seconds in (past fades and intros): the
+  // frame plugin shows it when live frames are missing (lock screen at login,
+  // daemon down), and the login screen reads the copy in the shared login dir
+  // (/var/lib/anispaper, made by anispaper-login-setup; skipped if absent).
+  void saveWallpaperStill(const QString &output) {
+    QTimer::singleShot(5000, this, [this, output] {
+      const QImage frame = renderers_->lastFrame(output);
+      if (frame.isNull()) return;
+      const QString data =
+          QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/anispaper";
+      QDir().mkpath(data);
+      QString login = qEnvironmentVariable("ANISPAPER_LOGIN_DIR");
+      if (login.isEmpty()) login = QStringLiteral("/var/lib/anispaper");
+      for (const QString &dir : {data, login}) {
+        if (!QFileInfo(dir).isWritable()) continue;
+        const QString path = dir + "/wallpaper-still.png";
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || !frame.save(&file, "PNG") || !file.commit()) {
+          qWarning().noquote() << "could not save the wallpaper still to" << path;
+          continue;
+        }
+        // The login screen runs as another user.
+        QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner |
+                                        QFile::ReadGroup | QFile::ReadOther);
+      }
+    });
+  }
+
   // The lock screen announces itself on the session bus.
   void watchSessionLock() {
     QDBusConnection bus = QDBusConnection::sessionBus();
@@ -974,7 +1013,7 @@ class Daemon : public QObject {
         this);
     connect(query, &QDBusPendingCallWatcher::finished, this, [this, query] {
       const QDBusPendingReply<bool> reply = *query;
-      if (reply.isValid()) renderers_->setSessionLocked(reply.value());
+      if (reply.isValid()) lockWatcher_->setLocked(reply.value());
       query->deleteLater();
     });
   }

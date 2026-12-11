@@ -247,13 +247,15 @@ QImage FrameImageProvider::readFrame(const QString &output, quint64 expectedFram
 }
 
 QImage FrameImageProvider::fallback(const QSize &requestedSize) const {
-  const QString installed = QStandardPaths::locate(
-      QStandardPaths::GenericDataLocation, QStringLiteral("anispaper/fallback.jpg"),
-      QStandardPaths::LocateFile);
   QImage image;
-  if (!installed.isEmpty() && QFileInfo::exists(installed)) {
-    QImageReader reader(installed);
-    image = reader.read();
+  // The daemon's still of the user's wallpaper first, then the shipped picture.
+  for (const QString &name : {QStringLiteral("anispaper/wallpaper-still.png"),
+                              QStringLiteral("anispaper/fallback.jpg")}) {
+    const QString path = QStandardPaths::locate(QStandardPaths::GenericDataLocation, name,
+                                                QStandardPaths::LocateFile);
+    if (path.isEmpty()) continue;
+    image = QImageReader(path).read();
+    if (!image.isNull()) break;
   }
   const QSize target = requestedSize.isValid()
                            ? requestedSize.boundedTo(QSize(1920, 1080))
