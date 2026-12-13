@@ -20,10 +20,6 @@ The rendering runs in separate processes. Plasma only shows the finished frames,
 
 There are four parts: `altpaper-ui` (the app you click in), `altpaperd` (a background service), one renderer process per wallpaper, and a small Plasma wallpaper plugin called Altpaper Engine Frame.
 
-<div align="center">
-<img src="assets/altpaper-demo.gif" alt="A live wallpaper running on KDE Plasma 6" width="900" />
-</div>
-
 ## Which systems
 
 I build and use it on one machine: Arch Linux, Plasma 6.8 on Wayland, Ryzen 7 5700X, Radeon RX 570, one 2560×1440 monitor. Everything below was tested there unless it says otherwise.
@@ -146,7 +142,7 @@ systemctl --user daemon-reload
 
 ## Contributing
 
-Bug reports and small patches are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Much of this fork was written with AI help; I review and test the changes on my own machine.
+Bug reports and small patches are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). All of this fork's code was written by Claude, Anthropic's AI model. I direct the work and test it on my own machine.
 
 ## License
 
