@@ -4,109 +4,68 @@
 
 # Altpaper Engine
 
-**Live wallpapers for KDE Plasma 6** — the heavy renderer runs outside `plasmashell`,
-so a broken wallpaper doesn't take the desktop down with it.
+Live wallpapers for KDE Plasma 6, with Wallpaper Engine content from your own Steam library.
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Plasma 6](https://img.shields.io/badge/Plasma-6-1D99F3.svg)](#)
-[![Wayland](https://img.shields.io/badge/Wayland-supported-222222.svg)](#)
 
-A fork of [AnisPaper](https://github.com/NixaXI/AnisPaper) by NixaXI · [Known issues](docs/known-issues.md)
+A fork of [AnisPaper](https://github.com/NixaXI/AnisPaper) by NixaXI
 
 </div>
 
----
+## What it is
 
-## Demo
+Altpaper Engine plays Wallpaper Engine scenes, videos and web pages as your desktop wallpaper on Linux. It reads the wallpapers you already have in Steam. It ships no Workshop content and none of Wallpaper Engine's own files, so you need Steam and a copy of Wallpaper Engine.
+
+The rendering runs in separate processes. Plasma only shows the finished frames, so a wallpaper that crashes does not take the desktop with it. That design comes from AnisPaper.
+
+There are four parts: `altpaper-ui` (the app you click in), `altpaperd` (a background service), one renderer process per wallpaper, and a small Plasma wallpaper plugin called Altpaper Engine Frame.
 
 <div align="center">
-
-<img src="assets/altpaper-demo.gif"
-     alt="Altpaper Engine running a live wallpaper on KDE Plasma 6"
-     width="900" />
-
+<img src="assets/altpaper-demo.gif" alt="A live wallpaper running on KDE Plasma 6" width="900" />
 </div>
 
-> Experimental. Built for testers who care about Plasma staying alive when a wallpaper misbehaves.
+## Which systems
 
----
+I build and use it on one machine: Arch Linux, Plasma 6.8 on Wayland, Ryzen 7 5700X, Radeon RX 570, one 2560×1440 monitor. Everything below was tested there unless it says otherwise.
 
-## What it does
+It should also work on:
 
-Altpaper Engine splits the stack so the shell does not do the expensive work:
+- Other Arch-based distros. AnisPaper was developed on CachyOS with an RX 6600 and two 1080p monitors.
+- Other distros with Plasma 6, if you find the package names yourself. CMake tells you what is missing.
+- Plasma 6 on X11. The code for it exists, but nobody has checked it on a real X11 desktop here. See [docs/x11-support.md](docs/x11-support.md).
 
-| Piece | Role |
-| --- | --- |
-| **altpaper-ui** | Qt Quick control room (no Electron) |
-| **altpaperd** | Daemon / catalog / monitor mapping |
-| Isolated renderers | Scene · video · web |
-| **Altpaper Engine Frame** | Thin Plasma plugin — shows frames via shared memory |
+Not tested at all: NVIDIA and Intel graphics, 4K screens, and desktops other than Plasma. It will not run on GNOME or other desktops, because the wallpaper is a Plasma plugin.
 
-Heavy rendering stays in separate processes. Plasma mostly displays the current frame.
+## What this fork adds to AnisPaper
 
-On the original setup, Wallpaper Engine Scene projects have hit about **58–60 FPS at 1080p** when the scene allows it.
+- A new app window, built from scratch, with filters for type, tag and resolution in your library.
+- Workshop search inside the app, and downloads without the Steam client. Login is by QR code, so the app never sees your password. This needs [DepotDownloader](https://github.com/SteamRE/DepotDownloader) at `~/.local/share/altpaper/depotdownloader/DepotDownloader`.
+- The options a wallpaper's author defined (colours, sliders, files) show up in the app and apply without a blink. Presets work too.
+- One wallpaper across several screens (clone or span), plus fill, fit, stretch, centre, zoom and mirror.
+- A speed slider.
+- The wallpaper on the lock screen, and a still of it on the SDDM login screen. See [docs/lock-and-login.md](docs/lock-and-login.md).
+- Frames go from the renderer to the desktop as shared GPU buffers where possible, which lowers CPU use. See [docs/zero-copy.md](docs/zero-copy.md).
+- Scene fixes. On my 128 Workshop scenes and presets, 109 worked and 9 crashed before the fixes; 117 work and none crash after them.
+- Web wallpapers can react to the system's sound, and scene wallpapers can follow the mouse.
+- Pause rules: under a fullscreen window, when the screen is off, when the session is locked, and while a game runs.
 
-```text
-Wallpaper Engine Scene / Video / Web
-        ↓
-isolated renderer
-        ↓
-shared-memory transport
-        ↓
-Altpaper Engine Frame → KDE Plasma
-```
+## Limitations
 
----
+- 3D scenes (the ones with a perspective camera) are not supported. The app refuses them.
+- Application wallpapers are not supported.
+- Some scene scripts are only partly supported, so a few wallpapers show missing text or effects. The list is in [docs/known-issues.md](docs/known-issues.md).
+- A web wallpaper that listens to sound loses its network connection while it listens. This is on purpose, so that what it hears cannot leave your machine.
+- Fit and position work for web wallpapers only when the page has a fixed size.
+- Each screen has one wallpaper, shared by all Plasma Activities.
+- Gaming Mode pauses every screen, because it cannot tell which screen the game is on.
+- Long video sessions slowly use more memory, some tens of MiB per hour.
+- Pausing under fullscreen windows needs Wayland and the `altpaper-fullscreen` KWin script switched on.
 
-## Status
-
-| Feature | Status |
-| --- | --- |
-| KDE Plasma 6 / Wayland | Working |
-| KDE Plasma 6 / X11 | Experimental (output mapping and daemon startup implemented; verify rendering on your setup) |
-| Multi-monitor | Working |
-| Steam library discovery | Working |
-| Wallpaper Engine **Scene** | Working (experimental) |
-| **Video** (mpv, isolated) | Working |
-| **Web** on the desktop | Working, with limits — see [known issues](docs/known-issues.md) |
-| Packaged installer / AppImage | In progress |
-| Gaming Mode | Working — pauses every screen while a game runs |
-
-Altpaper Engine does **not** ship Steam Workshop content or Wallpaper Engine proprietary assets. You need your own Steam + Wallpaper Engine install for Scene Workshop items.
-
----
-
-## Tested on
-
-Developer machine: CachyOS, Plasma 6 / Wayland, Ryzen 7 5700G, RX 6600, 32 GB RAM,
-two monitors (DP + HDMI, 1080p).
-
-- Scene wallpaper: ~58 FPS at 1080p (depends on the scene), daemon + renderer
-  around ~4% CPU and ≤800 MB RAM in light use.
-- Video wallpaper: follows the source frame rate (e.g. 30 FPS source → ~30 FPS).
-- Full-workshop sweep (312 local Scene items): 306 animated, 6 static fallbacks,
-  0 crashes — see [known issues](docs/known-issues.md).
-- Not stress-tested: 10–20 Plasma Activities at once, NVIDIA / Intel GPUs,
-  4K outputs. Reports welcome.
-
----
-
-## Limitations (honest list)
-
-- **One wallpaper per output, shared across Activities.** If Activity A and B both
-  use Altpaper Engine Frame on the same screen, they show the same stream. Per-Activity
-  wallpapers are future work (see issue #4).
-- **Web wallpapers have limits.** A page that listens to sound goes offline, and
-  fit and position work only on pages of a fixed size.
-- **Gaming Mode pauses every screen,** not just the one with the game.
-- **Experimental overall.** Expect sharp edges; file bugs with distro, Plasma
-  version, GPU/driver, outputs, wallpaper type/ID, and journal lines.
-
----
+Built but not yet proven on real hardware: a full Workshop download with a real Steam login, clone and span on two physical monitors (tested on virtual screens only), and mouse following with a real mouse.
 
 ## Install
 
-### Build from source (Arch / CachyOS)
+Build from source on Arch:
 
 ```bash
 sudo pacman -S --needed \
@@ -129,15 +88,29 @@ cmake --build build -j"$(nproc)"
 cmake --install build
 ```
 
-Other distros: use CMake’s missing-package errors as the source of truth for package names.
+Everything goes under `~/.local`, so the install itself needs no `sudo`.
 
-### Start the daemon
+Start the service:
 
 ```bash
 systemctl --user daemon-reload
 systemctl --user enable --now altpaper.service
-systemctl --user status altpaper.service
 ```
+
+Then:
+
+1. Right-click the desktop, choose Configure Desktop and Wallpaper, and set the wallpaper type to Altpaper Engine Frame.
+2. Open Altpaper Engine from the app menu, or run `altpaper-ui`.
+3. Pick a wallpaper and apply it to a screen.
+
+If Steam is in an unusual place, run `systemctl --user edit altpaper.service` and add:
+
+```ini
+[Service]
+Environment="ALTPAPER_STEAM_VDF=/path/to/steamapps/libraryfolders.vdf"
+```
+
+## When something is wrong
 
 Logs:
 
@@ -145,60 +118,18 @@ Logs:
 journalctl --user -u altpaper.service -f
 ```
 
-### Use it
-
-1. Open **Altpaper Engine** from the app menu, or run `altpaper-ui`.
-2. Desktop → Configure Desktop and Wallpaper → wallpaper type → **Altpaper Engine Frame**.
-3. Pick a wallpaper in the Altpaper Engine UI and apply it to an output (`DP-1`, `HDMI-A-1`, …).
-
-Local install lands under `~/.local` (binaries, Plasma plugin, user systemd unit). No `sudo` for that prefix.
-
----
-
-## Steam / Wallpaper Engine
-
-Altpaper Engine looks for `libraryfolders.vdf` in common places (`~/.steam/...`, `~/.local/share/Steam/...`) and can span multiple libraries.
-
-If Steam lives somewhere odd:
-
-```bash
-systemctl --user edit altpaper.service
-```
-
-```ini
-[Service]
-Environment="ALTPAPER_STEAM_VDF=/path/to/steamapps/libraryfolders.vdf"
-```
-
-Then reload and restart the user service.
-
----
-
-## Troubleshooting
-
-| Symptom | Things to try |
+| Problem | Check |
 | --- | --- |
-| Altpaper Engine Frame missing | `ls ~/.local/share/plasma/wallpapers/org.altpaper.frame` — reopen wallpaper settings |
-| Daemon won’t start | `systemctl --user status altpaper.service` + journal; `which altpaperd` |
-| Steam wallpapers missing | Confirm VDF path / `ALTPAPER_STEAM_VDF`; Workshop download finished |
-| Scene `renderer unavailable` | Logs; `ls ~/.local/bin/altpaper-scene-engine`; try another scene; re-download Workshop item |
-| Noisy UI renderer errors | Known cleanup area — note if the wallpaper still draws |
+| Altpaper Engine Frame is not in the wallpaper list | `ls ~/.local/share/plasma/wallpapers/org.altpaper.frame`, then reopen the wallpaper settings |
+| The service does not start | `systemctl --user status altpaper.service` and `which altpaperd` |
+| Steam wallpapers are missing | The `ALTPAPER_STEAM_VDF` path, and whether the Workshop download finished |
+| A scene says `renderer unavailable` | The logs, and `ls ~/.local/bin/altpaper-scene-engine` |
 
-When filing a bug, include distro, Plasma version, Wayland/X11, GPU/driver, outputs, wallpaper type/ID, and recent journal lines. Don’t attach copyrighted Workshop project files.
-
----
-
-## Contributing
-
-Bugs, patches, packaging help, and Plasma-edge cases are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md).
-
-Prefer small, reviewable PRs you tested on real hardware (no blind dumps, no secrets). This project iterates with AI assistance under human review — every change is owned, reviewed, and hardware-tested.
-
-Help wanted especially around: more GPUs, Scene compatibility reports, packaging, and Gaming Mode detection.
-
----
+For a bug report, include your distro, Plasma version, Wayland or X11, GPU and driver, the wallpaper's type and Workshop ID, and the log lines. Please do not attach Workshop files.
 
 ## Uninstall
+
+If you set up the lock screen or login screen, run `altpaper-login-setup disable` first. Then:
 
 ```bash
 systemctl --user disable --now altpaper.service
@@ -213,20 +144,12 @@ rm -rf ~/.local/libexec/altpaper ~/.local/share/altpaper
 systemctl --user daemon-reload
 ```
 
----
+## Contributing
 
-## License / third-party
+Bug reports and small patches are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Much of this fork was written with AI help; I review and test the changes on my own machine.
 
-Altpaper Engine is licensed under the **GNU General Public License v3.0 or later** — see [LICENSE](LICENSE).
+## License
 
-This is required because the Scene path statically links [Almamu/linux-wallpaperengine](https://github.com/Almamu/linux-wallpaperengine) (GPL-3.0-or-later) into `altpaper-scene-engine` (`-Wl,--whole-archive wallpaperengine-core`). That makes the combined work a GPL-3.0-or-later derivative when distributed. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The Scene path vendors/customizes that upstream — keep those licenses intact.
+GPL-3.0-or-later, see [LICENSE](LICENSE). The scene renderer includes [Almamu/linux-wallpaperengine](https://github.com/Almamu/linux-wallpaperengine), which has the same licence. Details are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Wallpaper Engine / Steam Workshop assets stay under their own terms and are **not** redistributed here. Altpaper Engine is independent and not affiliated with Valve, Steam, Wallpaper Engine, or KDE.
-
----
-
-<div align="center">
-
-A fork of [AnisPaper](https://github.com/NixaXI/AnisPaper) by NixaXI · [Known issues](docs/known-issues.md)
-
-</div>
+Wallpaper Engine and Workshop content stay under their own terms and are not included. This project is not affiliated with Valve, Steam, Wallpaper Engine or KDE.
