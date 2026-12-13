@@ -11,7 +11,7 @@ so a broken wallpaper doesn't take the desktop down with it.
 [![Plasma 6](https://img.shields.io/badge/Plasma-6-1D99F3.svg)](#)
 [![Wayland](https://img.shields.io/badge/Wayland-supported-222222.svg)](#)
 
-A fork of [Altpaper Engine](https://github.com/NixaXI/AnisPaper) by NixaXI · [Known issues](docs/known-issues.md)
+A fork of [AnisPaper](https://github.com/NixaXI/AnisPaper) by NixaXI · [Known issues](docs/known-issues.md)
 
 </div>
 
@@ -227,6 +227,6 @@ Wallpaper Engine / Steam Workshop assets stay under their own terms and are **no
 
 <div align="center">
 
-A fork of [Altpaper Engine](https://github.com/NixaXI/AnisPaper) by NixaXI · [Known issues](docs/known-issues.md)
+A fork of [AnisPaper](https://github.com/NixaXI/AnisPaper) by NixaXI · [Known issues](docs/known-issues.md)
 
 </div>
