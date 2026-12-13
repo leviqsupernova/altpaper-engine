@@ -4,7 +4,7 @@
 
 # Altpaper Engine
 
-Live wallpapers for KDE Plasma 6, with Wallpaper Engine content from your own Steam library.
+Live wallpapers for Linux desktops that run KDE Plasma 6. It plays Wallpaper Engine content from your own Steam library.
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
@@ -14,36 +14,47 @@ A fork of [AnisPaper](https://github.com/NixaXI/AnisPaper) by NixaXI
 
 ## What it is
 
-Altpaper Engine plays Wallpaper Engine scenes, videos and web pages as your desktop wallpaper on Linux. It reads the wallpapers you already have in Steam. It ships no Workshop content and none of Wallpaper Engine's own files, so you need Steam and a copy of Wallpaper Engine.
+Altpaper Engine plays Wallpaper Engine scenes, videos and web pages as your desktop wallpaper. It ships no Workshop content and none of Wallpaper Engine's own files. For Workshop scenes you need your own Steam and Wallpaper Engine install.
 
-The rendering runs in separate processes. Plasma only shows the finished frames, so a wallpaper that crashes does not take the desktop with it. That design comes from AnisPaper.
-
-There are four parts: `altpaper-ui` (the app you click in), `altpaperd` (a background service), one renderer process per wallpaper, and a small Plasma wallpaper plugin called Altpaper Engine Frame.
+It is a fork of AnisPaper, renamed and extended. The section "What this fork adds" lists the differences.
 
 ## Which systems
 
-I build and use it on one machine: Arch Linux, Plasma 6.8 on Wayland, Ryzen 7 5700X, Radeon RX 570, one 2560×1440 monitor. Everything below was tested there unless it says otherwise.
+It needs:
 
-It should also work on:
+- Linux.
+- The KDE Plasma 6 desktop. The wallpaper is a Plasma plugin, so GNOME and other desktops cannot use it.
+- A Wayland session for every feature. Plasma on X11 has code paths from AnisPaper, which marks them experimental. I have not tried X11.
 
-- Other Arch-based distros. AnisPaper was developed on CachyOS with an RX 6600 and two 1080p monitors.
-- Other distros with Plasma 6, if you find the package names yourself. CMake tells you what is missing.
-- Plasma 6 on X11. The code for it exists, but nobody has checked it on a real X11 desktop here. See [docs/x11-support.md](docs/x11-support.md).
+Where it has run:
 
-Not tested at all: NVIDIA and Intel graphics, 4K screens, and desktops other than Plasma. It will not run on GNOME or other desktops, because the wallpaper is a Plasma plugin.
+- Arch Linux, Plasma 6.8 on Wayland, Ryzen 7 5700X, Radeon RX 570, one 2560×1440 monitor. This is the machine the fork is developed and tested on.
+- CachyOS with a Radeon RX 6600 and two 1080p monitors. That was AnisPaper's development machine, before the fork's changes.
+
+Where it could run, untested:
+
+- Other Arch-based distros, with the install commands below as they are.
+- Any other distro that ships Plasma 6, if you find the package names yourself. CMake reports what is missing.
+- NVIDIA and Intel graphics, and 4K screens.
+
+## How it works
+
+The rendering runs in separate processes, outside Plasma. Plasma only shows the finished frames, so a wallpaper that crashes does not take the desktop with it. AnisPaper already worked this way, and the fork keeps that design.
+
+There are four parts: `altpaper-ui` (the app you click in), `altpaperd` (a background service), the renderer processes, and a small Plasma wallpaper plugin called Altpaper Engine Frame. A KWin script, `altpaper-fullscreen`, tells the service which screens are covered by a fullscreen window.
 
 ## What this fork adds to AnisPaper
 
-- A new app window, built from scratch, with filters for type, tag and resolution in your library.
+- A redesigned app window, with filters for type, tag and resolution in your library.
 - Workshop search inside the app, and downloads without the Steam client. Login is by QR code, so the app never sees your password. This needs [DepotDownloader](https://github.com/SteamRE/DepotDownloader) at `~/.local/share/altpaper/depotdownloader/DepotDownloader`.
 - The options a wallpaper's author defined (colours, sliders, files) show up in the app and apply without a blink. Presets work too.
 - One wallpaper across several screens (clone or span), plus fill, fit, stretch, centre, zoom and mirror.
 - A speed slider.
 - The wallpaper on the lock screen, and a still of it on the SDDM login screen. See [docs/lock-and-login.md](docs/lock-and-login.md).
-- Frames go from the renderer to the desktop as shared GPU buffers where possible, which lowers CPU use. See [docs/zero-copy.md](docs/zero-copy.md).
+- Frames go from the renderer to the desktop as shared GPU buffers where possible, instead of being copied through memory. See [docs/zero-copy.md](docs/zero-copy.md).
 - Scene fixes. On my 128 Workshop scenes and presets, 109 worked and 9 crashed before the fixes; 117 work and none crash after them.
 - Web wallpapers can react to the system's sound, and scene wallpapers can follow the mouse.
-- Pause rules: under a fullscreen window, when the screen is off, when the session is locked, and while a game runs.
+- Pause rules: a screen pauses under a fullscreen window, when it is off, and when the session is locked. Each screen shows whether it is paused, and wallpapers can be muted. Gaming Mode, which pauses while a game runs, came from AnisPaper.
 
 ## Limitations
 
@@ -61,7 +72,7 @@ Built but not yet proven on real hardware: a full Workshop download with a real 
 
 ## Install
 
-Build from source on Arch:
+Build from source on Arch Linux:
 
 ```bash
 sudo pacman -S --needed \
